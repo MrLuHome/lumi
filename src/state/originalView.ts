@@ -52,6 +52,34 @@ function unavailableReason(input: OriginalViewInput): string {
 }
 
 export function resolveOriginalView(input: OriginalViewInput): OriginalViewState {
+  const key = [
+    input.hasPhoto,
+    input.paramsNeutral,
+    input.pinned,
+    input.holdOriginal,
+    input.retouchApplied,
+    input.hasBaseline,
+  ].join("|");
+  // ⚠️ 必须返回**引用稳定**的对象：这个函数会被当成 zustand selector 调用，
+  // 每次返回新对象会让 useSyncExternalStore 认为快照一直在变，
+  // 触发无限重渲染（表现为启动后整页黑屏 / getSnapshot should be cached 警告）。
+  if (cachedView && cachedKey === key) return cachedView;
+  const view = computeOriginalView(input);
+  cachedKey = key;
+  cachedView = view;
+  return view;
+}
+
+/** 供测试重置缓存（生产代码不需要调用）。 */
+export function resetOriginalViewCache(): void {
+  cachedKey = "";
+  cachedView = null;
+}
+
+let cachedKey = "";
+let cachedView: OriginalViewState | null = null;
+
+function computeOriginalView(input: OriginalViewInput): OriginalViewState {
   const showingOriginal = input.pinned || input.holdOriginal;
   const mode: OriginalViewMode = showingOriginal ? "original" : "result";
 

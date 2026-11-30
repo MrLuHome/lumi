@@ -6,6 +6,7 @@ import {
   selectOriginalView,
 } from "./editorStore";
 import { DEFAULT_PARAMS } from "./params";
+import { resolveOriginalView } from "./originalView";
 import type { PhotoAsset } from "../types";
 
 function makePhoto(id = "a"): PhotoAsset {
@@ -275,6 +276,47 @@ describe("查看原图 / 还原原图", () => {
     expect(store.getState().originalPinned).toBe(false);
     expect(store.getState().retouchBaseline).toEqual({});
     expect(store.getState().oneClick.applied).toBeNull();
+  });
+
+  it("selector 返回引用稳定的对象（防止 zustand 无限重渲染导致黑屏）", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto()]);
+    edited(store);
+
+    const first = selectOriginalView(store.getState());
+    const second = selectOriginalView(store.getState());
+    // 同一状态必须返回同一个引用：zustand v5 的 useSyncExternalStore 会逐帧比对，
+    // 每次新建对象会让它认为快照一直在变 → 无限重渲染 → 启动黑屏。
+    expect(second).toBe(first);
+    // 连续多次也一样（不能只缓存两帧）。
+    expect(selectOriginalView(store.getState())).toBe(first);
+
+    // 状态真的变了才换引用，且值正确。
+    store.getState().toggleOriginalView();
+    const toggled = selectOriginalView(store.getState());
+    expect(toggled).not.toBe(first);
+    expect(toggled.mode).toBe("original");
+
+    store.getState().toggleOriginalView();
+    const back = selectOriginalView(store.getState());
+    expect(back.mode).toBe("result");
+  });
+
+  it("resolveOriginalView 对相同输入返回同一引用、对不同输入返回新对象", () => {
+    const base = {
+      hasPhoto: true,
+      paramsNeutral: false,
+      pinned: false,
+      holdOriginal: false,
+      retouchApplied: true,
+      hasBaseline: true,
+    };
+    const a = resolveOriginalView(base);
+    expect(resolveOriginalView({ ...base })).toBe(a);
+
+    const b = resolveOriginalView({ ...base, pinned: true });
+    expect(b).not.toBe(a);
+    expect(b.mode).toBe("original");
   });
 
   it("默认参数对象未被就地修改（还原不能污染 DEFAULT_PARAMS）", () => {

@@ -6,9 +6,9 @@ import {
   selectActiveBodyAdjust,
   selectActiveFaces,
   selectActiveParams,
-  selectOriginalView,
   useEditorStore,
 } from "../state/editorStore";
+import { useOriginalView } from "../hooks/useOriginalView";
 import { isDesktopRuntime } from "../lib/platform";
 import { DEBUG_OVERLAYS_ENABLED } from "./slim/featureFlags";
 
@@ -34,8 +34,14 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
   const compareSplit = useEditorStore((state) => state.compareSplit);
   const holdOriginal = useEditorStore((state) => state.holdOriginal);
   const originalPinned = useEditorStore((state) => state.originalPinned);
-  /** 与按钮/空格共用的同一份判定：画布不自己拼装状态。 */
-  const originalView = useEditorStore(selectOriginalView);
+  /**
+   * 与按钮/空格共用的同一份判定。
+   *
+   * ⚠️ 不能用 `useEditorStore(selectOriginalView)`：它返回对象，
+   * zustand v5 会判定快照不稳定 → 无限重渲染 → 整页黑屏。
+   * `useOriginalView` 内部只订阅基本类型，对象由带缓存的判定函数给出。
+   */
+  const originalView = useOriginalView();
   const dragActive = useEditorStore((state) => state.dragActive);
   const rendering = useEditorStore((state) => state.renderStatus === "rendering");
   const renderError = useEditorStore((state) => state.renderError);

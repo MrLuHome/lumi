@@ -1,8 +1,7 @@
 import { Eye, EyeOff, RotateCcw } from "lucide-react";
-import { useMemo } from "react";
 import { useEditorStore } from "../state/editorStore";
-import { DEFAULT_PARAMS, isNeutral } from "../state/params";
-import { resolveOriginalView, type OriginalViewState } from "../state/originalView";
+import { useOriginalView } from "../hooks/useOriginalView";
+import type { OriginalViewState } from "../state/originalView";
 
 /**
  * 「查看原图 / 看修图结果」+「还原到精修前」的**纯展示**层。
@@ -107,36 +106,16 @@ export function OriginalViewControls({
   compact?: boolean;
   className?: string;
 }) {
+  // 用统一 hook 读取：只订阅基本类型，对象由带缓存的判定函数给出，
+  // 既避免 zustand 快照不稳，也保证与画布/空格读到的是同一份状态。
+  const view = useOriginalView();
   const hasPhoto = useEditorStore((state) => Boolean(state.activeId));
-  const paramsNeutral = useEditorStore((state) => {
-    const id = state.activeId;
-    if (!id) return true;
-    return isNeutral(state.params[id] ?? DEFAULT_PARAMS);
-  });
-  const pinned = useEditorStore((state) => state.originalPinned);
-  const holdOriginal = useEditorStore((state) => state.holdOriginal);
-  const retouchApplied = useEditorStore(
-    (state) => Boolean(state.activeId && state.oneClick.applied?.photoId === state.activeId),
-  );
   const hasBaseline = useEditorStore(
     (state) => Boolean(state.activeId && state.retouchBaseline[state.activeId]),
   );
   const toggleOriginalView = useEditorStore((state) => state.toggleOriginalView);
   const revertToBeforeRetouch = useEditorStore((state) => state.revertToBeforeRetouch);
   const notify = useEditorStore((state) => state.notify);
-
-  const view = useMemo(
-    () =>
-      resolveOriginalView({
-        hasPhoto,
-        paramsNeutral,
-        pinned,
-        holdOriginal,
-        retouchApplied,
-        hasBaseline,
-      }),
-    [hasPhoto, paramsNeutral, pinned, holdOriginal, retouchApplied, hasBaseline],
-  );
 
   return (
     <OriginalViewBar
