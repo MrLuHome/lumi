@@ -33,9 +33,16 @@ use crate::image_engine::params::ManualMask;
 use super::SkinMask;
 
 const INPUT_SIDE: u32 = 256;
-const CLASSES: usize = 6;
-const BODY_SKIN: usize = 2;
-const FACE_SKIN: usize = 3;
+/// 6 类语义（与 `model_registry::builtin::SELFIE_SKIN` 登记一致）。
+pub const CLASSES: usize = 6;
+pub const CLASS_BACKGROUND: usize = 0;
+pub const CLASS_HAIR: usize = 1;
+pub const CLASS_BODY_SKIN: usize = 2;
+pub const CLASS_FACE_SKIN: usize = 3;
+pub const CLASS_CLOTHES: usize = 4;
+pub const CLASS_OTHERS: usize = 5;
+const BODY_SKIN: usize = CLASS_BODY_SKIN;
+const FACE_SKIN: usize = CLASS_FACE_SKIN;
 /// 单张推理上限。tract 不暴露算子级中断钩子，超时只在 run 返回后检查
 /// （`inference/backend.rs::RunOptions` 的既有语义）。
 const INFER_TIMEOUT: Duration = Duration::from_secs(45);
@@ -155,7 +162,8 @@ pub fn infer(
     let bbox = super::face_bbox(geometry, image.width(), image.height());
     let (x0, y0, width, height) = bbox;
     let (crop, crop_x, crop_y, crop_side) = build_crop(image, bbox);
-    let skin_map = run_segmentation(plan, &crop)?;
+    let probabilities = run_segmentation(plan, &crop)?;
+    let skin_map = skin_alpha_from_probs(&probabilities);
 
     let mut model_alpha = vec![0f32; (width * height) as usize];
     let protect = super::feature_protection(geometry, width, height, x0, y0);
@@ -263,8 +271,97 @@ fn run_segmentation(plan: &LoadedPlan, crop: &RgbImage) -> AppResult<Vec<f32>> {
             AppError::Unsupported(reason.into())
         })?;
 
-    let probabilities = softmax_classes(logits)?;
-    Ok(skin_alpha_from_probs(&probabilities))
+    softmax_classes(logits)
+}
+
+/// 模型的原始 6 类概率（NCHW，256×256）与裁剪映射参数。
+///
+/// 之所以连裁剪参数一起返回：任何把 256×256 概率图映射回原图的调用方
+/// 都必须用**同一套**裁剪几何，否则各 provider 的蒙版会互相错位。
+pub struct RawParsing {
+    /// `[6, 256, 256]` 的 NCHW 布局概率。
+    pub probabilities: Vec<f32>,
+    pub crop_x: f32,
+    pub crop_y: f32,
+    pub crop_side: f32,
+}
+
+impl RawParsing {
+    #[inline]
+    pub fn prob(&self, class: usize, pixel: usize) -> f32 {
+        let pixel_count = (INPUT_SIDE as usize) * (INPUT_SIDE as usize);
+        if class >= CLASSES || pixel >= pixel_count {
+            return 0.0;
+        }
+        self.probabilities
+            .get(class * pixel_count + pixel)
+            .copied()
+            .unwrap_or(0.0)
+    }
+}
+
+/// 跑一次模型，返回**全部 6 类**概率。
+///
+/// 历史问题：`infer` 只取 `p(body-skin)+p(face-skin)`，把 hair / clothes /
+/// background / others 四个通道算完就丢掉——模型本来就能区分头发、衣服和背景，
+/// 只是下游没要。阶段 A 起这些通道必须保留，供头发/衣服/背景保护使用。
+pub fn infer_raw(
+    plan: &LoadedPlan,
+    image: &Image16,
+    geometry: &FaceGeometry,
+) -> AppResult<RawParsing> {
+    let bbox = super::face_bbox(geometry, image.width(), image.height());
+    let (crop, crop_x, crop_y, crop_side) = build_crop(image, bbox);
+    let probabilities = run_segmentation(plan, &crop)?;
+    Ok(RawParsing {
+        probabilities,
+        crop_x,
+        crop_y,
+        crop_side,
+    })
+}
+
+/// 把 256×256 概率图按裁剪几何双线性采样到 ROI 局部坐标。
+///
+/// `local` 为 ROI 内局部像素坐标，`(x0, y0)` 为 ROI 左上角全图坐标。
+#[inline]
+fn sample_prob_at(raw: &RawParsing, class: usize, global_x: f32, global_y: f32) -> f32 {
+    let source_x = (global_x - raw.crop_x) / raw.crop_side.max(1e-6) * INPUT_SIDE as f32;
+    let source_y = (global_y - raw.crop_y) / raw.crop_side.max(1e-6) * INPUT_SIDE as f32;
+    let x = source_x.clamp(0.0, (INPUT_SIDE - 1) as f32);
+    let y = source_y.clamp(0.0, (INPUT_SIDE - 1) as f32);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min((INPUT_SIDE - 1) as usize);
+    let y1 = (y0 + 1).min((INPUT_SIDE - 1) as usize);
+    let fx = x - x0 as f32;
+    let fy = y - y0 as f32;
+    let side = INPUT_SIDE as usize;
+    let p = |cx: usize, cy: usize| raw.prob(class, cy * side + cx);
+    let row0 = p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx;
+    let row1 = p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx;
+    (row0 * (1.0 - fy) + row1 * fy).clamp(0.0, 1.0)
+}
+
+/// 把某一类概率铺到 ROI 尺寸的 alpha（未做羽化/手绘/五官保护）。
+pub fn class_alpha_roi(
+    raw: &RawParsing,
+    class: usize,
+    x0: i32,
+    y0: i32,
+    width: u32,
+    height: u32,
+) -> Vec<f32> {
+    let mut out = vec![0f32; (width as usize) * (height as usize)];
+    for local_y in 0..height {
+        for local_x in 0..width {
+            let gx = (x0 + local_x as i32) as f32;
+            let gy = (y0 + local_y as i32) as f32;
+            out[(local_y * width + local_x) as usize] =
+                sample_prob_at(raw, class, gx, gy);
+        }
+    }
+    out
 }
 
 /// 沿类别维（NCHW 的 axis=1，步长 = 256×256）做**数值稳定**的 softmax。

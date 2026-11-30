@@ -75,9 +75,10 @@ pub fn build_skin_mask(
     manual: &ManualMask,
 ) -> AppResult<SkinMask> {
     let geometry = FaceGeometry::from_face(face, image.width(), image.height())?;
-    if let Some(plan) = onnx::load() {
-        match onnx::infer(&plan, image, &geometry, manual) {
-            Ok(mask) => return Ok(mask),
+    if onnx::load().is_some() {
+        // 走感知缓存：同一张脸在参数变化时不再重跑 ONNX（阶段 0 实测推理占渲染 89%）。
+        match crate::ai_engine::perception::parse_cached(image, &geometry) {
+            Ok(parsing) => return Ok(skin_mask_from_parsing(image, &geometry, &parsing, manual)),
             Err(error) => {
                 // 原因已由 onnx 写入 LAST_FAILURE（status 会显示），这里只回退。
                 eprintln!("[skin-segmentation] 模型分支失败，回退几何蒙版：{error}");
@@ -85,6 +86,39 @@ pub fn build_skin_mask(
         }
     }
     Ok(build_mask_from_geometry(image, &geometry, manual))
+}
+
+/// 由人类解析结果生成皮肤蒙版。
+///
+/// 与旧 `onnx::infer` 数学等价：`bilinear(p2+p3) == bilinear(p2)+bilinear(p3)`，
+/// 区别只是概率图来自缓存的 `Parsing`，因此同一张脸不会重复推理。
+fn skin_mask_from_parsing(
+    image: &Image16,
+    geometry: &FaceGeometry,
+    parsing: &crate::ai_engine::perception::Parsing,
+    manual: &ManualMask,
+) -> SkinMask {
+    let (x0, y0, width, height) = (parsing.x0, parsing.y0, parsing.width, parsing.height);
+    let skin = parsing.skin();
+    let protect = feature_protection(geometry, width, height, x0, y0);
+    let mut model_alpha = vec![0f32; (width as usize) * (height as usize)];
+    for (index, value) in model_alpha.iter_mut().enumerate() {
+        let raw = skin.alpha.get(index).copied().unwrap_or(0.0);
+        *value = (raw * protect.get(index).copied().unwrap_or(1.0)).clamp(0.0, 1.0);
+    }
+    let geometry_alpha = geometry_alpha(image, geometry, x0, y0, width, height);
+    let fused = onnx::fuse_alpha(&model_alpha, &geometry_alpha);
+    finalize_mask(
+        fused,
+        geometry,
+        manual,
+        x0,
+        y0,
+        width,
+        height,
+        image.width(),
+        image.height(),
+    )
 }
 
 /// 几何路径：与模型路径共用同一包围盒，保证手绘/橡皮坐标一致。
@@ -109,7 +143,7 @@ fn build_mask_from_geometry(
 }
 
 /// 人脸包围盒：覆盖额头到颈部，并额外留出画笔范围。
-fn face_bbox(
+pub(crate) fn face_bbox(
     geometry: &FaceGeometry,
     image_width: u32,
     image_height: u32,

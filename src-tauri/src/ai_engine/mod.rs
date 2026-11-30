@@ -6,6 +6,7 @@ pub mod body;
 pub mod face_frame;
 pub mod inference;
 pub mod model_registry;
+pub mod perception;
 pub mod retouch;
 pub mod segmentation;
 pub mod skin_segmentation;
