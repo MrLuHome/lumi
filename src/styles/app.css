@@ -582,6 +582,79 @@
   right: 14px;
 }
 
+/* 「当前在看哪一张」必须比普通标签更显眼：加一条左侧色条，不靠闪烁动画。 */
+.compare-tag.is-viewing-original {
+  border-color: rgba(224, 181, 124, 0.45);
+  color: var(--accent-strong);
+  background: rgba(28, 22, 12, 0.82);
+}
+
+.compare-tag.is-viewing-result {
+  border-color: rgba(120, 190, 255, 0.35);
+  color: rgb(186, 214, 240);
+}
+
+/* ── 原图/结果切换控件 ───────────────────────────────────────── */
+
+.original-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  /* 始终占位：即使按钮 disabled 也不塌陷，避免面板跳动。 */
+  min-height: 30px;
+}
+
+.original-view.is-compact {
+  gap: 6px;
+}
+
+.original-view-toggle {
+  position: relative;
+  /* 与空格共用状态，这里给一个稳定的最小宽度，切换文案时不抖动。 */
+  min-width: 104px;
+  justify-content: center;
+}
+
+.original-view-toggle.btn-active {
+  border-color: rgba(224, 181, 124, 0.55);
+  color: var(--accent-strong);
+}
+
+.original-view-state {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  color: var(--text-3);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.original-view-state.is-original {
+  border-color: rgba(224, 181, 124, 0.45);
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.original-view-state.is-result {
+  border-color: rgba(120, 190, 255, 0.30);
+  color: rgb(186, 214, 240);
+}
+
+.original-view-revert {
+  min-width: 92px;
+  justify-content: center;
+}
+
+.original-view-reason {
+  flex-basis: 100%;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-4);
+}
+
 .stage-busy {
   position: absolute;
   right: 14px;

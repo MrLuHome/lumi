@@ -18,6 +18,7 @@ import {
   type OneClickPlan,
 } from "../../state/slim";
 import { Slider } from "../ui/Slider";
+import { OriginalViewControls } from "../OriginalViewControls";
 import { ensureBeauty, ensureFaces, ensureGlobalReport, plainMessage } from "./analysis";
 import { planBodyShape, planFaceShape } from "../../lib/backend";
 
@@ -97,6 +98,8 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
   const setSlimItems = useEditorStore((state) => state.setSlimItems);
   const setSlimEntry = useEditorStore((state) => state.setSlimEntry);
   const setSubjectBrush = useEditorStore((state) => state.setSubjectBrush);
+  const captureRetouchBaseline = useEditorStore((state) => state.captureRetouchBaseline);
+  const setOriginalPinned = useEditorStore((state) => state.setOriginalPinned);
   const applyExternalParams = useEditorStore((state) => state.applyExternalParams);
   const toggleCompare = useEditorStore((state) => state.toggleCompare);
   const compareMode = useEditorStore((state) => state.compareMode);
@@ -146,7 +149,14 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
       if (!current) return;
       const modeLabel = ONE_CLICK_MODES.find((item) => item.id === mode)?.label ?? "自然";
       const next = applyOneClickPlan(current, plan);
+      // 只在「首次精修」时记录快照：重复精修不应把原图基线覆盖成上一版结果。
+      if (!useEditorStore.getState().retouchBaseline[photo.id]) {
+        captureRetouchBaseline(photo.id, current);
+      }
       applyExternalParams(photo.id, next, `一键精修·${modeLabel}`);
+      // 精修刚写入结果：无论之前是否停在「看原图」，都要把画面切回结果，
+      // 否则用户会以为「点了精修没反应」。
+      setOriginalPinned(false);
       setOneClickApplied(toAppliedPlan(plan, photo.id, mode, overall));
       const anchors = state.slimReports[photo.id]?.anchors ?? {};
       const deltas = tonalDeltas(state.slimReports[photo.id]?.report ?? null);
@@ -164,6 +174,8 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
     [
       photo,
       applyExternalParams,
+      captureRetouchBaseline,
+      setOriginalPinned,
       setOneClickApplied,
       setSlimItems,
       setOneClickStatus,
@@ -389,6 +401,12 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
         <h2>一键精修</h2>
         <p className="slim-sub">照片只在这台电脑上处理，不会上传</p>
       </div>
+
+      {/* 对比 / 还原：始终在面板顶部，不随滚动或条件消失。 */}
+      <section className="slim-section slim-compare">
+        <div className="section-title">对比原图</div>
+        <OriginalViewControls />
+      </section>
 
       <section className="slim-section">
         <div className="section-title">力度</div>

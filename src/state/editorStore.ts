@@ -100,6 +100,7 @@ import {
   type SixItemState,
 } from "./slim";
 import { buildProjectSnapshot, type ProjectMeta, type ProjectSnapshot } from "./project";
+import { resolveOriginalView } from "./originalView";
 import { devLog } from "../lib/diagnostics";
 
 export const COALESCE_WINDOW_MS = 600;
@@ -453,6 +454,23 @@ export interface EditorState {
   toggleCompare: () => void;
   setCompareSplit: (value: number) => void;
   setHoldOriginal: (value: boolean) => void;
+  /**
+   * 「查看原图」的**锁定**状态（按钮点出来的，不是按住空格）。
+   * 与 `holdOriginal` 是两条独立路径，最终由 `resolveOriginalView` 合并。
+   */
+  originalPinned: boolean;
+  toggleOriginalView: () => void;
+  setOriginalPinned: (value: boolean) => void;
+  /**
+   * 精修前的参数快照（按 photoId）。用于「一键还原」。
+   * 只活在内存里，不进项目文件。
+   */
+  retouchBaseline: Record<string, EditParams>;
+  /** 精修写入参数时记录快照，供「还原」使用。 */
+  captureRetouchBaseline: (photoId: string, before: EditParams) => void;
+  clearRetouchBaseline: (photoId: string) => void;
+  /** 一键还原到精修前：撤销栈里留一条记录，可再撤销回来。 */
+  revertToBeforeRetouch: () => void;
 
   setViewport: (size: Size) => void;
   setFitZoom: (value: number) => void;
@@ -696,6 +714,8 @@ export function createEditorStore() {
       compareMode: "off",
       compareSplit: 0.5,
       holdOriginal: false,
+      originalPinned: false,
+      retouchBaseline: {},
 
       zoom: 0.6,
       fitZoom: 0.6,
@@ -1095,6 +1115,10 @@ export function createEditorStore() {
             status: state.oneClick.status === "error" ? "idle" : state.oneClick.status,
             error: null,
           },
+          // 换照片必须回到「看结果」：否则新照片会以别人的原图视角打开，
+          // 看起来像「切换后修图效果丢了」。
+          originalPinned: false,
+          holdOriginal: false,
           renderWarnings: [],
           reshapeReports: [],
           faceRetouchReports: [],
@@ -1218,6 +1242,10 @@ export function createEditorStore() {
           slimReports: {},
           slimItems: defaultSixItems(),
           oneClick: defaultOneClick(),
+          // 打开项目 = 换了一整批照片：对比锁定与精修基线都不属于新项目。
+          originalPinned: false,
+          holdOriginal: false,
+          retouchBaseline: {},
           maskVisible: false,
           maskPreview: null,
           maskStatus: "idle",
@@ -1312,6 +1340,10 @@ export function createEditorStore() {
           slimReports: {},
           slimItems: defaultSixItems(),
           oneClick: defaultOneClick(),
+          // 关项目后不能残留「看原图」锁定或别的项目的精修基线。
+          originalPinned: false,
+          holdOriginal: false,
+          retouchBaseline: {},
           maskPreview: null,
           maskStatus: "idle",
           maskError: null,
@@ -1409,6 +1441,9 @@ export function createEditorStore() {
           params: { ...state.params, [photoId]: step.state },
           history: { ...state.history, [photoId]: step.history },
           lastEdit: null,
+          // 撤销回到无修改时，「看原图」必须自动退出：
+          // 否则锁定标志残留，下一次修图会被旧状态影响（卡在原图）。
+          originalPinned: isNeutral(step.state) ? false : state.originalPinned,
         });
       },
 
@@ -1424,6 +1459,7 @@ export function createEditorStore() {
           params: { ...state.params, [photoId]: step.state },
           history: { ...state.history, [photoId]: step.history },
           lastEdit: null,
+          originalPinned: isNeutral(step.state) ? false : state.originalPinned,
         });
       },
 
@@ -1431,6 +1467,58 @@ export function createEditorStore() {
       toggleCompare: () => set({ compareMode: get().compareMode === "split" ? "off" : "split" }),
       setCompareSplit: (value) => set({ compareSplit: clamp(value, 0.02, 0.98) }),
       setHoldOriginal: (value) => set({ holdOriginal: value }),
+
+      toggleOriginalView: () => {
+        const state = get();
+        const photoId = state.activeId;
+        if (!photoId) return;
+        // 参数归零时切换没有意义：不静默翻转，交给 UI 的 disabled + 原因说明。
+        if (isNeutral(state.params[photoId] ?? DEFAULT_PARAMS)) return;
+        set({ originalPinned: !state.originalPinned });
+      },
+      setOriginalPinned: (value) => set({ originalPinned: value }),
+
+      captureRetouchBaseline: (photoId, before) =>
+        set((state) => ({
+          retouchBaseline: { ...state.retouchBaseline, [photoId]: cloneParams(before) },
+        })),
+
+      clearRetouchBaseline: (photoId) =>
+        set((state) => {
+          const next = { ...state.retouchBaseline };
+          delete next[photoId];
+          return { retouchBaseline: next };
+        }),
+
+      revertToBeforeRetouch: () => {
+        if (!editable()) return;
+        const state = get();
+        const photoId = state.activeId;
+        if (!photoId) return;
+        const baseline = state.retouchBaseline[photoId];
+        if (!baseline) {
+          get().notify("info", "没有可还原的修图结果");
+          return;
+        }
+        const current = state.params[photoId] ?? DEFAULT_PARAMS;
+        if (paramsEqual(current, baseline)) {
+          // 已经在原图状态：再点一次就回到结果，避免按钮变成死按钮。
+          get().toggleOriginalView();
+          return;
+        }
+        set({
+          params: { ...state.params, [photoId]: cloneParams(baseline) },
+          history: {
+            ...state.history,
+            [photoId]: pushHistory(state.history[photoId], current, "还原到精修前", Date.now()),
+          },
+          lastEdit: null,
+          originalPinned: false,
+          // 还原后这份快照仍然有效：用户可以再点「看修图结果」/再精修。
+          oneClick: { ...state.oneClick, applied: null },
+        });
+        get().notify("success", "已还原到精修前，⌘Z 可恢复修图结果");
+      },
 
       setViewport: (size) => {
         const state = get();
@@ -2299,11 +2387,14 @@ export const selectActiveBodyAdjust = (state: EditorState) =>
  * - 参数归零：直接用原图，省一次后端渲染；
  * - 放大到 100% 以上：即使参数归零，也要用预览器为高清请求回来的 3200px 结果，
  *   否则「实际像素」看到的仍是 1800px 的模糊预览（高清请求白跑）；
- * - 其余情况用最近一次渲染结果。
+ * - 「查看原图」锁定或按住空格时返回 null：画布只显示底图，
+ *   切换在任何缩放比例下都走同一条路径，不会出现「一半原图一半效果」。
  */
 export function selectEffectUrl(state: EditorState): string | null {
   const photo = selectActivePhoto(state);
   if (!photo) return null;
+  // 与按钮/空格共用的同一份判定：两条入口状态永远一致。
+  if (state.originalPinned || state.holdOriginal) return null;
   const params = selectActiveParams(state);
   const detailed = state.zoom >= DETAIL_ZOOM_THRESHOLD;
   if (isNeutral(params)) {
@@ -2311,4 +2402,17 @@ export function selectEffectUrl(state: EditorState): string | null {
     return state.renderedPreviews[photo.id]?.url ?? photo.previewUrl;
   }
   return state.renderedPreviews[photo.id]?.url ?? photo.previewUrl;
+}
+
+/** 「查看原图」按钮是否可用（无照片/无修改时为 false，UI 用同一份判定）。 */
+export function selectOriginalView(state: EditorState) {
+  const photo = selectActivePhoto(state);
+  return resolveOriginalView({
+    hasPhoto: Boolean(photo),
+    paramsNeutral: photo ? isNeutral(selectActiveParams(state)) : true,
+    pinned: state.originalPinned,
+    holdOriginal: state.holdOriginal,
+    retouchApplied: Boolean(state.activeId && state.oneClick.applied?.photoId === state.activeId),
+    hasBaseline: Boolean(state.activeId && state.retouchBaseline[state.activeId]),
+  });
 }

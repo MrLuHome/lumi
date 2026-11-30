@@ -35,6 +35,7 @@ import {
 import { formatDuration, formatFileSize } from "./lib/format";
 import { platformClass } from "./lib/platform";
 import { devLog, safeName } from "./lib/diagnostics";
+import { keyTargetShape, spaceHoldsOriginal } from "./lib/shortcuts";
 import {
   selectActiveParams,
   selectActivePhoto,
@@ -483,9 +484,10 @@ export default function App() {
 
   // 全局快捷键
   useEffect(() => {
-    const isTyping = (target: EventTarget | null) =>
-      target instanceof HTMLElement &&
-      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    const isTyping = (target: EventTarget | null) => {
+      const shape = keyTargetShape(target);
+      return shape.tagName === "INPUT" || shape.tagName === "TEXTAREA" || Boolean(shape.contentEditable);
+    };
 
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useEditorStore.getState();
@@ -526,8 +528,7 @@ export default function App() {
         void handleExport();
         return;
       }
-      // 菜单与工具栏标注的「分屏对比 ⌘\」必须真的可用；
-      // 否则这条快捷键会掉进下面的 case "\\" 变成「按住看原图」。
+      // 菜单与工具栏标注的「分屏对比 ⌘\」必须真的可用。
       if (mod && event.key === "\\") {
         event.preventDefault();
         state.toggleCompare();
@@ -536,7 +537,10 @@ export default function App() {
       if (typing) return;
 
       switch (event.key) {
-        case "\\":
+        case " ":
+          // 空格：按住看原图。带修饰键、或在输入框/按钮上时不抢。
+          if (!spaceHoldsOriginal(keyTargetShape(event.target), { mod })) break;
+          // 否则空格默认会滚动页面；这里改成「按住看原图」。
           event.preventDefault();
           state.setHoldOriginal(true);
           break;
@@ -566,7 +570,7 @@ export default function App() {
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === "\\") useEditorStore.getState().setHoldOriginal(false);
+      if (event.key === " ") useEditorStore.getState().setHoldOriginal(false);
     };
     const onBlur = () => useEditorStore.getState().setHoldOriginal(false);
 

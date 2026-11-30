@@ -20,6 +20,7 @@ import {
   type SixItemId,
 } from "../../state/slim";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { OriginalViewControls } from "../OriginalViewControls";
 import { ShapeItemRow } from "./ShapeItemRow";
 import { SixItemRow } from "./SixItemRow";
 import { ensureFaces, ensureGlobalReport, plainMessage } from "./analysis";
@@ -245,6 +246,12 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
         <h2>手动调整</h2>
         <p className="slim-sub">八个开关，调到你觉得自然就行</p>
       </div>
+
+      {/* 手动调整同样需要「看原图 / 还原」，否则这里改完没法直观对比。 */}
+      <section className="slim-section slim-compare">
+        <div className="section-title">对比原图</div>
+        <OriginalViewControls />
+      </section>
 
       <ManualNotice
         faceStatus={faceStatus}

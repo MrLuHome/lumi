@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ImagePlus } from "lucide-react";
 import type { MeshPreview, PhotoAsset } from "../types";
 import { previewSubjectMask, reshapeMesh } from "../lib/backend";
-import { selectActiveBodyAdjust, selectActiveFaces, selectActiveParams, useEditorStore } from "../state/editorStore";
+import {
+  selectActiveBodyAdjust,
+  selectActiveFaces,
+  selectActiveParams,
+  selectOriginalView,
+  useEditorStore,
+} from "../state/editorStore";
 import { isDesktopRuntime } from "../lib/platform";
 import { DEBUG_OVERLAYS_ENABLED } from "./slim/featureFlags";
 
@@ -27,6 +33,9 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
   const compareMode = useEditorStore((state) => state.compareMode);
   const compareSplit = useEditorStore((state) => state.compareSplit);
   const holdOriginal = useEditorStore((state) => state.holdOriginal);
+  const originalPinned = useEditorStore((state) => state.originalPinned);
+  /** 与按钮/空格共用的同一份判定：画布不自己拼装状态。 */
+  const originalView = useEditorStore(selectOriginalView);
   const dragActive = useEditorStore((state) => state.dragActive);
   const rendering = useEditorStore((state) => state.renderStatus === "rendering");
   const renderError = useEditorStore((state) => state.renderError);
@@ -793,7 +802,7 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
             )}
           </div>
 
-          {compareMode === "split" && !holdOriginal && (
+          {compareMode === "split" && !holdOriginal && !originalPinned && (
             <>
               <div
                 className="split-handle"
@@ -819,7 +828,18 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
             </>
           )}
 
-          {holdOriginal && <span className="compare-tag tag-left">原图（按住 \）</span>}
+          {/*
+            「看原图」状态必须能一眼看到：空格与按钮共用同一个 store 状态，
+            所以这里只需读一次，两条入口不会各说各话。
+            只有「确实存在修图结果」时才标「修图结果」，参数归零的裸图不打标签。
+          */}
+          {originalView.showingOriginal ? (
+            <span className="compare-tag tag-left is-viewing-original">
+              原图{holdOriginal ? "（按住空格）" : "（已锁定）"}
+            </span>
+          ) : originalView.enabled ? (
+            <span className="compare-tag tag-right is-viewing-result">修图结果</span>
+          ) : null}
 
           {rendering && (
             <div className="stage-busy">
@@ -859,7 +879,7 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
               <kbd>1</kbd> 实际像素
             </span>
             <span>
-              <kbd>\</kbd> 按住看原图
+              <kbd>空格</kbd> 按住看原图
             </span>
           </div>
         </div>
