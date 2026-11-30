@@ -8,12 +8,6 @@ use crate::image_engine::buffer::{ensure_reasonable_size, Image16};
 
 pub const SUPPORTED_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "tif", "tiff"];
 
-/// RAW 扩展名：当前 Beta 未开放导入（LibRaw 许可仍待审核）。
-const RAW_EXTENSIONS: [&str; 20] = [
-    "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "rw2", "orf", "raf", "dng", "pef",
-    "srw", "erf", "kdc", "mrw", "x3f", "3fr", "iiq",
-];
-
 fn extension_of(path: &Path) -> Option<String> {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -50,10 +44,12 @@ pub fn is_supported_extension(path: &Path) -> bool {
 }
 
 /// 是否是 RAW 扩展名（当前 Beta 明确拒绝，不静默跳过）。
+///
+/// 复用 [`crate::image_engine::raw::is_raw_path`] 的单一真源，避免两处后缀表
+/// 不一致导致 fff/mos/mef/rwl/raw 被静默当作不支持格式。`tif/tiff` 不在 RAW
+/// 列表中（那是普通 TIFF 的合法后缀）。
 pub fn is_raw_extension(path: &Path) -> bool {
-    extension_of(path)
-        .map(|ext| RAW_EXTENSIONS.contains(&ext.as_str()))
-        .unwrap_or(false)
+    crate::image_engine::raw::is_raw_path(path)
 }
 
 pub fn format_label(path: &Path) -> String {
@@ -69,8 +65,7 @@ pub fn format_label(path: &Path) -> String {
 
 /// 解码并按 EXIF Orientation 摆正；16-bit 源图保留 16-bit 精度。
 pub fn decode(path: &Path) -> AppResult<DecodedImage> {
-    let extension = extension_of(path).unwrap_or_default();
-    if RAW_EXTENSIONS.contains(&extension.as_str()) {
+    if is_raw_extension(path) {
         // 诚实报错：RAW 解码器存在，但本轮 Beta 未开放导入。
         return Err(AppError::Unsupported(format!(
             "{} 是 RAW 文件，当前 Beta 未开放 RAW 导入（LibRaw 许可审核中）",

@@ -66,7 +66,7 @@ pub fn params_from_strength(smoothing: f32, texture: f32, detail: f32) -> Bilate
         // 回注地板只看纹理/细节旋钮：texture 高 → 地板高 → 多回注（护毛孔）；
         // texture 低（肤质本身光滑/要求强磨皮）→ 地板低 → 少回注。
         // 强度 s 不再进入地板，净平滑 ≈ s × (1 − floor)，对 s 线性。
-        detail_keep_floor: (0.15 + 0.45 * texture).clamp(0.10, 0.75),
+        detail_keep_floor: (0.08 + 0.36 * texture).clamp(0.08, 0.65),
     }
 }
 
@@ -241,10 +241,7 @@ fn grid_core(
     for level in (1..=levels).rev() {
         cancel.check()?;
         let scale = 1u32 << level.min(3);
-        let (lw, lh) = (
-            ((width + scale - 1) / scale).max(4),
-            ((height + scale - 1) / scale).max(4),
-        );
+        let (lw, lh) = (width.div_ceil(scale).max(4), height.div_ceil(scale).max(4));
 
         let t_down = Instant::now();
         let mut low = downsample_rgb(rgb, width, height, lw, lh);

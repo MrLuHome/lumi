@@ -271,8 +271,8 @@ fn grad_energy(img: &[f32], w: usize, h: usize, x: usize, y: usize) -> Option<f3
 
 /// 2× 盒式降采样（单通道/权重共用），奇数边回退单样本。
 fn downsample2(src: &[f32], w: usize, h: usize) -> (Vec<f32>, usize, usize) {
-    let dw = (w + 1) / 2;
-    let dh = (h + 1) / 2;
+    let dw = w.div_ceil(2);
+    let dh = h.div_ceil(2);
     let mut out = vec![0f32; dw * dh];
     for dy in 0..dh {
         for dx in 0..dw {
@@ -298,8 +298,8 @@ fn downsample2(src: &[f32], w: usize, h: usize) -> (Vec<f32>, usize, usize) {
 }
 
 fn downsample2_rgb(src: &[f32], w: usize, h: usize) -> (Vec<f32>, usize, usize) {
-    let dw = (w + 1) / 2;
-    let dh = (h + 1) / 2;
+    let dw = w.div_ceil(2);
+    let dh = h.div_ceil(2);
     let mut out = vec![0f32; dw * dh * 3];
     for c in 0..3 {
         let mut plane = vec![0f32; w * h];

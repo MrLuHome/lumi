@@ -43,6 +43,7 @@ import type {
   RawCapabilities,
   RawDevelopParams,
   RawDevelopResult,
+  RawPreviewResult,
   RawInfo,
   RenderProgress,
   RenderResult,
@@ -124,12 +125,26 @@ export async function rawInfo(path: string): Promise<RawInfo> {
   return invoke<RawInfo>("raw_info", { path });
 }
 
+/**
+ * 快速预览：后端优先返回相机内嵌 JPEG，没有时按 `maxEdge` 长边显影。
+ *
+ * 注意签名与 `raw_develop` 不同：这里只有 `maxEdge`，没有显影参数。
+ */
 export async function rawPreview(
   path: string,
-  params?: Partial<RawDevelopParams> | null,
+  maxEdge?: number,
+): Promise<RawPreviewResult> {
+  if (!isDesktopRuntime()) throw new Error("RAW 显影需要在桌面端运行");
+  return invoke<RawPreviewResult>("raw_preview", { path, maxEdge: maxEdge ?? null });
+}
+
+/** 按显影参数真实渲染 RAW（与 `raw_preview` 是两条不同命令）。 */
+export async function rawDevelop(
+  path: string,
+  params: RawDevelopParams,
 ): Promise<RawDevelopResult> {
   if (!isDesktopRuntime()) throw new Error("RAW 显影需要在桌面端运行");
-  return invoke<RawDevelopResult>("raw_preview", { path, params: params ?? null });
+  return invoke<RawDevelopResult>("raw_develop", { path, params });
 }
 
 export async function rawCapabilities(): Promise<RawCapabilities> {

@@ -84,7 +84,6 @@ pub async fn analyze_beauty(
     let repo = repo.inner().clone();
     let model_file = model_path(&app);
     let resource = app.path().resource_dir().ok();
-    let skin_model = model::status(resource.as_deref());
 
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
@@ -136,6 +135,12 @@ pub async fn analyze_beauty(
             )?);
         }
         emit(&app, "完成", 1.0);
+        // 在 build_skin_mask 真正执行后查询状态：若推理阶段发生加载失败或超时回退，
+        // 这里必须如实反映 available=false 与原因，绝不在界面上假装 AI 分割生效。
+        let skin_model = model::status(resource.as_deref());
+        if !skin_model.available && !skin_model.reason.is_empty() {
+            warnings.push(skin_model.reason.clone());
+        }
 
         Ok(BeautyAnalysis {
             faces: suggestions,
@@ -167,6 +172,7 @@ pub struct MaskPreview {
 /// 生成“显示蒙版”叠加图。使用与渲染完全相同的蒙版构建函数。
 #[tauri::command]
 pub async fn preview_skin_mask(
+    app: AppHandle,
     state: State<'_, ImageCache>,
     repo: State<'_, FaceRepository>,
     path: String,
@@ -174,6 +180,8 @@ pub async fn preview_skin_mask(
 ) -> AppResult<MaskPreview> {
     let cache = state.inner().clone();
     let repo = repo.inner().clone();
+    // 与 `analyze_beauty` 一致：带上资源目录，蒙版预览与一键美肤报告同一个 method。
+    let resource = app.path().resource_dir().ok();
 
     tauri::async_runtime::spawn_blocking(move || {
         let cached = cache.load(Path::new(&path))?;
@@ -208,7 +216,7 @@ pub async fn preview_skin_mask(
             height: encoded.height,
             skin_ratio,
             faces: masks.len(),
-            method: model::status(None).method,
+            method: model::status(resource.as_deref()).method,
             warnings,
         })
     })

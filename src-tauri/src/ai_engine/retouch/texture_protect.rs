@@ -4,7 +4,6 @@
 //! 输出 w∈[0,1]：1=允许改变，0=完全保护（与 geometry::ProtectionMask 语义一致）。
 
 use crate::ai_engine::face_frame::FaceGeometry;
-use crate::ai_engine::retouch::filter::box_mean;
 use crate::ai_engine::skin_segmentation::{feature_protection, SkinMask};
 use crate::error::AppResult;
 use crate::image_engine::buffer::Image16;
@@ -136,7 +135,7 @@ pub fn combine_with_skin(skin_alpha: &[f32], protect: &[f32]) -> Vec<f32> {
     skin_alpha
         .iter()
         .zip(protect.iter())
-        .map(|(s, p)| (s.clamp(0.0, 1.0) * p.clamp(0.0, 1.0)))
+        .map(|(s, p)| s.clamp(0.0, 1.0) * p.clamp(0.0, 1.0))
         .collect()
 }
 

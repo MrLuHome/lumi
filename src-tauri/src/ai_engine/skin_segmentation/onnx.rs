@@ -38,7 +38,7 @@ const BODY_SKIN: usize = 2;
 const FACE_SKIN: usize = 3;
 /// 单张推理上限。tract 不暴露算子级中断钩子，超时只在 run 返回后检查
 /// （`inference/backend.rs::RunOptions` 的既有语义）。
-const INFER_TIMEOUT: Duration = Duration::from_secs(12);
+const INFER_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// 已编译 plan 只加载一次；失败不缓存，便于权重被修复后重试。
 static PLAN: OnceLock<Arc<LoadedPlan>> = OnceLock::new();

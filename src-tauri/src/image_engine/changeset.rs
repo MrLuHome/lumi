@@ -108,6 +108,9 @@ pub enum Operation {
     /// 新导入的照片。已存在的路径会被拒绝（避免重复图元）。
     #[serde(rename_all = "camelCase")]
     AddPhoto { photo: Value },
+    /// 从项目中移除一张照片。必须显式调用，不能靠「新数组里没有它」隐式删除。
+    #[serde(rename_all = "camelCase")]
+    RemovePhoto { photo: String },
     /// 来源信息（sourceType/path/hash/metadata）。`metadata: null` 表示清空快照。
     #[serde(rename_all = "camelCase")]
     UpdateSource { photo: String, patch: Value },
@@ -628,6 +631,21 @@ fn apply_operation(raw: &mut Value, operation: &Operation) -> Result<(), ChangeS
             photos.push(photo.clone());
             Ok(())
         }
+        Operation::RemovePhoto { photo } => {
+            let photos = raw["photos"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("项目缺少 photos"))?;
+            let before = photos.len();
+            photos.retain(|entry| entry.get("path").and_then(Value::as_str) != Some(photo.as_str()));
+            if photos.len() == before {
+                return Err(not_found(format!("照片 {photo}")));
+            }
+            // 项目至少要留一张照片：空项目在加载时会被判为损坏。
+            if photos.is_empty() {
+                return Err(invalid("不能移除最后一张照片（项目不能为空）"));
+            }
+            Ok(())
+        }
         Operation::UpdateSource { photo, patch } => {
             let index = photo_index(raw, photo)?;
             ensure_patch(patch, &source_keys())?;
@@ -1093,5 +1111,68 @@ mod tests {
         .unwrap();
         let doc = project::load(&path).unwrap();
         assert_eq!(doc.photos[0].params.contrast, -5.0);
+    }
+
+    #[test]
+    fn remove_photo_is_explicit_and_keeps_the_rest_intact() {
+        let path = temp_project("remove-photo");
+        write_base(&path);
+        // 先加一张，再从项目里删掉它：只该少这一张，其余字段原样。
+        apply(
+            &path,
+            &cs(vec![Operation::AddPhoto {
+                photo: json!({
+                    "path": "/photos/b.jpg",
+                    "params": {},
+                    "masks": [],
+                    "export": null,
+                    "sourceHash": "def",
+                    "faces": [],
+                    "subjects": [],
+                    "maskMeta": null,
+                }),
+            }]),
+        )
+        .unwrap();
+        let mut request = cs(vec![Operation::RemovePhoto {
+            photo: "/photos/b.jpg".into(),
+        }]);
+        request.base_revision = 5;
+        request.request_id = "req-remove".into();
+        apply(&path, &request).unwrap();
+
+        let doc = project::load(&path).unwrap();
+        assert_eq!(doc.photos.len(), 1);
+        assert_eq!(doc.photos[0].path, "/photos/a.jpg");
+        assert_eq!(doc.photos[0].params.exposure, 0.0);
+        assert_eq!(doc.photos[0].extra.get("futurePhotoField"), Some(&json!(7)));
+        assert_eq!(doc.extra.get("futureDocField"), Some(&json!(["keep"])));
+    }
+
+    #[test]
+    fn remove_photo_rejects_unknown_path_and_last_photo() {
+        let path = temp_project("remove-photo-guard");
+        write_base(&path);
+        let unknown = apply(
+            &path,
+            &cs(vec![Operation::RemovePhoto {
+                photo: "/photos/nope.jpg".into(),
+            }]),
+        )
+        .unwrap_err();
+        assert_eq!(unknown.kind(), "TARGET_NOT_FOUND");
+
+        // 只剩一张时不允许删：空项目在加载期会被判成损坏。
+        let last = apply(
+            &path,
+            &cs(vec![Operation::RemovePhoto {
+                photo: "/photos/a.jpg".into(),
+            }]),
+        )
+        .unwrap_err();
+        assert_eq!(last.kind(), "INVALID_OPERATION");
+        let doc = project::load(&path).unwrap();
+        assert_eq!(doc.photos.len(), 1);
+        assert_eq!(doc.revision, 4, "失败不得写盘");
     }
 }

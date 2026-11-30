@@ -116,8 +116,8 @@ fn build_skin_mask_dispatches_to_the_model_branch_without_changing_signature() {
     );
     let mask = build_skin_mask(&image, &face, &ManualMask::default())
         .expect("分派到模型分支后不得失败");
-    assert_eq!(mask.width > 0, true);
-    assert_eq!(mask.height > 0, true);
+    assert!(mask.width > 0);
+    assert!(mask.height > 0);
 }
 
 #[test]
@@ -293,7 +293,8 @@ fn failure_injection_never_panics_and_never_loads_untrusted_bytes() {
     std::fs::create_dir_all(&nested).unwrap();
     let fake = nested.join(builtin::SELFIE_SKIN.file_name);
     std::fs::write(&fake, vec![0x08u8; builtin::SELFIE_SKIN.size_bytes as usize]).unwrap();
-    let error = onnx::load_from_spec(&builtin::SELFIE_SKIN, &[dir.clone()]).unwrap_err();
+    let error =
+        onnx::load_from_spec(&builtin::SELFIE_SKIN, std::slice::from_ref(&dir)).unwrap_err();
     assert!(
         error.contains("SHA256 不符") || error.contains("文件头"),
         "{error}"

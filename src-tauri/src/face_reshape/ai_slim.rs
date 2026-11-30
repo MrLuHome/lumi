@@ -21,9 +21,9 @@ impl SlimStyle {
     /// 未触碰质量门前的目标强度上限。
     pub fn max_strength(self) -> f32 {
         match self {
-            Self::Natural => 35.0,
-            Self::Refined => 55.0,
-            Self::Advanced => 70.0,
+            Self::Natural => 55.0,
+            Self::Refined => 75.0,
+            Self::Advanced => 92.0,
         }
     }
 

@@ -20,6 +20,16 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** 按步长决定显示精度：step=0.05 时显示两位小数，step=1 时显示整数。 */
+function formatValue(value: number, step: number): string {
+  if (!Number.isFinite(value)) return "0";
+  if (step >= 1) return String(Math.round(value));
+  const decimals = Math.min(4, Math.max(1, Math.ceil(-Math.log10(step))));
+  const fixed = value.toFixed(decimals);
+  // 去掉 "1.50" 这类尾随 0，但仍然保留步长精度内的有效小数。
+  return fixed.replace(/\.?0+$/, "") || "0";
+}
+
 export function Slider({
   label,
   value,
@@ -36,21 +46,22 @@ export function Slider({
   const zeroRatio = (0 - min) / (max - min);
   const fillLeft = bipolar ? Math.min(ratio, zeroRatio) : 0;
   const fillWidth = bipolar ? Math.abs(ratio - zeroRatio) : ratio;
-  const active = Math.abs(value - defaultValue) >= 0.5;
+  // 「是否偏离默认值」也要按步长判断：0.05 步长的 0.02 抖动不该点亮。
+  const active = Math.abs(value - defaultValue) >= Math.min(0.5, step / 2 || 0.5);
 
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(String(Math.round(value)));
+  const [text, setText] = useState(formatValue(value, step));
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!editing) setText(String(Math.round(value)));
-  }, [value, editing]);
+    if (!editing) setText(formatValue(value, step));
+  }, [value, editing, step]);
 
   const commit = () => {
     const numeric = Number.parseFloat(text);
     if (Number.isFinite(numeric)) onChange(clamp(numeric, min, max));
     setEditing(false);
-    setText(String(Math.round(Number.isFinite(numeric) ? clamp(numeric, min, max) : value)));
+    setText(formatValue(Number.isFinite(numeric) ? clamp(numeric, min, max) : value, step));
   };
 
   return (

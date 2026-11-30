@@ -73,6 +73,7 @@ pnpm app:dev
 pnpm app:build
 
 # 5. Beta 发行包（不含 LibRaw，与 1.0 Beta 一致）
+#    同时用 tauri.beta.conf.json 覆盖 bundle：不含 LibRaw 资源、不打未验证的 Windows 安装包。
 pnpm app:build:beta
 ```
 
@@ -180,7 +181,7 @@ cargo test
 | `F` | 适应窗口 |
 | `1` | 实际像素（100%） |
 | `2` | 放大到 200% |
-| `⌘\` | 分屏对比（菜单标注；以实际绑定为准） |
+| `⌘\` | 分屏对比 |
 
 > 注意：`⌘O` 是**导入**，打开项目是 `⇧⌘O`。该键位已在发行说明中记录，与部分软件习惯不同。
 

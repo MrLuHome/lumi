@@ -25,7 +25,7 @@ const FACE_RINGS: [(f32, f32, f32, usize); 4] = [
     (0.97, 1.30, 1.0, 24),
 ];
 const FACE_CENTER_V: f32 = 0.18;
-const OUTER_RING: (f32, f32, usize) = (1.18, 1.55, 24);
+const OUTER_RING: (f32, f32, usize) = (1.32, 1.72, 24);
 
 struct RingSpec {
     rx: f32,

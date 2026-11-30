@@ -142,17 +142,19 @@ export default function App() {
   useEffect(() => {
     return useEditorStore.subscribe((state, previous) => {
       if (state.unsaved || state.loadSession.phase === "restoring") return;
+      // 切照片会把该照片自己的色彩/导出设置同步到界面（见 setActive），
+      // 那是「显示」，不是编辑：只看 dirty 标记的翻转，不看对象引用变化。
+      const dirtySettings =
+        (state.exportDirty && !previous.exportDirty) ||
+        (state.colorDirty && !previous.colorDirty);
       const changed =
         state.photos !== previous.photos ||
         state.params !== previous.params ||
-        state.exportSettings !== previous.exportSettings ||
-        state.exportDirty !== previous.exportDirty ||
-        state.colorSettings !== previous.colorSettings ||
-        state.colorDirty !== previous.colorDirty ||
         state.projectSourceHashes !== previous.projectSourceHashes ||
         state.projectFaceRecords !== previous.projectFaceRecords ||
         state.computePreference !== previous.computePreference ||
-        state.rawByPhoto !== previous.rawByPhoto;
+        state.rawByPhoto !== previous.rawByPhoto ||
+        dirtySettings;
       if (changed) state.setUnsaved(true);
     });
   }, []);
@@ -234,18 +236,21 @@ export default function App() {
         // 新项目首次保存：需要创建文件，仍使用整包写入。
         const doc = buildProjectDoc(state);
         saved = await saveProject(doc, state.projectPath ?? undefined);
-        const createdAt = state.projectMeta.createdAt || doc.createdAt;
-        useEditorStore.getState().setPersistenceBaseline({
-          ...doc,
-          projectUuid: saved.projectUuid,
-          revision: saved.revision,
-          createdAt,
-          updatedAt: new Date().toISOString(),
-        });
       }
       useEditorStore.getState().setProjectPath(saved.path);
       // 回写项目身份与保存代数：防止下一次保存用旧快照覆盖更新的磁盘内容。
       useEditorStore.getState().setProjectSaved({
+        projectUuid: saved.projectUuid,
+        revision: saved.revision,
+        createdAt: state.projectMeta.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      // 关键：无论整包还是增量，保存成功后都要把**本次写盘结果**当成新基线。
+      // 否则 rawDoc 停留在上一次保存的内容：
+      // - 改完再改回去会被判成「没有需要保存的修改」，磁盘留着旧值；
+      // - 新增过的照片下次保存会重复 addPhoto 被后端拒绝。
+      useEditorStore.getState().setPersistenceBaseline({
+        ...buildProjectDoc(useEditorStore.getState()),
         projectUuid: saved.projectUuid,
         revision: saved.revision,
         createdAt: state.projectMeta.createdAt || new Date().toISOString(),
@@ -273,9 +278,12 @@ export default function App() {
 
   const handleOpenProject = useCallback(async () => {
     const started = performance.now();
+    // 失败时必须把加载状态机退出 loading，否则 editable() 永远为 false，
+    // 用户之后的每一次调整/保存都会被静默忽略（看起来像「界面死了」）。
+    let requestId = 0;
     try {
       const opened = await openProject();
-      const requestId = useEditorStore.getState().beginProjectLoad(opened.path);
+      requestId = useEditorStore.getState().beginProjectLoad(opened.path);
       devLog("load_started", {
         requestId,
         project: safeName(opened.path),
@@ -292,7 +300,7 @@ export default function App() {
       if (items.length === 0) {
         useEditorStore
           .getState()
-          .failProjectLoad(requestId, "photos-unavailable", "项目中的照片文件都不存在");
+          .abortProjectLoad(requestId, "photos-unavailable", "项目中的照片文件都不存在");
         useEditorStore.getState().notify("error", "项目中的照片文件都不存在，无法恢复");
         return;
       }
@@ -303,6 +311,10 @@ export default function App() {
       if (!committed) {
         if (snapshot.fatal) useEditorStore.getState().notify("error", snapshot.fatal);
         devLog("load_failed", { requestId, code: "project-invalid" });
+        // 项目结构损坏：保留原来能用的编辑状态，不要把界面钉在 failed 上。
+        useEditorStore
+          .getState()
+          .abortProjectLoad(requestId, "project-invalid", snapshot.fatal ?? "项目结构损坏");
         return;
       }
       useEditorStore.getState().setProjectPath(opened.path);
@@ -376,6 +388,18 @@ export default function App() {
       const message = toMessage(error);
       // 诊断日志不写完整错误文本：解码错误里可能带绝对路径。
       devLog("load_failed", { code: "load_error", errorLength: message.length });
+      // 加载没走完成功路径：把状态机从 loading/restoring 里放出来。
+      // 用户点了取消（系统对话框）不算失败，也不该锁死界面。
+      const state = useEditorStore.getState();
+      if (
+        requestId > 0 &&
+        state.loadSession.requestId === requestId &&
+        state.loadSession.phase !== "ready"
+      ) {
+        // 不调用 failProjectLoad：那会把 phase 钉在 failed，
+        // editable() 只认 ready，用户既不能编辑也不能保存（界面像死了）。
+        state.abortProjectLoad(requestId, isCancelled(message) ? "load-cancelled" : "load-error", message);
+      }
       if (!isCancelled(message)) useEditorStore.getState().notify("error", message);
     }
   }, []);
@@ -467,8 +491,10 @@ export default function App() {
       const state = useEditorStore.getState();
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
+      const typing = isTyping(event.target);
 
-      if (mod && key === "z") {
+      // 输入框里的撤销/重做属于输入框自己，不能被劫持成撤销照片参数。
+      if (mod && key === "z" && !typing) {
         event.preventDefault();
         if (event.shiftKey) state.redo();
         else state.undo();
@@ -500,7 +526,14 @@ export default function App() {
         void handleExport();
         return;
       }
-      if (isTyping(event.target)) return;
+      // 菜单与工具栏标注的「分屏对比 ⌘\」必须真的可用；
+      // 否则这条快捷键会掉进下面的 case "\\" 变成「按住看原图」。
+      if (mod && event.key === "\\") {
+        event.preventDefault();
+        state.toggleCompare();
+        return;
+      }
+      if (typing) return;
 
       switch (event.key) {
         case "\\":

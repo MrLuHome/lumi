@@ -57,6 +57,24 @@ export interface PhotoAsset {
   previewHeight: number;
 }
 
+/** 与 Rust `FaceRetouchReport` 对应：每张脸的美肤执行明细（是否跑通/去瑕数/跳过原因）。 */
+export interface FaceRetouchReport {
+  faceId: number;
+  skinPixels: number;
+  blemishDetected: number;
+  blemishRepaired: number;
+  blemishSkipped?: string | null;
+  skinEngineRan: boolean;
+  bilateralGridRan: boolean;
+  fusedPixels: number;
+  processCoverage: number;
+  skinKeepRatio: number;
+  skinMeanDelta: number;
+  overSmoothRisk: number;
+  protectedLeak: number;
+  notes: string[];
+}
+
 /** 与 Rust `RenderResult` 对应。 */
 export interface RenderResult {
   requestId: number;
@@ -66,6 +84,7 @@ export interface RenderResult {
   elapsedMs: number;
   computed: boolean;
   reshape: FaceReshapeReport[];
+  faces?: FaceRetouchReport[];
   /** 第五轮身材处理报告。 */
   body: BodyReport[];
   /** 第五轮背景处理报告。 */
@@ -541,6 +560,7 @@ export type ChangeOperation =
   | { type: "upsertFaceRecord"; photo: string; record: Record<string, unknown> }
   | { type: "removeFaceRecord"; photo: string; faceUuid: string }
   | { type: "addPhoto"; photo: ProjectPhoto }
+  | { type: "removePhoto"; photo: string }
   | { type: "updateSource"; photo: string; patch: Record<string, unknown> }
   | { type: "updateBatchParams"; photos: string[]; patch: Record<string, unknown> };
 
@@ -648,6 +668,15 @@ export interface RawDevelopResult {
   gains: number[];
   wbSource: string;
   demosaic: string;
+}
+
+/** `raw_preview` 的返回：来源标注 `embedded`（相机内嵌 JPEG）或 `developed`。 */
+export interface RawPreviewResult {
+  url: string;
+  width: number;
+  height: number;
+  source: string;
+  note: string;
 }
 
 /** 第七轮：输出 Profile 与色彩管理状态。 */

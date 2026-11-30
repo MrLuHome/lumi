@@ -217,6 +217,8 @@ fn geometry_alpha(
 }
 
 /// 五官局部坐标（眼/鼻/嘴），几何与模型两条路径共用。
+// 返回 4 个局部坐标点；就地放行类型复杂度 lint，避免为一个调用点引入别名。
+#[allow(clippy::type_complexity)]
 fn feature_points(
     geometry: &FaceGeometry,
 ) -> ((f32, f32), (f32, f32), (f32, f32), (f32, f32)) {
@@ -376,7 +378,7 @@ fn skin_likelihood(pixel: [u16; 4]) -> f32 {
     let dcb = (cb - 0.402) / (0.125 * scale);
     let dcr = (cr - 0.600) / (0.095 * scale);
     let chroma = (-(dcb * dcb + dcr * dcr)).exp();
-    let luma_gate = smoothstep(0.085, 0.20, y) * (1.0 - 0.7 * smoothstep(0.955, 0.995, y));
+    let luma_gate = smoothstep(0.055, 0.16, y) * (1.0 - 0.7 * smoothstep(0.955, 0.995, y));
     (chroma * luma_gate).clamp(0.0, 1.0)
 }
 

@@ -6,7 +6,7 @@
 
 use crate::ai_engine::face_frame::FaceGeometry;
 use crate::ai_engine::retouch::bilateral_grid::{bilateral_grid_smooth, params_from_strength};
-use crate::ai_engine::retouch::frequency::{self, FrequencySplit};
+use crate::ai_engine::retouch::frequency::FrequencySplit;
 use crate::ai_engine::retouch::fusion::{self, FusionRequest};
 use crate::ai_engine::retouch::quality::{self, QualityReport};
 use crate::ai_engine::retouch::texture_protect;
@@ -69,12 +69,13 @@ pub fn run_skin_retouch(
     let radius = ((mw as f32 * 0.02).round() as u32).clamp(3, 20);
     let eps = 0.004 + 0.02 * (1.0 - beauty.texture.clamp(0.0, 100.0) / 100.0);
     let tone_even = (beauty.tone_even.clamp(0.0, 100.0) / 100.0) * 0.7;
-    let (mut low, high) =
+    let (low, high) =
         split_planes(image, mask, &rgb, radius, eps, tone_even, &process_w, cancel)?;
-    let high_keep = (0.20
-        + 0.50 * beauty.texture.clamp(0.0, 100.0) / 100.0
-        + 0.20 * beauty.detail.clamp(0.0, 100.0) / 100.0)
-        .clamp(0.10, 0.90);
+    let high_keep = (0.18
+        + 0.42 * beauty.texture.clamp(0.0, 100.0) / 100.0
+        + 0.15 * beauty.detail.clamp(0.0, 100.0) / 100.0
+        - 0.12 * strength)
+        .clamp(0.10, 0.85);
     // 重组：以平滑低频 + 受控高频为“基础皮肤”
     for i in 0..n {
         for c in 0..3 {
@@ -83,7 +84,9 @@ pub fn run_skin_retouch(
     }
 
     // 4) 多尺度双边网格（在基础皮肤上继续平滑，带 process mask）
+    // 空间尺度按人脸 ROI 宽度等比缩放，保证 1800px 预览 / 3200px 1:1 / 全尺寸导出观感一致。
     let mut grid_params = params_from_strength(strength * 100.0, beauty.texture, beauty.detail);
+    grid_params.sigma_s *= (mw as f32 / 260.0).clamp(0.75, 4.0);
     grid_params.strength = strength;
     // 网格只有在处理权重非空时才会真正平滑（全 0 蒙版会在内部提前返回）。
     let grid_ran = process_w.iter().any(|value| *value > 1e-4);
@@ -137,6 +140,8 @@ pub fn run_skin_retouch(
 /// 3. 裁回目标 ROI，`high = roi - low`。
 ///
 /// `roi` 为与 mask ROI 同尺寸的当前像素（0..1 RGB，行优先）。
+// 返回 (low, high) 各 3 通道平面；拆成别名收益不大，就地放行类型复杂度 lint。
+#[allow(clippy::type_complexity)]
 fn split_planes(
     image: &crate::image_engine::buffer::Image16,
     mask: &SkinMask,
@@ -302,7 +307,7 @@ mod tests {
         let out = run_skin_retouch(&mut img, &mask, &geometry, &beauty, 0.0, &CancelToken::default())
             .expect("engine");
         assert!(out.fused_pixels > 50, "应融合到像素");
-        assert!(!out.frequency.is_none());
+        assert!(out.frequency.is_some());
         // 皮肤区应有变化
         let mut changed = 0u32;
         for y in 25..70 {

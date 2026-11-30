@@ -325,8 +325,25 @@ describe("ROUND 9 项目恢复", () => {
     expect(store.getState().photos).toHaveLength(0);
   });
 
-  it("加载中关闭：迟到的提交被丢弃，不写默认值也不恢复数据", () => {
+  it("加载中途失败会退出 loading 并恢复可编辑，不把界面钉在 failed", () => {
     const store = createEditorStore();
+    // 场景一：图库为空时打开项目失败 → 回到 idle。
+    const requestId = store.getState().beginProjectLoad("/tmp/bad.lumi");
+    expect(store.getState().loadSession.phase).toBe("loading");
+    store.getState().abortProjectLoad(requestId, "load-error", "文件读不出来");
+    expect(store.getState().loadSession.phase).toBe("idle");
+    expect(store.getState().loadSession.error?.code).toBe("load-error");
+
+    // 场景二：已有照片时打开失败 → 回到 ready，原有编辑继续可用。
+    store.getState().addPhotos([makePhoto("a")]);
+    const second = store.getState().beginProjectLoad("/tmp/bad2.lumi");
+    store.getState().abortProjectLoad(second, "photos-unavailable", "照片都不存在");
+    expect(store.getState().loadSession.phase).toBe("ready");
+    store.getState().updateParam("exposure", 25);
+    expect(paramsOf(store, "a").exposure).toBe(25);
+  });
+
+  it("加载中关闭：迟到的提交被丢弃，不写默认值也不恢复数据", () => {    const store = createEditorStore();
     const photo = makePhoto("a");
     const face = faceParams(UUID_A, FACE_ID_A);
     const doc = makeDoc([

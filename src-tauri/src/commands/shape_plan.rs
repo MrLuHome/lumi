@@ -51,14 +51,37 @@ pub struct BodyShapePlan {
 }
 
 /// 由人脸检测结果 + 档位/强度生成瘦脸计划。
+///
+/// 兼容两种入参坐标：归一化 `0..1`（`FaceFrame`）或原图像素（`DetectedFace`）；
+/// 若任一坐标超过 `1.5`，自动按 `image_width/image_height` 归一化，避免错配畸变。
 #[tauri::command]
 pub fn plan_face_shape(
-    face: FaceFrame,
+    mut face: FaceFrame,
     image_width: u32,
     image_height: u32,
     style: String,
     strength: f32,
 ) -> AppResult<FaceShapePlan> {
+    let w = image_width.max(1) as f32;
+    let h = image_height.max(1) as f32;
+    let is_pixel_coords = face.x > 1.5
+        || face.y > 1.5
+        || face.width > 1.5
+        || face.height > 1.5
+        || face
+            .landmarks
+            .iter()
+            .any(|point| point.x > 1.5 || point.y > 1.5);
+    if is_pixel_coords {
+        face.x /= w;
+        face.y /= h;
+        face.width /= w;
+        face.height /= h;
+        for point in &mut face.landmarks {
+            point.x /= w;
+            point.y /= h;
+        }
+    }
     let style = parse_style(&style);
     let contour = match analyze_face_contour(&face, image_width.max(1), image_height.max(1)) {
         Ok(value) => value,

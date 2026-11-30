@@ -207,6 +207,19 @@ pub fn render_with_report(
                     "美肤未执行：没有人脸携带生效参数（检查参数条目是否启用）或蒙版构建失败"
                         .into(),
                 );
+            } else {
+                for (idx, face_report) in beauty_reports.iter().enumerate() {
+                    if let Some(reason) = &face_report.blemish_skipped {
+                        report
+                            .warnings
+                            .push(format!("人脸 #{}：去瑕已跳过（{reason}）", idx + 1));
+                    }
+                    if face_report.skin_engine_ran && face_report.fused_pixels == 0 {
+                        report
+                            .warnings
+                            .push(format!("人脸 #{}：磨皮未写入有效皮肤像素", idx + 1));
+                    }
+                }
             }
             report.faces = beauty_reports;
         }

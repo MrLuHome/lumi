@@ -388,8 +388,86 @@ describe("美肤参数与蒙版历史", () => {
   });
 });
 
-describe("Provider 切换后的本地人脸数据", () => {
-  it("清空稠密关键点与 LEVEL 3 门控，但保留 5 点检测结果", () => {
+describe("编辑器状态（回归）", () => {
+  it("切照片只同步显示设置，不当成未保存修改", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a"), makePhoto("b")]);
+    // 模拟 App 的脏标记订阅。
+    let unsaved = false;
+    const unsubscribe = store.subscribe((state, previous) => {
+      const dirtySettings =
+        (state.exportDirty && !previous.exportDirty) ||
+        (state.colorDirty && !previous.colorDirty);
+      const changed =
+        state.photos !== previous.photos ||
+        state.params !== previous.params ||
+        dirtySettings;
+      if (changed) unsaved = true;
+    });
+
+    store.getState().setActive("b");
+    expect(unsaved).toBe(false);
+
+    // 真的改设置仍然是编辑。
+    store.getState().setExportSettings({ format: "png", quality: 88 });
+    expect(unsaved).toBe(true);
+    unsubscribe();
+  });
+
+  it("清空图库且没有项目文件时不再显示未保存", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    store.getState().updateParam("exposure", 20);
+    store.getState().setUnsaved(true);
+
+    store.getState().removePhoto("a");
+    expect(store.getState().photos).toHaveLength(0);
+    expect(store.getState().unsaved).toBe(false);
+  });
+
+  it("恢复期禁止撤销/重做改写参数", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    store.getState().updateParam("exposure", 30);
+    store.getState().undo();
+    expect(paramsOf(store).exposure).toBe(0);
+    expect(selectCanRedo(store.getState())).toBe(true);
+
+    // 进入加载/恢复态：redo 必须被拒绝。
+    store.getState().beginProjectLoad("/tmp/p.lumi");
+    store.getState().redo();
+    expect(paramsOf(store).exposure).toBe(0);
+    store.getState().closeProject();
+  });
+
+  it("参数归零但放大到 100% 时改用高清预览", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    store.getState().markRendered("a", "data:image/jpeg;base64:hi", "fit", 10);
+    expect(selectEffectUrl(store.getState())).toBe("data:image/jpeg;base64,preview");
+
+    store.getState().setZoom(1);
+    expect(selectEffectUrl(store.getState())).toBe("data:image/jpeg;base64:hi");
+
+    store.getState().fitToWindow();
+    expect(selectEffectUrl(store.getState())).toBe("data:image/jpeg;base64,preview");
+  });
+
+  it("切照片会清掉上一张的临时报错与画笔工具", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a"), makePhoto("b")]);
+    store.getState().setOneClickError("上一张的失败");
+    store.getState().setSubjectBrush("paint");
+    expect(store.getState().oneClick.error).toBe("上一张的失败");
+
+    store.getState().setActive("b");
+    expect(store.getState().oneClick.error).toBeNull();
+    expect(store.getState().oneClick.status).toBe("idle");
+    expect(store.getState().subjectBrush).toBe("off");
+  });
+});
+
+describe("Provider 切换后的本地人脸数据", () => {  it("清空稠密关键点与 LEVEL 3 门控，但保留 5 点检测结果", () => {
     const store = createEditorStore();
     store.getState().addPhotos([makePhoto("a")]);
     store.getState().setFaces("a", {

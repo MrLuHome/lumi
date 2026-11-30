@@ -39,6 +39,8 @@ import {
   defaultFaceReshape,
   faceReshapeIsActive,
   bodyAdjustIsActive,
+  faceShapeIsActive,
+  bodyShapeIsActive,
 } from "./params";
 
 // ────────────────────────────── 基础类型 ──────────────────────────────
@@ -87,6 +89,13 @@ export interface AppliedPlan {
   /** key = 人脸 UUID（没有 UUID 时用 `id:<faceId>`），value = 字段 → 当时写入的值。 */
   faceWrites: Record<string, Partial<Record<BeautyKey, number>>>;
   paramWrites: Partial<Record<AdjustmentKey, number>>;
+  /**
+   * G14 瘦脸写入记录：key 同 `faceWrites`，value = 当时写入的轮廓参数。
+   * 没有这份记录，「重新精修」会静默覆盖用户手动调过的瘦脸。
+   */
+  reshapeWrites?: Record<string, FaceShape>;
+  /** G14 瘦身写入记录：key = subjectId，value = 当时写入的身材参数。 */
+  bodyWrites?: Record<string, BodyShape>;
   at: number;
 }
 
@@ -181,50 +190,109 @@ export function bodyShapeFromStrength(strength: number): BodyShape {
   };
 }
 
-/** 从当前参数反解瘦脸强度（slim ≈ 62 × strength/100）。 */
+/**
+ * 从当前参数反解瘦脸强度（slim ≈ 62 × strength/100）。
+ *
+ * 多人脸照片里每张脸都有自己的 `reshape` 条目，取**最大**的那个：
+ * 滑块只有一个，显示值必须覆盖「最明显的那张脸」，否则关掉第一张后
+ * 滑块会立刻被第二张脸反弹回非零（验收缺陷：瘦脸关不掉）。
+ */
 export function faceSlimStrength(params: EditParams): number {
-  const entry =
-    params.reshape.find((item) => faceReshapeIsActive(item)) ?? params.reshape[0];
-  if (!entry) return 0;
-  if (entry.face.slim <= 0) return 0;
-  return Math.round(clamp((entry.face.slim / 62) * 100, 0, 100));
+  let peak = 0;
+  for (const entry of params.reshape) {
+    if (entry.face.slim > peak) peak = entry.face.slim;
+  }
+  if (peak <= 0) return 0;
+  return Math.round(clamp((peak / 62) * 100, 0, 100));
 }
 
 /** 从当前参数反解瘦身强度（|waist| ≈ 55 × strength/100）。 */
 export function bodySlimStrength(params: EditParams): number {
-  const entry = params.body.find((item) => bodyAdjustIsActive(item)) ?? params.body[0];
-  if (!entry) return 0;
-  const waist = Math.abs(entry.shape.waist);
-  if (waist <= 0) return 0;
-  return Math.round(clamp((waist / 55) * 100, 0, 100));
+  let peak = 0;
+  for (const entry of params.body) {
+    const waist = Math.abs(entry.shape.waist);
+    if (waist > peak) peak = waist;
+  }
+  if (peak <= 0) return 0;
+  return Math.round(clamp((peak / 55) * 100, 0, 100));
 }
 
-/** 把瘦脸强度写回 params（非破坏：只改 reshape.face）。 */
-export function applyFaceSlim(params: EditParams, strength: number): EditParams {
-  const face = faceShapeFromStrength(strength);
-  const reshape = [...params.reshape];
-  const index = reshape.findIndex((entry) => entry.enabled || faceReshapeIsActive(entry));
-  if (index >= 0) {
-    const entry = reshape[index]!;
-    reshape[index] = { ...entry, enabled: strength > 0, face };
-  } else if (strength > 0) {
-    const entry = defaultFaceReshape(0, "");
-    entry.face = face;
-    reshape.push(entry);
+/** 除了轮廓（瘦脸滑块写的 face）之外，这条记录是否还有别的塑形内容。 */
+function hasNonContourReshape(entry: EditParams["reshape"][number]): boolean {
+  const groups = [entry.eyes, entry.nose, entry.mouth, entry.chin];
+  const features = groups.some((group) =>
+    Object.values(group).some((value) => Math.abs(value) >= 0.001),
+  );
+  return features || (entry.manual.enabled && entry.manual.strokes.length > 0);
+}
+
+/**
+ * 把瘦脸强度写回 params（非破坏：只改 reshape 的轮廓字段）。
+ *
+ * 与「六项」一致，滑块对**照片里所有人脸**生效：
+ * - 已有 `reshape` 条目全部写入同一强度；
+ * - 已检测到但还没有条目的脸补齐条目（否则第二张脸点了没反应）；
+ * - 强度 0 只清轮廓并关掉「只剩轮廓」的条目，手绘/五官内容不动。
+ */
+export function applyFaceSlim(
+  params: EditParams,
+  strength: number,
+  faces: readonly { id: number; uuid: string }[] = [],
+): EditParams {
+  const shape = faceShapeFromStrength(strength);
+  const on = strength > 0;
+  const reshape = params.reshape.map((entry) => ({ ...entry, face: { ...entry.face } }));
+  const covered = new Set<string>();
+  const keyOf = (faceId: number, faceUuid: string) =>
+    faceUuid ? `uuid:${faceUuid}` : `id:${faceId}`;
+
+  for (const entry of reshape) {
+    entry.face = shape;
+    entry.enabled = on ? true : hasNonContourReshape(entry);
+    covered.add(keyOf(entry.faceId, entry.faceUuid));
   }
+  if (on) {
+    for (const face of faces) {
+      const key = keyOf(face.id, face.uuid);
+      if (covered.has(key)) continue;
+      covered.add(key);
+      const entry = defaultFaceReshape(face.id, face.uuid);
+      entry.enabled = true;
+      entry.face = shape;
+      reshape.push(entry);
+    }
+    // 还没有检测结果、也没有历史条目时，仍按旧行为建一条占位条目，
+    // 保证幻灯片/老项目里「拉了滑块就有参数」。
+    if (covered.size === 0) {
+      const entry = defaultFaceReshape(0, "");
+      entry.enabled = true;
+      entry.face = shape;
+      reshape.push(entry);
+    }
+  }
+  reshape.sort((a, b) => a.faceId - b.faceId);
   return { ...params, reshape };
 }
 
-/** 把瘦身强度写回 params。 */
+/**
+ * 把瘦身强度写回 params。
+ *
+ * 与瘦脸一致：滑块对照片里所有身材对象生效；强度 0 时把条目关掉，
+ * 手绘笔触/锚点属于用户自己的编辑，不在这里清。
+ */
 export function applyBodySlim(params: EditParams, strength: number): EditParams {
   const shape = bodyShapeFromStrength(strength);
-  const body = [...params.body];
-  const index = body.findIndex((entry) => entry.enabled || bodyAdjustIsActive(entry));
-  if (index >= 0) {
-    const entry = body[index]!;
-    body[index] = { ...entry, enabled: strength > 0, shape };
-  } else if (strength > 0) {
+  const on = strength > 0;
+  const body = params.body.map((entry) => ({ ...entry }));
+  for (const entry of body) {
+    entry.shape = shape;
+    entry.enabled = on
+      ? true
+      : entry.strokes.length > 0 || entry.anchors.length > 0 || entry.maskStrokes.length > 0;
+  }
+  if (on && body.length === 0) {
     const entry = defaultBodyAdjust("subject-1");
+    entry.enabled = true;
     entry.shape = shape;
     body.push(entry);
   }
@@ -962,6 +1030,85 @@ function findFaceUuid(
   return detected?.uuid ?? "";
 }
 
+/** 两个轮廓参数是否等价（1e-3 容差，避免 f32 往返把相等的值判成手改）。 */
+function faceShapeEqual(left: FaceShape, right: FaceShape | undefined): boolean {
+  if (!right) return false;
+  return (Object.keys(left) as (keyof FaceShape)[]).every(
+    (key) => Math.abs(left[key] - (right[key] ?? 0)) <= 1e-3,
+  );
+}
+
+/** 两个身材参数是否等价。 */
+function bodyShapeEqual(left: BodyShape, right: BodyShape | undefined): boolean {
+  if (!right) return false;
+  return (Object.keys(left) as (keyof BodyShape)[]).every(
+    (key) => Math.abs(left[key] - (right[key] ?? 0)) <= 1e-3,
+  );
+}
+
+/**
+ * 瘦脸 / 瘦身写入的「不静默覆盖」守卫（G14）。
+ *
+ * 一键精修会把瘦脸与瘦身写成普通参数，用户随后可以到「手动调整」里再改。
+ * 如果没有这一层，第二次「重新精修」会把这些手改静默盖掉——与美肤字段的
+ * `kept` / `conflicts` 规则必须一致：
+ * - 有 applied 记录且当前值 ≠ 上次写入值 → 用户手改过，丢弃本次写入（计 `kept`）；
+ * - 没有 applied 记录且当前轮廓非 0 → 计 `conflicts`，交给上层弹确认。
+ */
+export function guardOneClickShapes(
+  current: EditParams,
+  shapes: {
+    reshape?: NonNullable<OneClickPlan["reshape"]>;
+    body?: NonNullable<OneClickPlan["body"]>;
+  },
+  applied: AppliedPlan | null,
+): {
+  reshape?: NonNullable<OneClickPlan["reshape"]>;
+  body?: NonNullable<OneClickPlan["body"]>;
+  kept: number;
+  conflicts: number;
+} {
+  let kept = 0;
+  let conflicts = 0;
+  const reshape: NonNullable<OneClickPlan["reshape"]> = [];
+  for (const write of shapes.reshape ?? []) {
+    const key = write.faceUuid || `id:${write.faceId}`;
+    const entry = current.reshape.find((item) =>
+      write.faceUuid ? item.faceUuid === write.faceUuid : item.faceId === write.faceId,
+    );
+    const existing = entry?.face;
+    const owned = applied?.reshapeWrites?.[key];
+    if (owned !== undefined && !faceShapeEqual(existing ?? write.face, owned)) {
+      kept += 1;
+      continue;
+    }
+    if (owned === undefined && applied === null && existing && faceShapeIsActive(existing)) {
+      conflicts += 1;
+    }
+    reshape.push(write);
+  }
+  const body: NonNullable<OneClickPlan["body"]> = [];
+  for (const write of shapes.body ?? []) {
+    const entry = current.body.find((item) => item.subjectId === write.subjectId);
+    const existing = entry?.shape;
+    const owned = applied?.bodyWrites?.[write.subjectId];
+    if (owned !== undefined && !bodyShapeEqual(existing ?? write.shape, owned)) {
+      kept += 1;
+      continue;
+    }
+    if (owned === undefined && applied === null && existing && bodyShapeIsActive(existing)) {
+      conflicts += 1;
+    }
+    body.push(write);
+  }
+  return {
+    reshape: reshape.length > 0 ? reshape : undefined,
+    body: body.length > 0 ? body : undefined,
+    kept,
+    conflicts,
+  };
+}
+
 /** 把计划写成参数：缺失的人脸条目自动创建，其它参数原样保留。 */
 export function applyOneClickPlan(current: EditParams, plan: OneClickPlan): EditParams {
   const next: EditParams = { ...current, faces: current.faces.map((face) => ({ ...face })) };
@@ -1040,6 +1187,15 @@ export function toAppliedPlan(
   for (const write of plan.faces) {
     faceWrites[write.faceUuid || `id:${write.faceId}`] = { ...write.beauty };
   }
+  // 瘦脸/瘦身与美肤同样需要记录，否则重新精修会静默盖掉用户手改。
+  const reshapeWrites: Record<string, FaceShape> = {};
+  for (const write of plan.reshape ?? []) {
+    reshapeWrites[write.faceUuid || `id:${write.faceId}`] = { ...write.face };
+  }
+  const bodyWrites: Record<string, BodyShape> = {};
+  for (const write of plan.body ?? []) {
+    bodyWrites[write.subjectId] = { ...write.shape };
+  }
   return {
     photoId,
     mode,
@@ -1047,6 +1203,8 @@ export function toAppliedPlan(
     overall,
     faceWrites,
     paramWrites: { ...plan.params },
+    reshapeWrites,
+    bodyWrites,
     at: Date.now(),
   };
 }

@@ -362,13 +362,11 @@ fn phase_localize() {
     }
     save_jpg(&paste_gray(&full, &pedge, mx0, my0, mw, mh), &sub("03b_protect_edge_heat.png"));
 
-    let before = fusion::extract_roi(&full, (mx0, my0), mw, mh);
-
     // —— 频率分离（与引擎同参：Halo split + even_low + recombine）——
     let radius = ((mw as f32 * 0.02).round() as u32).clamp(3, 20);
     let eps = 0.004 + 0.02 * (1.0 - beauty.texture / 100.0);
     let split = frequency::split(&full, &mask, radius, eps, &cancel).expect("freq split");
-    let mut low = split.low;
+    let low = split.low;
     let high = split.high;
 
     // frequency_high 可视化：0.5 + 4·high（截断）。
@@ -589,7 +587,7 @@ fn phase_localize() {
     if let Some(py) = &capture.pyramid {
         pyramid_canvas = paste_roi(&full, py, mx0, my0, mw, mh);
     }
-    let mut texture_canvas = paste_roi(&full, &after_texture, mx0, my0, mw, mh);
+    let texture_canvas = paste_roi(&full, &after_texture, mx0, my0, mw, mh);
 
     let stages: Vec<(&str, &Image16)> = vec![
         ("B_freq_only(recombine)", &recomb_canvas),
@@ -691,7 +689,7 @@ fn detect_artifacts(
             .into_iter()
             .min()
             .unwrap_or(i32::MAX);
-            if dist_edge >= 0 && dist_edge < 8 {
+            if (0..8).contains(&dist_edge) {
                 band_sum += d_at(i) as f64;
                 band_n += 1;
             } else if dist_edge >= 40 {
@@ -776,8 +774,8 @@ fn detect_artifacts(
     };
     // 原图亮度去均值场作为基线
     let mut lum = vec![0f32; n];
-    for i in 0..n {
-        lum[i] = luma(orig, i);
+    for (i, value) in lum.iter_mut().enumerate() {
+        *value = luma(orig, i);
     }
     let lum_d = box15(&lum, w, h);
     let mut hp = vec![0f32; n];
@@ -787,8 +785,8 @@ fn detect_artifacts(
 
     // 4) 局部色块：64×64 相邻块均值跳变（相对原图跳变的新增量）
     let tile = 64usize;
-    let tw = (w as usize + tile - 1) / tile;
-    let th = (h as usize + tile - 1) / tile;
+    let tw = (w as usize).div_ceil(tile);
+    let th = (h as usize).div_ceil(tile);
     let mut block_steps = 0u32;
     let mut blur_tiles_num = 0u32;
     let mut blur_tiles_den = 0u32;

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Columns2, RefreshCw, Sparkles, Undo2 } from "lucide-react";
-import type { PhotoAsset } from "../../types";
+import type { DetectedFace, PhotoAsset } from "../../types";
 import {
   selectCanUndo,
   useEditorStore,
@@ -9,6 +9,7 @@ import {
   ONE_CLICK_MODES,
   applyOneClickPlan,
   buildOneClickPlan,
+  guardOneClickShapes,
   itemsFromParams,
   toAppliedPlan,
   tonalAnchors,
@@ -19,6 +20,51 @@ import {
 import { Slider } from "../ui/Slider";
 import { ensureBeauty, ensureFaces, ensureGlobalReport, plainMessage } from "./analysis";
 import { planBodyShape, planFaceShape } from "../../lib/backend";
+
+/** 把像素坐标的 DetectedFace 转成归一化 0..1 的 FaceFrame，供 `plan_face_shape` 使用。 */
+export function toNormalizedFace(
+  face: DetectedFace,
+  imageWidth: number,
+  imageHeight: number,
+): DetectedFace {
+  const w = Math.max(1, imageWidth);
+  const h = Math.max(1, imageHeight);
+  return {
+    ...face,
+    x: face.x / w,
+    y: face.y / h,
+    width: face.width / w,
+    height: face.height / h,
+    landmarks: face.landmarks.map((point) => ({ x: point.x / w, y: point.y / h })),
+  };
+}
+
+/** 一键精修未执行/降级提示（纯 props 驱动，便于 SSR 单测直测）。 */
+export function OneClickNotices({
+  notices,
+  missingSubjectMask,
+  onPaintSubjectMask,
+}: {
+  notices: string[];
+  missingSubjectMask: boolean;
+  onPaintSubjectMask: () => void;
+}) {
+  if (notices.length === 0) return null;
+  return (
+    <div className="slim-notice is-warning">
+      <div>
+        {notices.map((text) => (
+          <div key={text}>{plainMessage(text)}</div>
+        ))}
+        {missingSubjectMask ? (
+          <button type="button" className="mini-btn" onClick={onPaintSubjectMask}>
+            去涂人物选区
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 /**
  * 一键精修面板。
@@ -38,12 +84,19 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
   const beautyProgress = useEditorStore((state) => state.beautyProgress);
   const beautyError = useEditorStore((state) => state.beautyError);
   const faceError = useEditorStore((state) => state.faceError);
-  const canUndo = useEditorStore(selectCanUndo);  const setOneClickMode = useEditorStore((state) => state.setOneClickMode);
+  const renderWarnings = useEditorStore((state) => state.renderWarnings);
+  const faceRetouchReports = useEditorStore((state) => state.faceRetouchReports);
+  const skinModel = useEditorStore((state) => state.skinModel);
+  const canUndo = useEditorStore(selectCanUndo);
+  const setOneClickMode = useEditorStore((state) => state.setOneClickMode);
   const setOneClickStrength = useEditorStore((state) => state.setOneClickStrength);
   const setOneClickStatus = useEditorStore((state) => state.setOneClickStatus);
   const setOneClickError = useEditorStore((state) => state.setOneClickError);
   const setOneClickApplied = useEditorStore((state) => state.setOneClickApplied);
+  const setSkinModel = useEditorStore((state) => state.setSkinModel);
   const setSlimItems = useEditorStore((state) => state.setSlimItems);
+  const setSlimEntry = useEditorStore((state) => state.setSlimEntry);
+  const setSubjectBrush = useEditorStore((state) => state.setSubjectBrush);
   const applyExternalParams = useEditorStore((state) => state.applyExternalParams);
   const toggleCompare = useEditorStore((state) => state.toggleCompare);
   const compareMode = useEditorStore((state) => state.compareMode);
@@ -52,6 +105,9 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
 
   const [pendingPlan, setPendingPlan] = useState<OneClickPlan | null>(null);
   const [appliedNote, setAppliedNote] = useState<string | null>(null);
+  const [skipNotices, setSkipNotices] = useState<string[]>([]);
+  const [missingSubjectMask, setMissingSubjectMask] = useState(false);
+  const strengthTimerRef = useRef<number | null>(null);
 
   // 进入入口即后台预热检测：没有 faces 就没有美肤，六项会全变假按钮。
   useEffect(() => {
@@ -60,15 +116,23 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
     void ensureFaces(photo).catch(() => undefined);
   }, [photo, detection, faceStatus]);
 
+  // 切换照片时清理本面板展示的上一张照片的跳过提示与待确认计划。
+  useEffect(() => {
+    setPendingPlan(null);
+    setAppliedNote(null);
+    setSkipNotices([]);
+    setMissingSubjectMask(false);
+    if (strengthTimerRef.current !== null) {
+      window.clearTimeout(strengthTimerRef.current);
+      strengthTimerRef.current = null;
+    }
+  }, [photo?.id]);
+
   const faceCount = detection?.faces.length ?? 0;
   const busy = oneClick.status === "analyzing";
   const hasReport = Boolean(slimReport?.report);
   const applied = oneClick.applied && oneClick.applied.photoId === photo?.id ? oneClick.applied : null;
 
-  const label = useMemo(
-    () => ONE_CLICK_MODES.find((item) => item.id === oneClick.mode)?.label ?? "自然",
-    [oneClick.mode],
-  );
   const hint = useMemo(
     () => ONE_CLICK_MODES.find((item) => item.id === oneClick.mode)?.hint ?? "",
     [oneClick.mode],
@@ -80,8 +144,9 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
       const state = useEditorStore.getState();
       const current = state.params[photo.id];
       if (!current) return;
+      const modeLabel = ONE_CLICK_MODES.find((item) => item.id === mode)?.label ?? "自然";
       const next = applyOneClickPlan(current, plan);
-      applyExternalParams(photo.id, next, `一键精修·${label}`);
+      applyExternalParams(photo.id, next, `一键精修·${modeLabel}`);
       setOneClickApplied(toAppliedPlan(plan, photo.id, mode, overall));
       const anchors = state.slimReports[photo.id]?.anchors ?? {};
       const deltas = tonalDeltas(state.slimReports[photo.id]?.report ?? null);
@@ -92,13 +157,12 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
           ? `修好了，保留了 ${plan.kept} 项你的手动修改。可以对比看看，不满意就点「撤销」或「重新精修」。`
           : "修好了，可以左右对比看看。不满意可以点「重新精修」或「撤销」。",
       );
-      notify("success", `已应用「${label}」档精修，⌘Z 可撤销`);
+      notify("success", `已应用「${modeLabel}」档精修，⌘Z 可撤销`);
       setOneClickStatus("ready");
       setOneClickError(null);
     },
     [
       photo,
-      label,
       applyExternalParams,
       setOneClickApplied,
       setSlimItems,
@@ -109,10 +173,12 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
   );
 
   const run = useCallback(
-    async (force: boolean) => {
-      if (!photo || busy) return;
+    async (force: boolean, override?: { mode?: OneClickMode; strength?: number }) => {
+      if (!photo || useEditorStore.getState().oneClick.status === "analyzing") return;
       setPendingPlan(null);
       setAppliedNote(null);
+      setSkipNotices([]);
+      setMissingSubjectMask(false);
       setOneClickError(null);
       setOneClickStatus("analyzing");
       try {
@@ -120,34 +186,45 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
         const faces = await ensureFaces(photo);
         // 2) 逐人脸真实指标与建议
         const analysis = await ensureBeauty(photo, force);
+        setSkinModel(analysis.skinModel);
         // 3) 整图光影 / 色调（mode 固定 standard）
         const report = await ensureGlobalReport(photo, force);
         const state = useEditorStore.getState();
         const current = state.params[photo.id];
         if (!current) return;
+        const mode = override?.mode ?? state.oneClick.mode;
+        const strength = override?.strength ?? state.oneClick.strength;
         const anchors = state.slimReports[photo.id]?.anchors ?? tonalAnchors(report);
         // `applied` 只对同一张照片有意义：换照片后应按「首次精修」处理（先确认）。
-        const applied = state.oneClick.applied?.photoId === photo.id ? state.oneClick.applied : null;
+        const appliedPlan =
+          state.oneClick.applied?.photoId === photo.id ? state.oneClick.applied : null;
         const plan = buildOneClickPlan({
           photoId: photo.id,
-          mode: state.oneClick.mode,
-          overall: state.oneClick.strength,
+          mode,
+          overall: strength,
           beauty: analysis,
           report,
           current,
-          applied,
+          applied: appliedPlan,
           anchors,
           detection: faces,
         });
 
-        // G14：瘦脸 / 瘦身计划（失败不阻断美肤；有蒙版才瘦身）。
-        const mode = state.oneClick.mode;
-        const strength = state.oneClick.strength;
+        const notices: string[] = [];
+        if (analysis.skinModel && !analysis.skinModel.available) {
+          notices.push(analysis.skinModel.reason);
+        }
+        for (const w of analysis.warnings) {
+          if (!notices.includes(w)) notices.push(w);
+        }
+
+        // G14：瘦脸 / 瘦身计划（失败不阻断美肤，但必须如实提示未执行原因）。
         const reshapeWrites: NonNullable<typeof plan.reshape> = [];
         for (const face of faces.faces) {
           try {
+            const normFace = toNormalizedFace(face, faces.imageWidth, faces.imageHeight);
             const facePlan = await planFaceShape(
-              face,
+              normFace,
               faces.imageWidth,
               faces.imageHeight,
               mode,
@@ -159,9 +236,12 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
                 faceUuid: facePlan.faceUuid || face.uuid,
                 face: facePlan.face,
               });
+            } else if (facePlan.skipped && strength > 0) {
+              const reason = facePlan.notes[0] ?? "轮廓条件未满足";
+              notices.push(`瘦脸未执行：${reason}`);
             }
-          } catch {
-            // 单脸计划失败忽略，不影响其它写入。
+          } catch (err) {
+            notices.push(`瘦脸计划失败：${plainMessage(err)}`);
           }
         }
         let bodyWrites: NonNullable<typeof plan.body> = [];
@@ -177,16 +257,33 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
             );
             if (!bodyPlan.skipped) {
               bodyWrites = [{ subjectId: bodyPlan.subjectId, shape: bodyPlan.shape }];
+            } else if (strength > 0 && bodyPlan.notes.length > 0) {
+              notices.push(`瘦身未执行：${bodyPlan.notes.join("；")}`);
             }
-          } catch {
-            // 无蒙版/分析失败则跳过瘦身。
+          } catch (err) {
+            notices.push(`瘦身计划失败：${plainMessage(err)}`);
           }
+        } else if (strength > 0) {
+          setMissingSubjectMask(true);
+          notices.push("未绘制人物选区，本次未执行瘦身（可在「手动调整 → 高级设置 → 人物选区」涂抹身体后重修）");
         }
+        setSkipNotices(notices);
+
+        // 用户可能已经到「手动调整」里改过瘦脸/瘦身：与美肤字段同一套规则，
+        // 手改过的保留（kept），首次精修时非 0 的计入 conflicts 需要确认。
+        const guarded = guardOneClickShapes(
+          current,
+          { reshape: reshapeWrites, body: bodyWrites },
+          appliedPlan,
+        );
         const fullPlan = {
           ...plan,
-          reshape: reshapeWrites.length ? reshapeWrites : undefined,
-          body: bodyWrites.length ? bodyWrites : undefined,
-          fields: plan.fields + reshapeWrites.length + bodyWrites.length,
+          reshape: guarded.reshape,
+          body: guarded.body,
+          kept: plan.kept + guarded.kept,
+          conflicts: plan.conflicts + guarded.conflicts,
+          needsConfirm: appliedPlan === null && plan.conflicts + guarded.conflicts > 0,
+          fields: plan.fields + (guarded.reshape?.length ?? 0) + (guarded.body?.length ?? 0),
         };
         if (fullPlan.fields === 0) {
           setOneClickStatus("ready");
@@ -202,13 +299,40 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
           setOneClickStatus("ready");
           return;
         }
-        commit(fullPlan, state.oneClick.mode, state.oneClick.strength);
+        commit(fullPlan, mode, strength);
       } catch (error) {
         setOneClickStatus("error");
         setOneClickError(plainMessage(error));
       }
     },
-    [photo, busy, setOneClickError, setOneClickStatus, commit],
+    [photo, setOneClickError, setOneClickStatus, setSkinModel, commit],
+  );
+
+  const handleModeChange = useCallback(
+    (nextMode: OneClickMode) => {
+      setOneClickMode(nextMode);
+      // 已经应用过一次后，换档位立即按新力度重算（面板底部提示的承诺）。
+      if (applied && !busy) {
+        void run(false, { mode: nextMode });
+      }
+    },
+    [applied, busy, setOneClickMode, run],
+  );
+
+  const handleStrengthChange = useCallback(
+    (value: number) => {
+      setOneClickStrength(value);
+      if (strengthTimerRef.current !== null) {
+        window.clearTimeout(strengthTimerRef.current);
+      }
+      if (applied && !busy) {
+        strengthTimerRef.current = window.setTimeout(() => {
+          strengthTimerRef.current = null;
+          void run(false, { strength: value });
+        }, 200);
+      }
+    },
+    [applied, busy, setOneClickStrength, run],
   );
 
   const handleUndo = useCallback(() => {
@@ -217,6 +341,26 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
     setOneClickApplied(null);
     setAppliedNote("已撤销上一步。");
   }, [undo, setOneClickApplied]);
+
+  // 汇总所有「未执行 / 降级 / 警告」条目，保证界面不会静默失效。
+  const allNotices = useMemo(() => {
+    const list: string[] = [...skipNotices];
+    for (const warning of renderWarnings) {
+      const text = plainMessage(warning);
+      if (text && !list.includes(text)) list.push(text);
+    }
+    if (skinModel && !skinModel.available && skinModel.reason) {
+      const text = plainMessage(skinModel.reason);
+      if (text && !list.includes(text)) list.push(text);
+    }
+    if (applied && faceRetouchReports.length > 0) {
+      const totalFused = faceRetouchReports.reduce((sum, r) => sum + r.fusedPixels, 0);
+      if (totalFused === 0 && faceCount > 0) {
+        list.push("皮肤磨皮未写入有效像素（可能皮肤蒙版过小或未开启）");
+      }
+    }
+    return list;
+  }, [skipNotices, renderWarnings, skinModel, applied, faceRetouchReports, faceCount]);
 
   const errorText =
     oneClick.error ??
@@ -256,7 +400,7 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
               className={oneClick.mode === item.id ? "active" : ""}
               title={item.hint}
               disabled={busy}
-              onClick={() => setOneClickMode(item.id)}
+              onClick={() => handleModeChange(item.id)}
             >
               {item.label}
             </button>
@@ -278,7 +422,7 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
           bipolar={false}
           defaultValue={100}
           disabled={busy}
-          onChange={setOneClickStrength}
+          onChange={handleStrengthChange}
         />
         <p className="hint-text">往左是更轻，往右是更重。0 等于不开精修。</p>
       </section>
@@ -341,6 +485,17 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
       ) : null}
 
       {appliedNote ? <div className="slim-note">{appliedNote}</div> : null}
+
+      {!busy ? (
+        <OneClickNotices
+          notices={allNotices}
+          missingSubjectMask={missingSubjectMask}
+          onPaintSubjectMask={() => {
+            setSlimEntry("manual");
+            setSubjectBrush("paint");
+          }}
+        />
+      ) : null}
 
       <div className="slim-actions">
         <button

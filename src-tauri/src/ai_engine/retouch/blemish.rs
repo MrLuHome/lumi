@@ -137,24 +137,50 @@ fn repair_pass(
     let radius = ((width as f32 * 0.010).round() as u32).clamp(3, 12);
     let base = box_mean(&luma_plane, width, height, radius);
 
+    // 局部亮度自适应：背光/暗部皮肤（base ≈ 0.20~0.35）同对比度痘印的绝对残差更小，
+    // 按局部基底亮度温和缩放 threshold 与 dark_cut；正常光（base ≈ 0.55）保持原灵敏度，
+    // 深色痣（residual 远超 dark_cut）仍然被排除。
+    let mut active_threshold = threshold;
     let mut candidate = vec![false; luma_plane.len()];
     let mut candidate_count = 0usize;
-    for index in 0..luma_plane.len() {
-        if mask.alpha[index] <= 0.35 {
-            continue;
+    // 候选过多（毛孔/噪点多）时不再直接整段放弃返回 0，而是逐级抬高阈值筛选真正显著的痘印。
+    for step in 0..4 {
+        active_threshold = threshold * match step {
+            0 => 1.0,
+            1 => 1.35,
+            2 => 1.75,
+            _ => 2.20,
+        };
+        candidate.fill(false);
+        candidate_count = 0;
+        for index in 0..luma_plane.len() {
+            if mask.alpha[index] <= 0.35 {
+                continue;
+            }
+            let local_base = base[index];
+            let luma_scale = (0.45 + 0.55 * (local_base / 0.55).clamp(0.40, 1.30)).clamp(0.60, 1.25);
+            let local_thresh = active_threshold * luma_scale;
+            let local_dark_cut = dark_cut * (local_base / 0.55).clamp(0.45, 1.25);
+            let residual = luma_plane[index] - local_base;
+            if residual < -local_thresh
+                && residual > local_dark_cut
+                && luma_plane[index] > 0.04
+            {
+                candidate[index] = true;
+                candidate_count += 1;
+            }
         }
-        let residual = luma_plane[index] - base[index];
-        if residual < -threshold && residual > dark_cut && luma_plane[index] > 0.08 {
-            candidate[index] = true;
-            candidate_count += 1;
+        if !targets.is_empty() || candidate_count <= (skin_pixels as f32 * 0.025) as usize {
+            break;
         }
     }
-    // 密集小点更像雀斑/毛孔：自动模式直接放弃；手动点选时由目标区域过滤。
-    if targets.is_empty() && candidate_count > (skin_pixels as f32 * 0.012) as usize {
+    // 即使抬高阈值后仍遍布全脸密集小点（如重度雀斑），也不应静默不修独立痘印；
+    // 仅在极端满脸噪点（>6%）时才作为安全网拦截。
+    if targets.is_empty() && candidate_count > (skin_pixels as f32 * 0.06) as usize {
         return Ok(BlemishReport {
             detected: candidate_count,
             repaired: 0,
-            skipped_reason: Some("检测到密集小点（可能是雀斑或毛孔），保守模式跳过自动修复".into()),
+            skipped_reason: Some("检测到全脸密集小点（可能是雀斑或噪点），自动去瑕已跳过以避免误伤".into()),
         });
     }
 
@@ -208,7 +234,7 @@ fn repair_pass(
             continue;
         }
         let mean_residual = residual_sum / area as f32;
-        if mean_residual > -threshold * 0.8 {
+        if mean_residual > -active_threshold * 0.72 {
             continue;
         }
         if !targets.is_empty() {
@@ -233,25 +259,22 @@ fn repair_pass(
         });
     }
 
-    if targets.is_empty() && components.len() > max_components {
-        return Ok(BlemishReport {
-            detected: components.len(),
-            repaired: 0,
-            skipped_reason: Some("候选瑕疵过多，保守模式跳过自动修复".into()),
-        });
-    }
-    if components.is_empty() {
-        return Ok(BlemishReport::default());
-    }
-
-    // 对比度更高的先修，强度决定修复比例。
+    // 对比度更高的先修；候选多于上限时优先修复最显著的 max_components 个，不再整段放弃。
     components.sort_by(|a, b| {
         a.mean_residual
             .partial_cmp(&b.mean_residual)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    let capped_len = if targets.is_empty() {
+        components.len().min(max_components)
+    } else {
+        components.len()
+    };
+    if capped_len == 0 {
+        return Ok(BlemishReport::default());
+    }
     let repair_count =
-        ((components.len() as f32 * amount / 100.0).ceil() as usize).clamp(1, components.len());
+        ((capped_len as f32 * amount / 100.0).ceil() as usize).clamp(1, capped_len);
 
     let mut member = vec![false; luma_plane.len()];
     let mut repaired = 0usize;
@@ -297,7 +320,7 @@ fn repair_pass(
         let fill = [sum[0] / count, sum[1] / count, sum[2] / count];
         // 降低平色填充强度，并用到边界的软衰减替代 1 像素硬边，
         // 避免连通域被填成「多边形色块」。
-        let base_strength = 0.55 * (amount / 100.0).clamp(0.30, 1.0);
+        let base_strength = 0.78 * (amount / 100.0).clamp(0.35, 1.0);
 
         // 到组件外缘的近似距离（多次扫描膨胀），用于软过渡。
         let mut edge_dist = vec![0u8; luma_plane.len()];

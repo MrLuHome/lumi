@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import App from "../../App";
-import { OneClickPanel } from "./OneClickPanel";
+import { OneClickNotices, OneClickPanel, toNormalizedFace } from "./OneClickPanel";
 import { ManualNotice, ManualPanel } from "./ManualPanel";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { useEditorStore } from "../../state/editorStore";
@@ -211,5 +211,43 @@ describe("双入口界面冒烟", () => {
     for (const word of BANNED) expect(plain).not.toContain(word);
     expect(plain).toContain("人脸");
     expect(plain.length).toBeGreaterThan(6);
+  });
+
+  it("一键精修遇到跳过或模型回退时，界面给出明确白话提示而不是静默失效", () => {
+    const html = renderToStaticMarkup(
+      createElement(OneClickNotices, {
+        notices: [
+          "人脸 #1：去瑕已跳过（检测到全脸密集小点）",
+          "皮肤解析权重未通过准入检查；已回退到几何蒙版",
+          "未绘制人物选区，本次未执行瘦身",
+        ],
+        missingSubjectMask: true,
+        onPaintSubjectMask: () => undefined,
+      }),
+    );
+    expect(html).toContain("去瑕已跳过");
+    expect(html).toContain("已回退到几何选区");
+    expect(html).toContain("去涂人物选区");
+    for (const word of BANNED) expect(html).not.toContain(word);
+
+    // 像素坐标检测到的人脸必须归一化到 0..1 再发给瘦脸计划。
+    const norm = toNormalizedFace(
+      {
+        id: 1,
+        uuid: "u",
+        score: 0.9,
+        x: 1000,
+        y: 600,
+        width: 500,
+        height: 600,
+        landmarks: [{ x: 1200, y: 900 }],
+      },
+      2000,
+      3000,
+    );
+    expect(norm.x).toBeCloseTo(0.5);
+    expect(norm.y).toBeCloseTo(0.2);
+    expect(norm.landmarks[0]!.x).toBeCloseTo(0.6);
+    expect(norm.landmarks[0]!.y).toBeCloseTo(0.3);
   });
 });

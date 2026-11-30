@@ -32,6 +32,12 @@ export function AdvancedSettings({ photo, params, detection }: AdvancedSettingsP
   const brushRadius = useEditorStore((state) => state.brushRadius);
   const setBrushMode = useEditorStore((state) => state.setBrushMode);
   const setBrushRadius = useEditorStore((state) => state.setBrushRadius);
+  const subjectBrush = useEditorStore((state) => state.subjectBrush);
+  const setSubjectBrush = useEditorStore((state) => state.setSubjectBrush);
+  const subjectBrushRadius = useEditorStore((state) => state.subjectBrushRadius);
+  const setSubjectBrushRadius = useEditorStore((state) => state.setSubjectBrushRadius);
+  const undoSubjectMaskStroke = useEditorStore((state) => state.undoSubjectMaskStroke);
+  const clearSubjectMask = useEditorStore((state) => state.clearSubjectMask);
   const setFaceEnabled = useEditorStore((state) => state.setFaceEnabled);
   const undoMaskStroke = useEditorStore((state) => state.undoMaskStroke);
   const clearMaskStrokes = useEditorStore((state) => state.clearMaskStrokes);
@@ -84,6 +90,65 @@ export function AdvancedSettings({ photo, params, detection }: AdvancedSettingsP
               })}
             </div>
           ) : null}
+
+          <div className="advanced-block">
+            <div className="section-title">人物选区（瘦身用）</div>
+            <p className="hint-text">
+              涂抹人物身体轮廓；瘦身、背景处理都只作用在这块选区内，背景不会跟着弯。
+            </p>
+            <div className="advanced-buttons">
+              <button
+                type="button"
+                className={`btn ${subjectBrush === "paint" ? "btn-active" : ""}`}
+                onClick={() => setSubjectBrush(subjectBrush === "paint" ? "off" : "paint")}
+              >
+                <Paintbrush size={13} />
+                涂人物
+              </button>
+              <button
+                type="button"
+                className={`btn ${subjectBrush === "erase" ? "btn-active" : ""}`}
+                onClick={() => setSubjectBrush(subjectBrush === "erase" ? "off" : "erase")}
+              >
+                <Eraser size={13} />
+                擦掉
+              </button>
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={params.subjectMask.strokes.length === 0}
+                onClick={() => undoSubjectMaskStroke()}
+              >
+                <Undo2 size={11} />
+                撤销一笔
+              </button>
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={params.subjectMask.strokes.length === 0}
+                onClick={() => clearSubjectMask()}
+              >
+                <Trash2 size={11} />
+                清掉选区（{params.subjectMask.strokes.length}）
+              </button>
+            </div>
+            <Slider
+              label="选区笔刷大小"
+              value={Math.round(subjectBrushRadius * 1000) / 10}
+              min={0.4}
+              max={30}
+              step={0.1}
+              bipolar={false}
+              defaultValue={4}
+              suffix="%"
+              onChange={(value) => setSubjectBrushRadius(value / 100)}
+            />
+            <p className="param-hint">
+              {params.subjectMask.strokes.length > 0
+                ? `已有 ${params.subjectMask.strokes.length} 笔选区，瘦身可以用了。`
+                : "还没有选区：瘦身滑块会保持禁用，避免出现「拉了没反应」。"}
+            </p>
+          </div>
 
           <div className="advanced-block">
             <div className="section-title">点掉小瑕疵</div>

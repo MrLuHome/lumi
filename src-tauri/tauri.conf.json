@@ -34,8 +34,7 @@
     "active": true,
     "targets": [
       "app",
-      "dmg",
-      "nsis"
+      "dmg"
     ],
     "category": "Photography",
     "shortDescription": "专业 AI 人像修图工作台",

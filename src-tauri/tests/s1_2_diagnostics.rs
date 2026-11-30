@@ -4,7 +4,7 @@
 //! 1. `phase_dump`   —— 真实检测 + 逐脸美肤分析 + 整图分析 → `{stem}.input.json`
 //! 2. [vitest 桥]    —— 用**真实** `buildOneClickPlan`/`applyOneClickPlan` 生成三档参数
 //! 3. `phase_render` —— 用真实 `pipeline::render_with_report` 渲染，输出逐环节诊断 +
-//!                      皮肤/保护/整体像素统计 + 原图/结果/100%/200% 对比图
+//!    皮肤/保护/整体像素统计 + 原图/结果/100%/200% 对比图
 //!
 //! 诊断数据只含数值与 UUID，不含照片内容。
 

@@ -110,6 +110,9 @@ pub struct RenderResult {
     /// 塑形质量报告：是否自动降强度、参与变形的控制点/三角面数量等。
     #[serde(default)]
     pub reshape: Vec<FaceReshapeReport>,
+    /// 每张脸的美肤执行明细（是否跑通磨皮/去瑕、融合像素、跳过原因）。
+    #[serde(default)]
+    pub faces: Vec<crate::ai_engine::retouch::FaceRetouchReport>,
     /// 第五轮身材处理报告。
     #[serde(default)]
     pub body: Vec<crate::ai_engine::body::BodyReport>,
@@ -239,6 +242,7 @@ pub async fn render_preview(
             elapsed_ms: started.elapsed().as_millis() as u64,
             computed: true,
             reshape: report.reshape,
+            faces: report.faces,
             body: report.body,
             background: report.background,
             mask: report.mask,
@@ -377,6 +381,7 @@ mod tests {
             elapsed_ms: 1,
             computed: true,
             reshape: Vec::new(),
+            faces: Vec::new(),
             body: Vec::new(),
             background: None,
             mask: None,

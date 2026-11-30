@@ -169,14 +169,14 @@ pub fn analyze_body(
             });
             // 左右边界点用同一 part 的镜像约定：这里只推 Center + 明确左右肩腰胯膝踝。
             keypoints.push(PoseKeypoint {
-                part: part,
+                part,
                 x: row.left / w,
                 y,
                 confidence: conf * 0.9,
                 source: SOURCE_SILHOUETTE,
             });
             keypoints.push(PoseKeypoint {
-                part: part,
+                part,
                 x: row.right / w,
                 y,
                 confidence: conf * 0.9,

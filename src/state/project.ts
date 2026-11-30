@@ -173,6 +173,12 @@ export function buildChangeSet(state: ProjectDocSource, requestId: string): Chan
       continue;
     }
     pushPhotoOperations(operations, photo.path, prior, photo);
+    baseByPath.delete(photo.path);
+  }
+  // 磁盘上有、当前图库里已经没有的照片：必须显式删除。
+  // 否则「从图库移除 → 保存」会静默失败（项目里永远留着那张照片）。
+  for (const path of baseByPath.keys()) {
+    operations.push({ type: "removePhoto", photo: path });
   }
 
   if (operations.length === 0) return null;

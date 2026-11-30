@@ -86,21 +86,21 @@ pub fn even_skin_tone(
             let original_l = l;
 
             if tone_even > 0.0 {
-                a += (local_a[index] - a) * 0.55 * tone_even;
-                b += (local_b[index] - b) * 0.55 * tone_even;
+                a += (local_a[index] - a) * 0.65 * tone_even;
+                b += (local_b[index] - b) * 0.65 * tone_even;
             }
             if redness > 0.0 {
                 // 只压多余的偏红，保留自然血色。
-                a -= (a - 12.0).max(0.0) * 0.55 * redness;
+                a -= (a - 12.0).max(0.0) * 0.58 * redness;
             }
             if dullness > 0.0 {
-                let shadow = 1.0 - smoothstep(35.0, 72.0, l);
-                l += (62.0 - l).max(0.0) * 0.28 * dullness * shadow;
+                let shadow = 1.0 - smoothstep(35.0, 75.0, l);
+                l += (68.0 - l).max(0.0) * 0.40 * dullness * shadow;
             }
             if whitening > 0.0 {
-                let midtone = smoothstep(18.0, 60.0, l) * (1.0 - smoothstep(88.0, 96.0, l));
-                l += 7.0 * whitening * midtone;
-                b -= 1.6 * whitening;
+                let midtone = smoothstep(10.0, 48.0, l) * (1.0 - smoothstep(88.0, 96.0, l));
+                l += 8.0 * whitening * midtone;
+                b -= 1.8 * whitening;
             }
 
             // 高光保护：不让 L 冲到死白。

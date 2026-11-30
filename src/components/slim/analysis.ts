@@ -4,6 +4,8 @@ import { DEFAULT_PARAMS } from "../../state/params";
 import { useEditorStore } from "../../state/editorStore";
 import { tonalAnchors, withAnchors } from "../../state/slim";
 
+const inflightFaces = new Map<string, Promise<FaceDetectionResult>>();
+
 /**
  * 精简版三个真实后端动作的统一入口。
  *
@@ -15,16 +17,26 @@ import { tonalAnchors, withAnchors } from "../../state/slim";
 export async function ensureFaces(photo: PhotoAsset): Promise<FaceDetectionResult> {
   const existing = useEditorStore.getState().faces[photo.id];
   if (existing) return existing;
+  // 若预热检测正在进行中，复用同一个 Promise，避免点击「一键精修」时并发跑两次 YuNet。
+  const pending = inflightFaces.get(photo.id);
+  if (pending) return pending;
+
   useEditorStore.getState().setFaceStatus("loading");
-  try {
-    const result = await detectFaces(photo.path);
-    // setFaces 会按稳定 UUID 把检测结果与参数条目对齐。
-    useEditorStore.getState().setFaces(photo.id, result);
-    return result;
-  } catch (error) {
-    useEditorStore.getState().setFaceError(toMessage(error));
-    throw error;
-  }
+  const task = detectFaces(photo.path)
+    .then((result) => {
+      // setFaces 会按稳定 UUID 把检测结果与参数条目对齐。
+      useEditorStore.getState().setFaces(photo.id, result);
+      return result;
+    })
+    .catch((error) => {
+      useEditorStore.getState().setFaceError(toMessage(error));
+      throw error;
+    })
+    .finally(() => {
+      inflightFaces.delete(photo.id);
+    });
+  inflightFaces.set(photo.id, task);
+  return task;
 }
 
 /** 逐脸真实指标（①②③④ 的建议值来源）。 */

@@ -134,6 +134,8 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
     (state) => (photo ? state.slimReports[photo.id]?.status : "idle") ?? "idle",
   );
   const remembered = useEditorStore((state) => state.slimItems);
+  const subjectBrush = useEditorStore((state) => state.subjectBrush);
+  const setSubjectBrush = useEditorStore((state) => state.setSubjectBrush);
   const applySlimItem = useEditorStore((state) => state.applySlimItem);
   const setSlimItemEnabled = useEditorStore((state) => state.setSlimItemEnabled);
   const resetSlimItem = useEditorStore((state) => state.resetSlimItem);
@@ -166,6 +168,9 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
 
   const faceCount = detection?.faces.length ?? 0;
   const noFace = detection !== undefined && faceCount === 0;
+  /** 只有画过人物选区、且选区启用时，瘦身才会真的改变像素。 */
+  const subjectMaskReady =
+    params.subjectMask.enabled && params.subjectMask.strokes.length > 0;
 
   /**
    * 真实跑一次整图分析，返回是否成功。
@@ -262,11 +267,11 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
           strength={faceSlimStrength(params)}
           disabled={!detection || noFace}
           onToggle={(enabled) => {
-            const next = applyFaceSlim(params, enabled ? 40 : 0);
+            const next = applyFaceSlim(params, enabled ? 40 : 0, detection?.faces ?? []);
             applyExternalParams(photo.id, next, "手动调整·瘦脸");
           }}
           onChange={(value) => {
-            const next = applyFaceSlim(params, value);
+            const next = applyFaceSlim(params, value, detection?.faces ?? []);
             applyExternalParams(photo.id, next, "手动调整·瘦脸");
           }}
           onReset={() => {
@@ -277,7 +282,10 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
         <ShapeItemRow
           id="bodySlim"
           strength={bodySlimStrength(params)}
-          disabled={false}
+          // 引擎只在有人物选区时才变形（pipeline.rs 会跳过并警告），
+          // 没有选区还让滑块能动就是一个假滑块：禁用并给出获取选区的入口。
+          // 例外：项目里已经有瘦身参数时必须可操作，否则用户连关都关不掉。
+          disabled={!subjectMaskReady && bodySlimStrength(params) === 0}
           onToggle={(enabled) => {
             const next = applyBodySlim(params, enabled ? 35 : 0);
             applyExternalParams(photo.id, next, "手动调整·瘦身");
@@ -291,6 +299,20 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
             applyExternalParams(photo.id, next, "手动调整·瘦身");
           }}
         />
+        {!subjectMaskReady && bodySlimStrength(params) === 0 ? (
+          <div className="slim-notice is-warning">
+            <span>
+              瘦身要先告诉程序「这是人物」：到「高级设置 → 人物选区」涂两笔，再回来拉瘦身。
+            </span>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => setSubjectBrush(subjectBrush === "off" ? "paint" : "off")}
+            >
+              {subjectBrush === "off" ? "去涂人物选区" : "结束涂抹"}
+            </button>
+          </div>
+        ) : null}
         {SIX_ITEM_ORDER.map((id) => {
           const state = inverted[id];
           const needsAnalysis = itemNeedsAnalysis(id);

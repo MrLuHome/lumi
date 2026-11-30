@@ -40,8 +40,8 @@ pub fn split(
     let (mw, mh) = (mask.width, mask.height);
     let crop = |src: &[f32]| -> Vec<f32> {
         let mut out = vec![0f32; (mw * mh) as usize];
-        let ox = ((fw - mw) / 2) as u32;
-        let oy = ((fh - mh) / 2) as u32;
+        let ox = (fw - mw) / 2;
+        let oy = (fh - mh) / 2;
         for y in 0..mh {
             for x in 0..mw {
                 out[(y * mw + x) as usize] = src[((y + oy) * fw + x + ox) as usize];
@@ -314,7 +314,7 @@ mod tests {
     fn even_low_padded_matches_full_field_reference() {
         let (fw, fh) = (120u32, 120u32);
         let full = smooth_field(fw, fh);
-        let radius = ((40u32 as f32 * 0.04).round() as u32).clamp(6, 40); // roi_w=40 → radius6
+        let radius = ((40_f32 * 0.04).round() as u32).clamp(6, 40); // roi_w=40 → radius6
         // 全图参考：box_mean(full) 后按 k=0.55 混合。
         let means_full = box_mean(&full, fw, fh, radius);
         let k = 0.55f32;
@@ -371,7 +371,7 @@ mod tests {
     fn even_low_halo_fixes_roi_edge_truncation() {
         let (fw, fh) = (120u32, 120u32);
         let full = smooth_field(fw, fh);
-        let radius = ((40u32 as f32 * 0.04).round() as u32).clamp(6, 40);
+        let radius = ((40_f32 * 0.04).round() as u32).clamp(6, 40);
         let means_full = box_mean(&full, fw, fh, radius);
         let k = 0.55f32;
         let (rx, ry, rw, rh) = (40u32, 40u32, 40u32, 40u32);

@@ -40,6 +40,7 @@ import {
   directionHint,
   faceShapeFromStrength,
   faceSlimStrength,
+  guardOneClickShapes,
   invertItemStrength,
   itemsFromParams,
   needsGlobalAnalysis,
@@ -506,6 +507,83 @@ describe("一键精修计划", () => {
     const body = applyBodySlim(base, 40);
     expect(bodySlimStrength(body)).toBe(40);
     expect(applyBodySlim(body, 0).body.every((e) => e.shape.waist === 0 || !e.enabled)).toBe(true);
+  });
+
+  it("G15：多人脸照片里瘦脸作用于所有脸，且能真正关掉", () => {
+    const base = defaultParams();
+    const faces = [
+      { id: 1, uuid: "uuid-1" },
+      { id: 2, uuid: "uuid-2" },
+    ];
+    const slimmed = applyFaceSlim(base, 60, faces);
+    expect(slimmed.reshape).toHaveLength(2);
+    expect(slimmed.reshape.every((entry) => entry.enabled)).toBe(true);
+    expect(slimmed.reshape.every((entry) => entry.face.slim === faceShapeFromStrength(60).slim)).toBe(
+      true,
+    );
+
+    // 关闭：两张脸都要被清掉，滑块不能因为第二张脸还在而被反弹。
+    const cleared = applyFaceSlim(slimmed, 0);
+    expect(faceSlimStrength(cleared)).toBe(0);
+    expect(cleared.reshape.every((entry) => entry.face.slim === 0)).toBe(true);
+    expect(cleared.reshape.every((entry) => !entry.enabled)).toBe(true);
+  });
+
+  it("G15：瘦脸关闭不会顺手清掉手绘塑形与五官参数", () => {
+    const base = defaultParams();
+    const withManual = {
+      ...base,
+      reshape: [
+        {
+          ...defaultFaceReshape(1, "uuid-1"),
+          face: faceShapeFromStrength(50),
+          manual: { enabled: true, strokes: [{ mode: "push" as const, radius: 0.05, strength: 50, feather: 50, points: [{ x: 0.5, y: 0.5 }] }] },
+        },
+      ],
+    };
+    const cleared = applyFaceSlim(withManual, 0);
+    expect(cleared.reshape[0]!.face.slim).toBe(0);
+    expect(cleared.reshape[0]!.manual.strokes).toHaveLength(1);
+    expect(cleared.reshape[0]!.enabled).toBe(true);
+  });
+
+  it("G14：用户手改过瘦脸后，重新精修不再静默覆盖", () => {
+    const current = defaultParams();
+    const plan = {
+      faces: [],
+      params: {},
+      reshape: [{ faceId: 1, faceUuid: "uuid-1", face: faceShapeFromStrength(30) }],
+      body: [],
+      fields: 1,
+      kept: 0,
+      conflicts: 0,
+      needsConfirm: false,
+    };
+    // 一键写过一次：记录下当时写入的轮廓值。
+    const applied = toAppliedPlan(plan, "photo-1", "natural", 100);
+    // 用户随后到手动面板把同一张脸拉到别的强度。
+    const handEdited = applyFaceSlim(current, 80, [{ id: 1, uuid: "uuid-1" }]);
+
+    const guarded = guardOneClickShapes(handEdited, plan, applied);
+    expect(guarded.reshape).toBeUndefined();
+    expect(guarded.kept).toBe(1);
+  });
+
+  it("G14：首次精修遇到非 0 瘦脸会要求确认，而不是直接盖掉", () => {
+    const current = applyFaceSlim(defaultParams(), 70, [{ id: 1, uuid: "uuid-1" }]);
+    const plan = {
+      faces: [],
+      params: {},
+      reshape: [{ faceId: 1, faceUuid: "uuid-1", face: faceShapeFromStrength(20) }],
+      body: [],
+      fields: 1,
+      kept: 0,
+      conflicts: 0,
+      needsConfirm: false,
+    };
+    const guarded = guardOneClickShapes(current, plan, null);
+    expect(guarded.conflicts).toBe(1);
+    expect(guarded.reshape).toHaveLength(1);
   });
 
   it("G14：一键计划可写入瘦脸 reshape 与瘦身 body", () => {

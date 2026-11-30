@@ -179,9 +179,9 @@ fn mean_abs_diff(a: &Image16, b: &Image16, rect: (u32, u32, u32, u32)) -> f32 {
 fn vertical_energy(image: &Image16, rect: (u32, u32, u32, u32)) -> f32 {
     let (x0, y0, x1, y1) = rect;
     let luma = |pixel: [u16; 4]| {
-        0.299 * pixel[0] as f32 / CHANNEL_MAX as f32
-            + 0.587 * pixel[1] as f32 / CHANNEL_MAX as f32
-            + 0.114 * pixel[2] as f32 / CHANNEL_MAX as f32
+        0.299 * pixel[0] as f32 / CHANNEL_MAX
+            + 0.587 * pixel[1] as f32 / CHANNEL_MAX
+            + 0.114 * pixel[2] as f32 / CHANNEL_MAX
     };
     let mut sum = 0f64;
     let mut count = 0f64;
@@ -445,12 +445,14 @@ fn one_click_beauty(
     mode: OneClickMode,
 ) -> BeautyParams {
     let (gain, _, _) = mode.gains();
-    let mut out = BeautyParams::default();
-    out.skin_smooth = blend(70.0, suggested.skin_smooth, 55.0, gain, 85.0);
-    // 纹理保护类不乘档位增益（对齐 TS `TEXTURE_PROTECTION_KEYS`）：
-    // 否则高档 eps/retention 更高，抵消 skinSmooth 提升，三档肉眼不可分辨。
-    out.texture = blend(55.0, suggested.texture, 70.0, 1.0, 80.0);
-    out.detail = blend(28.0, suggested.detail, 25.0, 1.0, 45.0);
+    let mut out = BeautyParams {
+        skin_smooth: blend(70.0, suggested.skin_smooth, 55.0, gain, 85.0),
+        // 纹理保护类不乘档位增益（对齐 TS `TEXTURE_PROTECTION_KEYS`）：
+        // 否则高档 eps/retention 更高，抵消 skinSmooth 提升，三档肉眼不可分辨。
+        texture: blend(55.0, suggested.texture, 70.0, 1.0, 80.0),
+        detail: blend(28.0, suggested.detail, 25.0, 1.0, 45.0),
+        ..BeautyParams::default()
+    };
     // 没痘不硬塞：瑕疵密度无信号时整组不写。
     if blemish_density >= 0.003 {
         out.blemish = blend(90.0, suggested.blemish, 55.0, gain, 95.0);
@@ -653,15 +655,17 @@ fn one_click_texture_flat_and_exposure_gradient() {
     };
     let exposures: Vec<f32> = modes
         .iter()
-        .map(|m| one_click_tonal(&[exposure.clone()], *m).exposure)
+        .map(|m| one_click_tonal(std::slice::from_ref(&exposure), *m).exposure)
         .collect();
     assert_eq!(exposures, vec![4.0, 6.5, 8.0], "三档曝光必须分层：{exposures:?}");
 
     // texture/detail 固定用满档剖面 × severity，不乘档位增益。
-    let mut suggested = BeautyParams::default();
-    suggested.skin_smooth = 27.5;
-    suggested.texture = 40.0;
-    suggested.detail = 20.0;
+    let suggested = BeautyParams {
+        skin_smooth: 27.5,
+        texture: 40.0,
+        detail: 20.0,
+        ..BeautyParams::default()
+    };
     let textures: Vec<f32> = modes
         .iter()
         .map(|m| one_click_beauty(&suggested, 0.05, *m).texture)

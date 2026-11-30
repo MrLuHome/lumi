@@ -21,6 +21,7 @@ import type {
   FaceProgress,
   FaceReshapeReport,
   FaceRestoreResult,
+  FaceRetouchReport,
   GpuStatus,
   MaskPreview,
   MaskReport,
@@ -105,8 +106,14 @@ export const COALESCE_WINDOW_MS = 600;
 export const ZOOM_MIN = 0.02;
 export const ZOOM_MAX = 4;
 
-/** 缩放超过该比例时请求 3200px 高清预览。 */
-export const DETAIL_ZOOM_THRESHOLD = 1.05;
+/**
+ * 缩放超过该比例时请求 3200px 高清预览。
+ *
+ * 必须是 `1.0`：`1:1`（实际像素）看到的就该是原始分辨率细节。
+ * 旧值 1.05 会让「按 1 缩放 / 点 1:1」停在 1800px 缓存预览上，
+ * 高清请求永远不触发，用户看到的是模糊图。
+ */
+export const DETAIL_ZOOM_THRESHOLD = 0.999;
 
 /** 打开某项开关时的默认强度：0 强度看起来像「点了没反应」，所以给一个中间值。 */
 export const DEFAULT_ITEM_STRENGTH = 60;
@@ -242,6 +249,7 @@ export interface EditorState {
   showMesh: boolean;
   /** 当前渲染的塑形质量报告与警告。 */
   reshapeReports: FaceReshapeReport[];
+  faceRetouchReports: FaceRetouchReport[];
   renderWarnings: string[];
 
   beautyAnalysis: Record<string, BeautyAnalysis>;
@@ -408,6 +416,14 @@ export interface EditorState {
   beginFaceRestore: (requestId: number) => void;
   finishProjectLoad: (requestId: number) => void;
   failProjectLoad: (requestId: number, code: string, message: string) => void;
+  /**
+   * 加载中途失败/取消时的退出动作。
+   *
+   * 与 `failProjectLoad` 的区别：它不把 phase 钉在 `failed`（那会让 `editable()`
+   * 永远为 false，用户既不能编辑也不能保存）。项目里原本就有照片时回到 `ready`，
+   * 图库为空时回到 `idle`，两种情况下界面都还能继续用。
+   */
+  abortProjectLoad: (requestId: number, code: string, message: string) => void;
   closeProject: () => void;
   /** 保存成功后回写项目身份与保存代数，供下一次并发检查使用。 */
   setProjectSaved: (meta: Partial<ProjectMeta>) => void;
@@ -454,6 +470,7 @@ export interface EditorState {
     extra?: {
       warnings?: string[];
       reshape?: FaceReshapeReport[];
+      faces?: FaceRetouchReport[];
       body?: BodyReport[];
       background?: BackgroundReport | null;
       mask?: MaskReport | null;
@@ -708,6 +725,7 @@ export function createEditorStore() {
       warpFeather: 50,
       showMesh: false,
       reshapeReports: [],
+      faceRetouchReports: [],
       renderWarnings: [],
 
       beautyAnalysis: {},
@@ -944,6 +962,7 @@ export function createEditorStore() {
       setBatchConflict: (batchConflict) => set({ batchConflict }),
       setBatchSettings: (batchSettings) => set({ batchSettings }),
       applyExternalParams: (photoId, next, label) => {
+        if (!editable()) return;
         const state = get();
         const current = state.params[photoId];
         if (!current) return;
@@ -1035,6 +1054,9 @@ export function createEditorStore() {
           autoFit: true,
           pan: { x: 0, y: 0 },
           lastEdit: null,
+          // 图库清空且没有项目文件时，没有任何东西会被保存：不该继续显示「未保存」，
+          // 否则顶栏保存按钮被禁用、关窗却还弹确认框（用户无法处理）。
+          ...(photos.length === 0 && !state.projectPath ? { unsaved: false } : {}),
         });
       },
 
@@ -1066,6 +1088,25 @@ export function createEditorStore() {
           beautyStatus: state.beautyAnalysis[id] ? "ready" : "idle",
           beautyError: null,
           beautyProgress: null,
+          // 上一张照片残留的临时状态：面板报错、选区预览、正在拖动的画笔。
+          // 不清的话切到新照片会看到「上一张的报错」，画笔还会继续画在别人的图上。
+          oneClick: {
+            ...state.oneClick,
+            status: state.oneClick.status === "error" ? "idle" : state.oneClick.status,
+            error: null,
+          },
+          renderWarnings: [],
+          reshapeReports: [],
+          faceRetouchReports: [],
+          bodyReports: [],
+          subjectMaskPreview: null,
+          subjectMaskStatus: "idle",
+          subjectMaskError: null,
+          warpTool: "off",
+          bodyTool: "off",
+          subjectBrush: "off",
+          showSubjectMask: false,
+          showBodyAnchors: false,
         });
       },
 
@@ -1223,6 +1264,22 @@ export function createEditorStore() {
         });
       },
 
+      abortProjectLoad: (requestId, code, message) => {
+        const state = get();
+        if (state.loadSession.requestId !== requestId) return;
+        // 已有可编辑内容就回到 ready，否则回 idle：两种情况都不能停在
+        // loading/restoring/failed，否则后续编辑与保存会被静默丢弃。
+        const usable = state.photos.length > 0;
+        set({
+          loadSnapshot: null,
+          loadSession: {
+            ...state.loadSession,
+            phase: usable ? "ready" : "idle",
+            error: { code, message },
+          },
+        });
+      },
+
       closeProject: () => {
         const requestId = get().loadSession.requestId + 1;
         set({
@@ -1340,6 +1397,8 @@ export function createEditorStore() {
       },
 
       undo: () => {
+        // 恢复期/加载失败时不允许改写参数（与 commit/apply 保持同一条规则）。
+        if (!editable()) return;
         const state = get();
         const photoId = state.activeId;
         if (!photoId) return;
@@ -1354,6 +1413,7 @@ export function createEditorStore() {
       },
 
       redo: () => {
+        if (!editable()) return;
         const state = get();
         const photoId = state.activeId;
         if (!photoId) return;
@@ -1433,6 +1493,7 @@ export function createEditorStore() {
           renderProgress: null,
           renderWarnings: extra?.warnings ?? [],
           reshapeReports: extra?.reshape ?? [],
+          faceRetouchReports: extra?.faces ?? [],
           bodyReports: extra?.body ?? [],
           backgroundReport: extra?.background ?? null,
           maskReport: extra?.mask ?? null,
@@ -2232,11 +2293,22 @@ export const selectActiveFaceBeauty = (state: EditorState) => {
 export const selectActiveBodyAdjust = (state: EditorState) =>
   findBodyAdjust(selectActiveParams(state), state.bodySubjectId) ?? null;
 
-/** 效果图 URL：参数归零时直接复用原图，省掉一次后端渲染。 */
+/**
+ * 效果图 URL。
+ *
+ * - 参数归零：直接用原图，省一次后端渲染；
+ * - 放大到 100% 以上：即使参数归零，也要用预览器为高清请求回来的 3200px 结果，
+ *   否则「实际像素」看到的仍是 1800px 的模糊预览（高清请求白跑）；
+ * - 其余情况用最近一次渲染结果。
+ */
 export function selectEffectUrl(state: EditorState): string | null {
   const photo = selectActivePhoto(state);
   if (!photo) return null;
   const params = selectActiveParams(state);
-  if (isNeutral(params)) return photo.previewUrl;
+  const detailed = state.zoom >= DETAIL_ZOOM_THRESHOLD;
+  if (isNeutral(params)) {
+    if (!detailed) return photo.previewUrl;
+    return state.renderedPreviews[photo.id]?.url ?? photo.previewUrl;
+  }
   return state.renderedPreviews[photo.id]?.url ?? photo.previewUrl;
 }
