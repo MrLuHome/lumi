@@ -36,60 +36,60 @@ struct RingSpec {
 
 const EYE_RINGS: [RingSpec; 3] = [
     RingSpec {
-        rx: 0.46,
-        ry: 0.30,
+        rx: 0.30,
+        ry: 0.21,
         weight: 0.0,
         count: 12,
     },
     RingSpec {
-        rx: 0.30,
-        ry: 0.20,
+        rx: 0.20,
+        ry: 0.14,
         weight: 0.45,
         count: 12,
     },
     RingSpec {
-        rx: 0.14,
-        ry: 0.09,
+        rx: 0.09,
+        ry: 0.06,
         weight: 1.0,
         count: 10,
     },
 ];
 const NOSE_RINGS: [RingSpec; 3] = [
     RingSpec {
-        rx: 0.40,
-        ry: 0.34,
+        rx: 0.26,
+        ry: 0.22,
         weight: 0.0,
         count: 12,
     },
     RingSpec {
-        rx: 0.26,
-        ry: 0.24,
+        rx: 0.17,
+        ry: 0.15,
         weight: 0.45,
         count: 10,
     },
     RingSpec {
-        rx: 0.12,
-        ry: 0.12,
+        rx: 0.08,
+        ry: 0.07,
         weight: 1.0,
         count: 8,
     },
 ];
 const MOUTH_RINGS: [RingSpec; 3] = [
     RingSpec {
-        rx: 0.54,
-        ry: 0.26,
+        rx: 0.34,
+        ry: 0.14,
         weight: 0.0,
         count: 14,
     },
     RingSpec {
-        rx: 0.36,
-        ry: 0.17,
+        rx: 0.23,
+        ry: 0.10,
         weight: 0.45,
         count: 12,
     },
     RingSpec {
-        rx: 0.17,
-        ry: 0.09,
+        rx: 0.11,
+        ry: 0.05,
         weight: 1.0,
         count: 10,
     },

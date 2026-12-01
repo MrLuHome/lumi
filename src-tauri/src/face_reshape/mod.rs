@@ -141,8 +141,16 @@ pub struct FaceReshapeReport {
     pub min_area_ratio: f32,
     pub max_area_ratio: f32,
     pub max_displacement_ratio: f32,
+    /// 最终采用的**全局**强度系数。局部回退只降低个别控制点，不改变该值；
+    /// 受影响点数见 `damped_points`，明细见 `notes` 的「强度来源链」。
     pub applied_scale: f32,
+    /// 是否有整体（全局）降强度、低置信度降强度或拒绝。局部回退不算整体降级，
+    /// 因为它只影响个别控制点，用户观感不变，明细通过 `damped_points`/`notes` 暴露。
     pub degraded: bool,
+    /// 质量门局部回退涉及的控制点数（0 表示全部控制点保持请求强度）。
+    pub damped_points: usize,
+    /// 局部回退后最低的单个控制点强度系数（1 表示没有局部回退）。
+    pub min_local_scale: f32,
     pub mesh_version: u32,
     pub warped_pixels: u32,
     pub elapsed_ms: f32,
@@ -233,6 +241,8 @@ pub fn apply_face_reshape(
                     max_displacement_ratio: 0.0,
                     applied_scale: 0.0,
                     degraded: true,
+                    damped_points: 0,
+                    min_local_scale: 1.0,
                     mesh_version: mesh::MESH_VERSION,
                     warped_pixels: 0,
                     elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
@@ -250,6 +260,27 @@ pub fn apply_face_reshape(
         // 低置信度先整体降强度，再做质量检查，避免“勉强可用”的极端参数。
         deformation::scale_targets(&mut mesh.points, landmarks.auto_scale);
         let quality = quality::stabilize(&mut mesh, quality::MAX_FACE_DISPLACEMENT_RATIO);
+        // 拒绝/降级必须留下可追溯的真实门限与实测值：只打印 min_area_ratio 与
+        // MIN_AREA_RATIO 的关系，不再用「拉伸倍数」掩盖真正的失败原因。
+        if quality.degraded {
+            eprintln!(
+                "face_reshape[质量门] 人脸 #{} 触发：applied_scale={:.3}（全局），局部回退 {} 点（最低 {:.0}%）；实测 min_area_ratio={:.3}（下限 {:.2}）、max_area_ratio={:.3}（上限 {:.2}）、maxDisplacementRatio={:.3}（上限 {:.2}）、翻转 {}",
+                face.id,
+                quality.applied_scale,
+                quality.damped_points,
+                quality.min_local_scale * 100.0,
+                quality.min_area_ratio,
+                quality::MIN_AREA_RATIO,
+                quality.max_area_ratio,
+                quality::MAX_AREA_RATIO,
+                quality.max_displacement_ratio,
+                quality::MAX_FACE_DISPLACEMENT_RATIO,
+                quality.flipped_triangles,
+            );
+            for note in &quality.notes {
+                eprintln!("face_reshape[质量门]   {note}");
+            }
+        }
         let Some(region) =
             boundary::build_region(&landmarks.geometry, image.width(), image.height())
         else {
@@ -353,7 +384,10 @@ pub fn apply_face_reshape(
             max_area_ratio: candidate.quality.max_area_ratio,
             max_displacement_ratio: candidate.quality.max_displacement_ratio,
             applied_scale: candidate.quality.applied_scale,
-            degraded: candidate.quality.degraded || candidate.landmarks.auto_scale < 0.999,
+            degraded: candidate.quality.applied_scale < 0.999
+                || candidate.landmarks.auto_scale < 0.999,
+            damped_points: candidate.quality.damped_points,
+            min_local_scale: candidate.quality.min_local_scale,
             mesh_version: candidate.mesh.version,
             warped_pixels,
             elapsed_ms: candidate.elapsed + warp_started.elapsed().as_secs_f32() * 1000.0,

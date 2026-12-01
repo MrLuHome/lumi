@@ -95,9 +95,14 @@ pub fn build_region(
     image_width: u32,
     image_height: u32,
 ) -> Option<AlphaRegion> {
-    const RX: f32 = 1.06;
-    const RY: f32 = 1.48;
+    // 变形区必须完整覆盖脸缘环（FACE_RINGS ring3 = 0.97 / 1.30），
+    // 羽化带放在脸缘环之外、固定外圈（1.32 / 1.72）附近：
+    // 若羽化带压在脸缘上，脸颊最需要瘦的位置 alpha 只有 0.36，位移会被吃掉 64%。
+    const RX: f32 = 1.30;
+    const RY: f32 = 1.74;
     const CENTER_V: f32 = 0.18;
+    // 归一化距离 < FADE_START 时 alpha=1（脸缘 0.97/1.30 归一化约 0.75）。
+    const FADE_START: f32 = 0.86;
 
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
@@ -120,7 +125,7 @@ pub fn build_region(
             let py = (rect.y0 + y) as f32 + 0.5;
             let (u, v) = geometry.to_local(pixel, py);
             let distance = ((u / RX).powi(2) + ((v - CENTER_V) / RY).powi(2)).sqrt();
-            let value = 1.0 - smoothstep(0.80, 1.0, distance);
+            let value = 1.0 - smoothstep(FADE_START, 1.0, distance);
             if value > 0.001 {
                 alpha[y as usize * rect.width as usize + x as usize] = value;
             }
