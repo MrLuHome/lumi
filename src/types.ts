@@ -181,7 +181,7 @@ export interface RenderResult {
   warnings: string[];
 }
 
-import type { BodyShape, FaceShape } from "./state/params";
+import type { BodyShape, FaceShape, RepairFeatureKind } from "./state/params";
 
 /** 与 Rust `BodyReport` 对应。 */
 export interface BodyReport {

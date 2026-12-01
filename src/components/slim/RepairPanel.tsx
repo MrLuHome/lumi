@@ -115,7 +115,9 @@ export function RepairPanel({ photo }: { photo: PhotoAsset | null }) {
       context.lineWidth = Math.max(1, stroke.radius * scale * 2);
       context.lineCap = "round";
       context.lineJoin = "round";
-      const [first, ...rest] = stroke.points;
+      const first = stroke.points[0];
+      if (!first) continue;
+      const rest = stroke.points.slice(1);
       context.arc(first.x * width, first.y * height, context.lineWidth / 2, 0, Math.PI * 2);
       context.fill();
       if (rest.length > 0) {
@@ -180,7 +182,8 @@ export function RepairPanel({ photo }: { photo: PhotoAsset | null }) {
     setPainting(false);
     if (stroke && stroke.points.length > 0) {
       // 单点笔触补一个点，让后端画笔在点上也能生效。
-      if (stroke.points.length === 1) stroke.points.push({ ...stroke.points[0] });
+      const only = stroke.points[0];
+      if (stroke.points.length === 1 && only) stroke.points.push({ ...only });
       setDraft((current) => [...current, stroke]);
     } else {
       paintOverlay();
