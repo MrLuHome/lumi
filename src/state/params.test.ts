@@ -39,6 +39,10 @@ describe("参数定义", () => {
         "repairPoints",
         "repairLayers",
         "skinSmooth",
+        "neutralGray",
+        "teethWhiten",
+        "relightMode",
+        "relightAmount",
       ].includes(key),
   );
 
@@ -69,6 +73,25 @@ describe("参数定义", () => {
     expect(clamped.shadows).toBe(-100);
     expect(clamped.vignette).toBe(0);
     expect(clamped.grain).toBe(0);
+  });
+
+  it("阶段 3 参数参与中性判定与夹紧", () => {
+    expect(activeParamCount(DEFAULT_PARAMS)).toBe(0);
+    expect(activeParamCount({ ...DEFAULT_PARAMS, neutralGray: 30 })).toBe(1);
+    expect(activeParamCount({ ...DEFAULT_PARAMS, teethWhiten: 20 })).toBe(1);
+    expect(activeParamCount({ ...DEFAULT_PARAMS, relightAmount: 40 })).toBe(1);
+    expect(activeParamCount({ ...DEFAULT_PARAMS, relightMode: "dramatic" })).toBe(0);
+    const clamped = clampParams({
+      ...DEFAULT_PARAMS,
+      neutralGray: 500,
+      teethWhiten: -10,
+      relightAmount: 999,
+      relightMode: "nope" as never,
+    });
+    expect(clamped.neutralGray).toBe(100);
+    expect(clamped.teethWhiten).toBe(0);
+    expect(clamped.relightAmount).toBe(100);
+    expect(clamped.relightMode).toBe("natural");
   });
 
   it("统计已调整参数数量", () => {

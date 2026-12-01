@@ -158,6 +158,19 @@ export interface RepairLayerReport {
   note: string | null;
 }
 
+/** 与 Rust `RelightReport` 对应：阶段 3 补光的真实执行结果。 */
+export interface RelightReport {
+  mode: "natural" | "dramatic" | "soft" | "backlight";
+  amount: number;
+  processedPixels: number;
+  meanAbsDelta: number;
+  /** 被高光保护跳过的像素数。 */
+  protectedHighlights: number;
+  /** 逆光模式下主体/皮肤的平均变化量。 */
+  skinMeanDelta: number;
+  notes: string[];
+}
+
 /** 与 Rust `RenderResult` 对应。 */
 export interface RenderResult {
   requestId: number;
@@ -176,6 +189,8 @@ export interface RenderResult {
   mask: MaskReport | null;
   /** 阶段 2：AI 修复图层执行明细。 */
   repair?: RepairLayerReport[];
+  /** 阶段 3：补光执行明细；未启用时为 null。 */
+  relight?: RelightReport | null;
   /** 阶段 E：统一质量报告（结构指标 + 视觉代理指标）。美肤未执行时为 null（未评估）。 */
   qc?: QcReport | null;
   warnings: string[];

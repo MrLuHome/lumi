@@ -4058,3 +4058,364 @@
   margin-left: auto;
   flex: none;
 }
+
+/* ---------- 右栏面板通用头部（AI 修复 / 人像美化共用） ---------- */
+.slim-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13px 14px 11px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.slim-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-1);
+}
+
+.slim-subtitle {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-4);
+}
+
+.slim-empty {
+  margin: 16px 14px;
+  padding: 14px 12px;
+  border: 1px dashed var(--line-soft);
+  border-radius: var(--radius);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-4);
+}
+
+/* ---------- AI 修复面板 ---------- */
+.repair-features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 14px 2px;
+}
+
+.repair-feature {
+  padding: 7px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 11.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.repair-feature:hover {
+  border-color: var(--line);
+  color: var(--text-1);
+}
+
+.repair-feature.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.repair-surface {
+  position: relative;
+  margin: 10px 14px 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+}
+
+.repair-surface img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.repair-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.repair-canvas.is-painting {
+  cursor: crosshair;
+}
+
+.repair-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 10.5px;
+  color: #fff;
+  pointer-events: none;
+}
+
+.repair-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 4px;
+}
+
+.repair-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 11px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.repair-tool:hover:not(:disabled) {
+  border-color: var(--line);
+  color: var(--text-1);
+}
+
+.repair-tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.repair-tool.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.repair-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.repair-select select {
+  min-width: 128px;
+  padding: 5px 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  font-size: 11.5px;
+  color: var(--text-1);
+}
+
+.repair-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 14px 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.repair-actions {
+  padding: 4px 14px 8px;
+}
+
+.repair-apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 12px;
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.repair-apply:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.repair-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--text-4);
+}
+
+.repair-error {
+  color: var(--danger);
+}
+
+.repair-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 14px 8px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--accent-soft);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.repair-layers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 14px 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.repair-layers-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.repair-layer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.repair-layer.is-disabled {
+  opacity: 0.55;
+}
+
+.repair-layer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repair-layer-meta {
+  font-size: 10px;
+  color: var(--text-4);
+}
+
+.repair-layer button {
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+}
+
+.repair-layer button:hover {
+  color: var(--danger);
+}
+
+/* ---------- 人像美化面板 ---------- */
+.beauty-polish-preview {
+  margin: 10px 14px 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+}
+
+.beauty-polish-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.beauty-polish-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.beauty-polish-card:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.beauty-polish-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.beauty-polish-card-head strong {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-strong);
+}
+
+.beauty-polish-hint {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-4);
+}
+
+.beauty-polish-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.beauty-polish-mode {
+  padding: 6px 4px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 11px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.beauty-polish-mode:hover {
+  border-color: var(--line);
+  color: var(--text-1);
+}
+
+.beauty-polish-mode.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}

@@ -518,6 +518,16 @@ export interface RepairLayer {
   featherPx: number;
 }
 
+/** 阶段 3：补光模式（与后端 `RelightModeKind` 一一对应）。 */
+export type RelightModeKind = "natural" | "dramatic" | "soft" | "backlight";
+
+export const RELIGHT_MODES: { key: RelightModeKind; label: string; hint: string }[] = [
+  { key: "natural", label: "自然光", hint: "提亮暗部，保留高光，整体更通透" },
+  { key: "dramatic", label: "戏剧光", hint: "左上提亮、右下压暗，增强体积感" },
+  { key: "soft", label: "柔光", hint: "降低对比、柔和过渡，适合硬光环境" },
+  { key: "backlight", label: "逆光", hint: "压暗背景、轻微提亮主体，强化逆光轮廓" },
+];
+
 export interface EditParams {
   exposure: number;
   contrast: number;
@@ -548,6 +558,14 @@ export interface EditParams {
   repairPoints: RepairPoint[];
   /** 阶段 2：AI 修复图层（去路人/祛纹身/去胡渣/消除穿帮）。 */
   repairLayers: RepairLayer[];
+  /** 阶段 3：中性灰磨皮强度 0..100。 */
+  neutralGray: number;
+  /** 阶段 3：牙齿美白强度 0..100（需要真实牙齿识别）。 */
+  teethWhiten: number;
+  /** 阶段 3：补光模式。 */
+  relightMode: RelightModeKind;
+  /** 阶段 3：补光强度 0..100。 */
+  relightAmount: number;
   hsl: HslParams;
   curves: CurveSet;
   lut: LutSettings | null;
@@ -737,6 +755,10 @@ export function defaultParams(): EditParams {
     manualMask: defaultManualMask(),
     repairPoints: [],
     repairLayers: [],
+    neutralGray: 0,
+    teethWhiten: 0,
+    relightMode: "natural",
+    relightAmount: 0,
     hsl: neutralHsl(),
     curves: emptyCurves(),
     lut: null,
@@ -1135,6 +1157,14 @@ export function clampParams(input: EditParams): EditParams {
     })
     .filter((layer) => layer.strokes.length > 0 || layer.points.length > 0);
 
+  next.neutralGray = clampValue(source.neutralGray, 0, 100);
+  next.teethWhiten = clampValue(source.teethWhiten, 0, 100);
+  const relightModes: RelightModeKind[] = ["natural", "dramatic", "soft", "backlight"];
+  next.relightMode = relightModes.includes(source.relightMode as RelightModeKind)
+    ? (source.relightMode as RelightModeKind)
+    : "natural";
+  next.relightAmount = clampValue(source.relightAmount, 0, 100);
+
   const hsl = source.hsl as Partial<HslParams> | undefined;
   for (const channel of HSL_CHANNELS) {
     const value = hsl?.[channel.key];
@@ -1210,6 +1240,12 @@ export function activeParamCount(params: EditParams): number {
     if (entry.enabled && bodyAdjustIsActive(entry)) count += 1;
   }
   if (backgroundIsActive(params.background)) count += 1;
+  for (const layer of params.repairLayers) {
+    if (layer.enabled) count += 1;
+  }
+  if (params.neutralGray > 0.001) count += 1;
+  if (params.teethWhiten > 0.001) count += 1;
+  if (params.relightAmount > 0.001) count += 1;
   return count;
 }
 

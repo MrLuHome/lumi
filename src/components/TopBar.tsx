@@ -175,6 +175,15 @@ export function TopBar({
           <Eraser size={13} />
           AI 修复
         </button>
+        <button
+          type="button"
+          className={`slim-switch-btn ${!legacyWorkspace && entry === "beauty" ? "is-active" : ""}`}
+          aria-pressed={!legacyWorkspace && entry === "beauty"}
+          onClick={() => onEntry("beauty")}
+        >
+          <Sparkles size={13} />
+          人像美化
+        </button>
       </nav>
 
       <div className="topbar-actions">
