@@ -20,20 +20,20 @@
 
 | # | 功能 | 状态 | 现有能力（file:line） | 缺口 |
 |---|---|---|---|---|
-| 1 | AI 去路人 | **Missing** | 无 | 全图人物/物体分割 + inpainting + 边缘融合 |
-| 2 | AI 祛纹身 | **Missing** | 皮肤蒙版可复用（`skin_segmentation/`）；祛痘低通填充不可迁移到结构目标 | 纹身选区 + 纹理重建（结构 inpaint） |
-| 3 | AI 去胡渣 | **Missing** | 同 2；`BeautyParams` 无胡渣字段（`src/state/params.ts:36-52`） | 胡渣检测 + 皮肤纹理修复 |
-| 4 | AI 消除穿帮 | **Missing** | 无 | 通用物体分割 + inpaint |
-| 5 | AI 补光 | **Missing** | 局部亮度/色彩算子需新建 | 4 模式 + 高光/肤色/背景保护 |
+| 1 | AI 去路人 | **Partial**（阶段 2） | 手动选区 + 统一 Inpainting Engine（Patch 平移合成 / 扩散填充），管线内真实执行（`ai_engine/repair/mod.rs`、`image_engine/pipeline.rs`）；UI `RepairPanel.tsx` | 自动检测仍 Blocked（无通过许可闸门的模型）；无 LaMa 级结构修复 |
+| 2 | AI 祛纹身 | **Partial**（阶段 2） | 同上：皮肤蒙版 + 手动涂抹 + Patch/Fill 修复；能力表如实标注 autoDetect=false | 纹身自动检测、结构级纹理重建仍需模型（许可待拍板） |
+| 3 | AI 去胡渣 | **Partial**（阶段 2） | 手动涂抹 + 皮肤邻域纹理补丁（`RepairPanel` → `InpaintingEngine::Patch`） | 胡渣自动检测与 bee 毛发级重建需要模型；当前不宣称 AI 自动去胡渣 |
+| 4 | AI 消除穿帮 | **Partial**（阶段 2） | 手动笔刷/点选 + Patch/Fill 真实修复，选区外逐像素保护（测试断言 max_outside_delta=0） | 自动物体检测 Blocked（模型许可/契约未解决） |
+| 5 | AI 补光 | **Partial**（阶段 3） | 四种模式（自然/戏剧/柔光/逆光）真实渲染，高光保护、逆光皮肤保护（`ai_engine/retouch/relight.rs`）；UI `BeautyPolishPanel` | 背景/肤色联动仍为启发式；无真实光照方向估计 |
 | 6 | 换天空 | **Missing** | 无 | 天空分割 + 6 预设 + 自定义 + 边缘融合 + 环境光 |
-| 7 | 中性灰磨皮 | **Missing**（磨皮本体已 Verified） | Skin Engine V3 完整（`ai_engine/retouch/skin_engine.rs`） | 光影分离/中性灰参数层与 UI |
+| 7 | 中性灰磨皮 | **Partial**（阶段 3，磨皮本体 Verified） | 新增 `neutral_gray` 参数与 `retouch/neutral_gray.rs`（低频匀化 + 高频保留），复用 Skin Engine V3 蒙版；UI 已接 | 仍基于低频均值的近似「中性灰」；无 dodge&burn 级局部减淡加深 |
 | 8 | 智能调色 | **Partial** | 后端分析+建议已实现（`commands/analysis.rs`、`SmartPanel.tsx`）；调色后端实 | 面板不可达；只有 8 参数硬上限（`slim.ts:399-408`） |
 | 9 | 局部调色 | **Missing** | `MaskLayer{Brush,Linear,Radial}` 数据壳（`project.rs:19-66`）与 ChangeSet 操作，渲染不消费 | 局部参数结构 + 蒙版混合算子 + 5 类蒙版 UI |
 | 10 | AI 追色 2.0 | **Missing** | LAB 只用于肤色 ΔE 局部 | 参考图追色 + 光影迁移 + 肤色高光保护 |
 | 11 | 滤镜预设 | **Partial** | 后端完整：14 内置 + CRUD + 预览（`image_engine/preset.rs:278`、`lib.rs:147-157`） | `PresetPanel` 死代码不可达；批量下拉为空；9 款「高质量」需重新定义与样张 |
 | 12 | 批量处理 | **Partial** | 后端真实批量引擎：进度/暂停/取消/重试/冲突策略/原子写（`commands/batch.rs:423/524`） | 入口在 legacy 菜单；批量设置不持久化；预设失效；无结果对比 |
 | 13 | 前后对比 | **Verified** | 按住看原图 + 分屏可拖（`App.tsx:532-575`、`CanvasStage.tsx:519-523/811-833`） | 滑块模式与并排/差异模式缺；100% 时原图 1800 vs 效果 3200 分辨率不对称 |
-| 14 | 牙齿美白 | **Missing** | 无；无 teeth 关键词 | 牙齿分割（可靠区域识别，禁止嘴部椭圆/高亮兜底） |
+| 14 | 牙齿美白 | **Partial**（阶段 3） | 几何+颜色+连通结构三层门控的真实识别（`retouch/teeth.rs`），只美白可信连通域，唇/牙龈不变；真实照片验证（`tests/teeth_real_case.rs`） | 5 点关键点下非语义分割；闭口强高光极端情况可能误检（实测 ~51px/Δluma 0.01，可忽略未消除）；无牙齿模型 |
 
 > 说明：⑦ 任务书要求「中性灰磨皮」；现有 V3 磨皮已 Verified（阶段 0–3 有完整报告与测试），阶段 3 只在其上加「中性灰/光影分离」参数与 UI，不重复造磨皮引擎。
 

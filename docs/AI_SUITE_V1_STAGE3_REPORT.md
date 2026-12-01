@@ -1,0 +1,76 @@
+# LUMI RETOUCH · 14 项能力建设 · 阶段 3 报告（人像美化）
+
+- 提交：`be2befe`（后端：中性灰磨皮 / 牙齿美白 / 四种补光）、`28f9c3e`（前端人像美化面板）、+ 本报告提交（牙齿门控收紧与真实照片取证）
+- 报告日期：2026-12-01
+
+## 1. 范围与结果
+
+| 功能 | 状态 | 真实实现 | 说明 |
+|---|---|---|---|
+| ⑤ AI 补光（4 模式） | Partial | ✅ `ai_engine/retouch/relight.rs` | 自然/戏剧/柔光/逆光；高光保护、逆光主体/背景皮肤分离 |
+| ⑦ 中性灰磨皮 | Partial（磨皮本体 Verified） | ✅ `ai_engine/retouch/neutral_gray.rs` + 复用 Skin Engine V3 | 低频匀化 + 高频保留，非全脸滤镜 |
+| ⑭ 牙齿美白 | Partial | ✅ `ai_engine/retouch/teeth.rs` | 几何+颜色+连通结构三层门控，只美白可信连通域 |
+
+参数：`EditParams.neutral_gray`、`teeth_whiten`、`relight_mode`、`relight_amount`（serde 默认 0/自然模式，旧工程文件兼容）；`is_neutral()` 纳入这些字段，为 0 时管线完全跳过（默认行为不变）。
+
+## 2. 算法与保护
+
+### 2.1 中性灰磨皮（`neutral_gray.rs`）
+
+- 蒙版 ROI 亮度 → 大半径盒滤波得低频 → 目标灰度 = 蒙版内低频均值；
+- `correction = (target - low) * 0.65 * strength`，限幅 ±0.12；近高光 `smoothstep(0.90,0.97)` 软衰减、Y≥0.97 或 ≤0.02 跳过；
+- 只加低频修正、不动高频结构；按 `SkinMask.alpha` 混合写回，蒙版外逐像素不变。
+- 限制：仍是「低频均值匀化」的近似中性灰，没有 dodge&burn 式的局部减淡加深。
+
+### 2.2 牙齿美白（`teeth.rs`）
+
+- 几何：由笑容点/两嘴角构造旋转唇带（`TEETH_HALF_WIDTH=0.09` 眼距，须 `0.25..=1.6` 眼距）；
+- 颜色：YCbCr 候选（Y≥0.32、饱和度≤0.16、Cr≤0.56、Cb≥0.38）；
+- 结构：4 邻域连通域 → 面积 ≥ max(12, 带面积 2%)、沿嘴角方向延展 ≥ 带长 32%、面积 ≤ 带 80%（超大为白口罩/遮挡物，跳过）、最大连通域均值 luma ≥ 0.40、饱和度 ≤ 0.16；
+- 美白：降黄（Cb 向 0.5 收 50%）、降红（Cr 收 35%）、轻微提亮 `+0.10·(1-Y)`，高光 Y≥0.96 跳过，1px 羽化；
+- 无检测结果时**图像不变**，返回 `detected=false` + 真实原因（未识别 / 候选过大 / 亮度不足）。
+
+### 2.3 四种补光（`relight.rs`）
+
+- 自然：`0.14·(1-Y)²` 提阴影；
+- 戏剧：`0.22·(key-0.5)`，key=0.65·(1-nx)+0.35·(1-ny)（左上亮、右下暗）；
+- 柔光：向 0.5 收（降对比），±0.14 限幅；
+- 逆光：背景 `0.12·(1-Y)` 提亮，皮肤区仅 `0.02·(1-Y)` 且皮肤 delta 再 ×0.5；
+- 保护：Y≥0.96 跳过、结果 ≤0.99、皮肤像素限幅 0.06、非皮肤 0.14。
+
+## 3. 真实照片验证
+
+### 3.1 自动化测试
+
+| 测试 | 结果 |
+|---|---|
+| `cargo test --test stage3_beauty`（5 项，真实照片+YuNet） | ✅ 5 passed |
+| `cargo test --lib retouch::neutral_gray/teeth/relight`（13 个单测） | ✅ 13 passed |
+| `cargo test --test stage3_visuals`（6 张真实素材取证） | ✅ passed（199 s） |
+| `cargo test --test teeth_real_case`（真实露牙案例） | ✅ passed |
+| 前端 `tsc --noEmit` / `vitest` / `pnpm build` | ✅ 通过 / 191 passed / 成功 |
+
+### 3.2 真实照片数据
+
+**中性灰**（`test-assets/ai-suite` 5 张有脸照片）：`executed=true`，处理像素 3,099 / 3,645 / 1,444 / 6,524 / 356,824（`bearded_man_01` 半侧脸最大）。肉眼：低频匀化可见、胡须/皮肤纹理保留。
+
+**补光**（同 5 张，四模式 70 强度）：全图处理像素 ≈ 图幅；`backlight` 皮肤区 Δ = 0.0049–0.0077（保护生效）；natural/dramatic/soft 不经过皮肤蒙版，`skinΔ=0.0000`（设计如此）。
+
+**牙齿**：
+- 5 张 ai-suite 照片全部闭口 → `detected=false`，原因如实返回（其中 passerby 白口罩 → 「候选区域过大」），**无假阳性美白**；
+- 追加真实露牙素材 `test-assets/ai-suite/teeth_smile_01.jpg`（Wikimedia Commons `File:Young_men_smiling_with_teeth,_studio_portrait.jpg`，Knopik-som，CC BY-SA 4.0；本地缩放至 1099×1600）：`detected=true`、`whitened=621 px`、`meanΔ=0.0266`、嘴角外侧亮度差 **0.0000**；
+- 证据图：`docs/assets/ai_suite/stage3/teeth_real/teeth_smile_01_teeth.png`（左原图/右美白后）——真实照片上牙齿去黄变白、唇与牙龈不变。
+
+## 4. 已知限制 / 未验证
+
+1. 牙齿识别基于 YuNet 5 点关键点 + 颜色/连通域，不是语义分割；闭口强高光（唇线高光）在极端情况下可能被误检（早期实测 51 px、Δluma 0.01，几乎不可见；门控收紧后 ai-suite 5 张已全部正确跳过）。
+2. 补光的背景/肤色联动是启发式，没有真实光照方向估计；戏剧光/柔光对背景与皮肤使用同一公式。
+3. 中性灰只做低频均值对齐，无法达到专业 dodge&burn 的中性灰修图级别。
+4. **人工视觉验收未进行**：本阶段所有「肉眼」结论来自开发者本人单张对比图查看，不是盲评；不得据此宣称「专业级」「影楼级」效果。
+5. 真实照片覆盖：仅 6 张 ai-suite + 16 张 skin-v3 + 1 张牙齿素材，样本量不足以下结论性质量判断。
+
+## 5. 证据文件
+
+- `docs/assets/ai_suite/stage3/<photo>_<effect>.png`：中性灰/牙齿/四模式补光的 2 联对比图（本地生成，`docs/assets/` 不进版本库）
+- `docs/assets/ai_suite/stage3/teeth_real/teeth_smile_01_teeth.png`
+- `docs/assets/ai_suite/stage3/debug/face*_mouth_x3.png`：嘴部 3 倍放大诊断图

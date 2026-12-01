@@ -46,7 +46,7 @@ pub const TEETH_MIN_CB: f32 = 0.38;
 /// 连通域面积下限（像素与带面积比例取大者）。
 pub const TEETH_MIN_COMPONENT: usize = 12;
 /// 连通域横向延展下限（相对嘴角长度）。
-pub const TEETH_MIN_SPAN_RATIO: f32 = 0.25;
+pub const TEETH_MIN_SPAN_RATIO: f32 = 0.32;
 /// 高光保护阈值：Y 高于此值不处理。
 pub const TEETH_HIGHLIGHT_LIMIT: f32 = 0.96;
 
@@ -67,6 +67,16 @@ pub struct TeethReport {
     pub mean_delta: f32,
     /// 附加说明（高光跳过数等）。
     pub notes: Vec<String>,
+    /// 嘴部搜索带像素数（诊断）。
+    pub band_pixels: usize,
+    /// 主连通域面积（诊断）。
+    pub main_area: usize,
+    /// 主连通域平均亮度（诊断）。
+    pub main_mean_luma: f32,
+    /// 主连通域平均饱和度（诊断）。
+    pub main_mean_saturation: f32,
+    /// 主连通域沿嘴角方向的像素跨度（诊断）。
+    pub main_span_px: f32,
 }
 
 impl TeethReport {
@@ -160,11 +170,15 @@ struct Component {
     pixels: Vec<usize>,
     area: usize,
     span: f32,
+    mean_luma: f32,
+    mean_saturation: f32,
 }
 
 /// 在候选网格上做 4 邻域 BFS，返回面积/横向延展/平均亮度达标的连通域。
 fn collect_components(
     candidates: &[bool],
+    components_luma: &[f32],
+    components_saturation: &[f32],
     width: u32,
     height: u32,
     band: &TeethBand,
@@ -186,10 +200,15 @@ fn collect_components(
         let mut pixels = Vec::new();
         let mut min_along = f32::MAX;
         let mut max_along = f32::MIN;
+        let mut luma_sum = 0.0f32;
+        let mut saturation_sum = 0.0f32;
         while let Some(index) = queue.pop_front() {
             let local_x = (index % width as usize) as i32;
             let local_y = (index / width as usize) as i32;
             pixels.push(index);
+            let pixel = components_luma.get(index).copied().unwrap_or(0.0);
+            luma_sum += pixel;
+            saturation_sum += components_saturation.get(index).copied().unwrap_or(0.0);
             let (along, _) = band.band_coords(
                 geometry,
                 (x0 + local_x) as f32,
@@ -212,10 +231,13 @@ fn collect_components(
             }
         }
         let span = (max_along - min_along) * band.half_len * 2.0;
+        let area = pixels.len().max(1);
         components.push(Component {
             area: pixels.len(),
             pixels,
             span,
+            mean_luma: luma_sum / area as f32,
+            mean_saturation: saturation_sum / area as f32,
         });
     }
     components
@@ -274,6 +296,7 @@ pub fn whiten_teeth(
     let mut band_pixels = 0usize;
     let mut candidate_pixels = 0usize;
     let mut luma_values = vec![0.0f32; len];
+    let mut saturation_values = vec![0.0f32; len];
 
     for local_y in 0..height {
         let y = (y0 + local_y) as f32;
@@ -290,6 +313,7 @@ pub fn whiten_teeth(
             let saturation = rgb[0].max(rgb[1]).max(rgb[2]) - rgb[0].min(rgb[1]).min(rgb[2]);
             let index = local_y as usize * width as usize + local_x as usize;
             luma_values[index] = value;
+            saturation_values[index] = saturation;
             let is_teeth = value >= TEETH_MIN_LUMA
                 && saturation <= TEETH_MAX_SATURATION
                 && cr <= TEETH_MAX_CR
@@ -306,8 +330,19 @@ pub fn whiten_teeth(
     }
     let confidence = candidate_pixels as f32 / band_pixels as f32;
 
-    let components = collect_components(&candidates, width, height, &band, geometry, x0 as i32, y0 as i32);
+    let components = collect_components(
+        &candidates,
+        &luma_values,
+        &saturation_values,
+        width,
+        height,
+        &band,
+        geometry,
+        x0 as i32,
+        y0 as i32,
+    );
     let mut kept: Vec<&Component> = Vec::new();
+    let mut oversized = 0usize;
     for component in &components {
         if component.area < TEETH_MIN_COMPONENT {
             continue;
@@ -315,7 +350,16 @@ pub fn whiten_teeth(
         if component.area < (band_pixels as f32 * 0.02) as usize {
             continue;
         }
+        // 牙齿在搜索带里不会占大半面积：白色口罩、遮挡物、大面积反光会超过该上限。
+        if component.area as f32 > band_pixels as f32 * 0.80 {
+            oversized += 1;
+            continue;
+        }
         if component.span < band.half_len * 2.0 * TEETH_MIN_SPAN_RATIO {
+            continue;
+        }
+        // 牙齿是「高亮、近中性」的：闭口唇线高光/白色口罩会过不了亮度与饱和度门限。
+        if component.mean_luma < 0.40 || component.mean_saturation > 0.16 {
             continue;
         }
         kept.push(component);
@@ -323,13 +367,38 @@ pub fn whiten_teeth(
     // 只保留最大的一个连通域（口腔内其它高光可能是反光/舌面）。
     kept.sort_by_key(|component| std::cmp::Reverse(component.area));
     let Some(main) = kept.first() else {
+        let reason = if oversized > 0 {
+            "嘴部候选区域过大（可能是白色口罩/遮挡物），已跳过牙齿美白"
+        } else {
+            "未在嘴部区域可靠识别到牙齿（可能闭口、侧脸或被遮挡）"
+        };
+        // 诊断：即便被拒，也把最大的候选连通域数据带出去，方便定位门限。
+        let mut best: Option<&Component> = None;
+        for component in &components {
+            if best.map(|b| component.area > b.area).unwrap_or(true) {
+                best = Some(component);
+            }
+        }
+        let (main_area, main_mean_luma, main_mean_saturation, main_span_px) = best
+            .map(|component| {
+                (
+                    component.area,
+                    component.mean_luma,
+                    component.mean_saturation,
+                    component.span,
+                )
+            })
+            .unwrap_or((0, 0.0, 0.0, 0.0));
         return Ok(TeethReport {
             detected: false,
-            skipped_reason: Some(
-                "未在嘴部区域可靠识别到牙齿（可能闭口、侧脸或被遮挡）".into(),
-            ),
+            skipped_reason: Some(reason.into()),
             candidate_pixels,
             confidence,
+            band_pixels,
+            main_area,
+            main_mean_luma,
+            main_mean_saturation,
+            main_span_px,
             ..Default::default()
         });
     };
@@ -342,12 +411,17 @@ pub fn whiten_teeth(
             sum / main.pixels.len() as f32
         }
     };
-    if main_luma_mean < 0.36 {
+    if main_luma_mean < 0.40 {
         return Ok(TeethReport {
             detected: false,
             skipped_reason: Some("嘴部区域亮度不足，未识别到可信的牙齿区域".into()),
             candidate_pixels,
             confidence,
+            band_pixels,
+            main_area: main.area,
+            main_mean_luma: main.mean_luma,
+            main_mean_saturation: main.mean_saturation,
+            main_span_px: main.span,
             ..Default::default()
         });
     }
@@ -451,6 +525,11 @@ pub fn whiten_teeth(
         confidence,
         mean_delta: delta_sum / whitened_pixels as f32,
         notes,
+        band_pixels,
+        main_area: main.area,
+        main_mean_luma: main.mean_luma,
+        main_mean_saturation: main.mean_saturation,
+        main_span_px: main.span,
     })
 }
 
