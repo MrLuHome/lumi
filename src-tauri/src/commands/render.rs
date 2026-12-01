@@ -122,6 +122,11 @@ pub struct RenderResult {
     /// 第五轮手动蒙版报告。
     #[serde(default)]
     pub mask: Option<pipeline::MaskReport>,
+    /// 阶段 E：统一质量报告（结构指标 + 视觉质量代理指标）。
+    /// `basis = structuralOnly`、`visualQualityAvailable = false`，
+    /// 表示"只报告结构性度量、不产出视觉质量结论"；美肤未执行时为 `null`（未评估）。
+    #[serde(default)]
+    pub qc: Option<crate::image_engine::qc::QcReport>,
     /// 用户可见警告（低置信度、自动降强度、无脸等）。
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -233,6 +238,9 @@ pub async fn render_preview(
         let (rendered, report) = rendered;
         let preview = encode_canvas(&rendered, has_alpha)?;
         cancel.check()?;
+        // 管线内部最高只到 0.96（最后是"编码"），预览路径必须在这里补上 100%，
+        // 否则前端进度条会永远停在 96%。
+        emit_progress(&app, request_id, "完成", 1.0);
 
         let result = Arc::new(RenderResult {
             request_id,
@@ -246,6 +254,7 @@ pub async fn render_preview(
             body: report.body,
             background: report.background,
             mask: report.mask,
+            qc: report.qc,
             warnings: report.warnings,
         });
         render_cache.put(key, result.clone());
@@ -385,6 +394,7 @@ mod tests {
             body: Vec::new(),
             background: None,
             mask: None,
+            qc: None,
             warnings: Vec::new(),
         })
     }

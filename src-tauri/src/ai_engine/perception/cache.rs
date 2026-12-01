@@ -162,9 +162,15 @@ impl PerceptionCache {
             }
         }
         let size = parsing_bytes(&value);
+        // 超大 ROI（40MP 全分辨率导出时单张 Parsing 可达数百 MB）拒绝缓存：
+        // 否则一次导出就会把整个预算钉在一张图上，同时把其他脸全挤光。
+        // 这类渲染本身就是一次性冷路径，缓存收益为零。
+        if size > guard.budget / 2 {
+            return;
+        }
         guard.bytes += size;
         guard.entries.push_back((key, value));
-        // 单条超预算时仍然保留（否则永远缓存不上），但其余按 LRU 淘汰。
+        // 其余按 LRU 淘汰；单条超过预算一半的条目在上面已被拒绝缓存。
         while guard.bytes > guard.budget && guard.entries.len() > 1 {
             if let Some((_, removed)) = guard.entries.pop_front() {
                 guard.bytes = guard.bytes.saturating_sub(parsing_bytes(&removed));
@@ -268,6 +274,31 @@ mod tests {
         assert_eq!(hit.confidence, 0.5);
         let (hits, misses, _, entries) = cache.stats();
         assert_eq!((hits, misses, entries), (1, 1, 1));
+    }
+
+    #[test]
+    fn oversized_parsing_is_not_cached() {
+        // 预算 8MB → 单条 > 4MB 拒绝缓存。这里只验证「字节数记账 + 拒绝存储」，
+        // 用宽高虚高的假 Parsing 表示 40MP 导出时的大 ROI（仍按 parsing_bytes 计算）。
+        let cache = PerceptionCache::with_budget(8 * 1024 * 1024);
+        let (x0, y0, w, h) = (0, 0, 600usize, 600usize); // 600*600*4*6 = 8.64MB > 4MB
+        let mask = || Mask::from_alpha(x0 as i32, y0 as i32, w as u32, h as u32, vec![0.5; 64]);
+        let huge = Arc::new(Parsing {
+            x0: x0 as i32,
+            y0: y0 as i32,
+            width: w as u32,
+            height: h as u32,
+            face_skin: mask(),
+            body_skin: mask(),
+            hair: mask(),
+            clothes: mask(),
+            background: mask(),
+            others: mask(),
+            confidence: 1.0,
+        });
+        assert!(parsing_bytes(&huge) > 4 * 1024 * 1024);
+        cache.put(PerceptionKey(7), huge);
+        assert_eq!(cache.stats().3, 0, "超大条目不应进入缓存");
     }
 
     #[test]

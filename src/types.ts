@@ -75,6 +75,60 @@ export interface FaceRetouchReport {
   notes: string[];
 }
 
+/** 与 Rust `QcMetricClass` 对应：指标口径分类。 */
+export type QcMetricClass = "structural" | "visualProxy";
+
+/** 与 Rust `QcMetricInfo` 对应：单个质量指标的口径说明。 */
+export interface QcMetricInfo {
+  /** 与 `FaceQc` / `QcSummary` 字段对应的稳定键名。 */
+  key: string;
+  class: QcMetricClass;
+  /** 单位/量纲（`0..1`、`px`、`无量纲`……）。 */
+  unit: string;
+  description: string;
+}
+
+/** 与 Rust `FaceQc` 对应：单张脸的结构/代理指标（原样透传，不做二次计算）。 */
+export interface FaceQc {
+  faceId: number;
+  skinPixels: number;
+  fusedPixels: number;
+  processCoverage: number;
+  skinKeepRatio: number;
+  skinMeanDelta: number;
+  overSmoothRisk: number;
+  protectedLeak: number;
+  notes: string[];
+}
+
+/** 与 Rust `QcSummary` 对应：整帧聚合（均值按皮肤像素加权）。 */
+export interface QcSummary {
+  faces: number;
+  skinPixels: number;
+  fusedPixels: number;
+  meanSkinKeepRatio: number;
+  minSkinKeepRatio: number;
+  meanSkinMeanDelta: number;
+  maxOverSmoothRisk: number;
+  maxProtectedLeak: number;
+  meanProcessCoverage: number;
+}
+
+/**
+ * 与 Rust `QcReport` 对应：统一质量报告。
+ *
+ * 当前只有结构性口径（`basis = "structuralOnly"`、`visualQualityAvailable = false`）：
+ * 它描述"改了什么"，不是"好不好看"；`visualProxy` 类指标只作风险提示。
+ */
+export interface QcReport {
+  basis: "structuralOnly";
+  visualQualityAvailable: boolean;
+  faces: FaceQc[];
+  summary: QcSummary;
+  metrics: QcMetricInfo[];
+  knownLimits: string[];
+}
+
 /** 与 Rust `RenderResult` 对应。 */
 export interface RenderResult {
   requestId: number;
@@ -91,6 +145,8 @@ export interface RenderResult {
   background: BackgroundReport | null;
   /** 第五轮手动蒙版报告。 */
   mask: MaskReport | null;
+  /** 阶段 E：统一质量报告（结构指标 + 视觉代理指标）。美肤未执行时为 null（未评估）。 */
+  qc?: QcReport | null;
   warnings: string[];
 }
 
