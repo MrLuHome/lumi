@@ -11,20 +11,23 @@ pub mod deformation;
 pub mod landmarks;
 pub mod mesh;
 pub mod pose;
+pub mod protection;
 
 use std::time::Instant;
 
 use serde::Serialize;
 
-use crate::ai_engine::face_frame::FaceFrame;
+use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};
+use crate::ai_engine::perception::{self, Parsing};
 use crate::error::AppResult;
 use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 use crate::image_engine::params::BodyAdjust;
 
 use self::constraints::{fold_report, FaceGuard};
-use self::deformation::build_field;
+use self::deformation::build_field_with_protection;
 use self::mesh::{warp_alpha, warp_image};
+use self::protection::BodyProtection;
 
 /// 与图像同尺寸的蒙版集合：全局蒙版 + 每个身材对象的独立蒙版。
 #[derive(Debug, Clone, Default)]
@@ -79,11 +82,119 @@ pub struct BodyReport {
 
 /// 依次应用每个身材对象。每个对象只在自己的蒙版内产生位移，
 /// 因此多人照片中 A 的调整不会污染 B。
+///
+/// 阶段 D 起，本函数会在有人物蒙版且有可用人脸时**自动**尝试一次阶段 A 的
+/// 6 类语义解析，用衣服 / 背景 / 头发保护位移场（见 [`protection`]）。
+/// 解析走进程级内容指纹缓存，同一张图的后续渲染不再支付推理成本。
+/// 解析不可用时回退到旧的「人物 Alpha 门控」行为，并在报告 `notes` 里写明。
 pub fn apply_body(
     image: &mut Image16,
     masks: &mut SubjectMasks,
     subjects: &[BodyAdjust],
     faces: &[FaceFrame],
+    cancel: &CancelToken,
+) -> AppResult<Vec<BodyReport>> {
+    if subjects.is_empty() || image.width() == 0 || image.height() == 0 {
+        return Ok(Vec::new());
+    }
+    let (protection, fallback_note) =
+        match try_parse_protection(image, masks, subjects, faces) {
+            Some(Ok(protection)) => (Some(protection), None),
+            Some(Err(error)) => (
+                None,
+                Some(format!(
+                    "衣服/背景/头发保护未启用：人像语义解析不可用（{error}）；本次仅使用人物轮廓门控"
+                )),
+            ),
+            None => (None, None),
+        };
+    apply_body_inner(
+        image,
+        masks,
+        subjects,
+        faces,
+        protection.as_ref(),
+        fallback_note,
+        cancel,
+    )
+}
+
+/// 应用身材变形，但保护权重由调用方显式传入的语义解析构造。
+///
+/// 这是给「已经在管线里做过人像解析」的调用点准备的更便宜路径：
+/// 避免重复构造 `Parsing` 语义（解析本身仍走缓存）。`parsing = None` 时
+/// 行为与阶段 0 完全一致（只有轮廓门控）。
+pub fn apply_body_protected(
+    image: &mut Image16,
+    masks: &mut SubjectMasks,
+    subjects: &[BodyAdjust],
+    faces: &[FaceFrame],
+    parsing: Option<&Parsing>,
+    cancel: &CancelToken,
+) -> AppResult<Vec<BodyReport>> {
+    if subjects.is_empty() || image.width() == 0 || image.height() == 0 {
+        return Ok(Vec::new());
+    }
+    let protection = parsing.map(|parsing| {
+        BodyProtection::from_parsing(parsing, image.width(), image.height())
+    });
+    apply_body_inner(
+        image,
+        masks,
+        subjects,
+        faces,
+        protection.as_ref(),
+        None,
+        cancel,
+    )
+}
+
+/// 尝试用阶段 A 的语义解析构造保护权重。
+///
+/// 只有「有启用的身材对象 + 有人物蒙版覆盖 + 有可用人脸几何」时才值得付一次
+/// 解析成本；其余情况返回 `None`（不产生任何行为变化，也不产生告警）。
+fn try_parse_protection(
+    image: &Image16,
+    masks: &SubjectMasks,
+    subjects: &[BodyAdjust],
+    faces: &[FaceFrame],
+) -> Option<Result<BodyProtection, String>> {
+    if faces.is_empty() || !subjects.iter().any(|subject| subject.enabled && subject.is_active()) {
+        return None;
+    }
+    // 没有人物蒙版时位移场本来就是零，不必为它做推理。
+    let covered = masks
+        .subjects
+        .iter()
+        .any(|(_, alpha)| alpha.iter().any(|value| *value > 0.5))
+        || masks.global.iter().any(|value| *value > 0.5);
+    if !covered {
+        return None;
+    }
+    let width = image.width();
+    let height = image.height();
+    let geometry = match faces
+        .iter()
+        .find_map(|face| FaceGeometry::from_face(face, width, height).ok())
+    {
+        Some(geometry) => geometry,
+        None => return Some(Err("人脸几何不可用（关键点不足）".into())),
+    };
+    match perception::parse_cached(image, &geometry) {
+        Ok(parsing) => Some(Ok(BodyProtection::from_parsing(
+            &parsing, width, height,
+        ))),
+        Err(error) => Some(Err(error.to_string())),
+    }
+}
+
+fn apply_body_inner(
+    image: &mut Image16,
+    masks: &mut SubjectMasks,
+    subjects: &[BodyAdjust],
+    faces: &[FaceFrame],
+    protection: Option<&BodyProtection>,
+    fallback_note: Option<String>,
     cancel: &CancelToken,
 ) -> AppResult<Vec<BodyReport>> {
     let mut reports = Vec::new();
@@ -115,8 +226,12 @@ pub fn apply_body(
             continue;
         }
 
-        let (mut field, metrics) = build_field(width, height, mask, subject);
+        let (mut field, metrics) =
+            build_field_with_protection(width, height, mask, subject, protection);
         let mut notes = Vec::new();
+        if let Some(note) = fallback_note.clone() {
+            notes.push(note);
+        }
         if metrics.is_none() {
             notes.push("未能在蒙版内找到连续的人物轮廓，已跳过该人物".into());
         }

@@ -8,6 +8,7 @@ use crate::image_engine::params::{BodyAdjust, BodyShape, MaskPoint, WarpMode};
 
 use super::landmarks::{analyze, BodyMetrics};
 use super::mesh::GridField;
+use super::protection::BodyProtection;
 
 /// 轮廓带宽度：占该行半宽的比例。带内平滑衰减到 0。
 const EDGE_BAND: f32 = 0.55;
@@ -22,6 +23,22 @@ pub fn build_field(
     alpha: &[f32],
     adjust: &BodyAdjust,
 ) -> (GridField, Option<BodyMetrics>) {
+    build_field_with_protection(width, height, alpha, adjust, None)
+}
+
+/// 与 [`build_field`] 相同，但在最后乘上语义保护权重（阶段 D）。
+///
+/// 保护必须在「轮廓门控」之后：先由人物 Alpha 决定哪里可以动，再由
+/// 衣服 / 背景 / 头发的语义把不该动的网格顶点硬性清零。顺序反过来的话，
+/// 轮廓门控会把已经清零的顶点重新放大（门控是乘法，不引入新位移，
+/// 但会改变数值），也会让保护边界与轮廓带错位。
+pub fn build_field_with_protection(
+    width: u32,
+    height: u32,
+    alpha: &[f32],
+    adjust: &BodyAdjust,
+    protection: Option<&BodyProtection>,
+) -> (GridField, Option<BodyMetrics>) {
     let mut field = GridField::new(width, height);
     let metrics = analyze(alpha, width, height);
     if let Some(metrics) = metrics.as_ref() {
@@ -35,6 +52,9 @@ pub fn build_field(
         width as f32 * MAX_DISPLACEMENT_RATIO,
         height as f32 * MAX_DISPLACEMENT_RATIO,
     );
+    if let Some(protection) = protection {
+        protection.apply(&mut field);
+    }
     (field, metrics)
 }
 
