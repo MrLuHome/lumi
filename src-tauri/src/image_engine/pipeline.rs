@@ -5,6 +5,7 @@ use crate::ai_engine::body::{self, BodyReport, SubjectMasks};
 use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};
 use crate::ai_engine::repair::{apply_repair_layers, RepairLayerReport};
 use crate::ai_engine::retouch::relight::{self, RelightReport, RelightSettings};
+use crate::ai_engine::sky::{self as sky_stage, SkyReport};
 use crate::ai_engine::retouch::{apply_face_retouch, FaceRetouchReport};
 use crate::ai_engine::segmentation;
 use crate::ai_engine::skin_segmentation::{apply_ownership, build_skin_mask, SkinMask};
@@ -76,6 +77,9 @@ pub struct PipelineReport {
     /// 阶段 3：补光执行明细（模式 / 强度 / 高光保护像素数）。
     #[serde(default)]
     pub relight: Option<RelightReport>,
+    /// 阶段 4：天空替换执行明细（真实执行方式 / 降级原因 / 警告）。
+    #[serde(default)]
+    pub sky: Option<SkyReport>,
     /// 阶段 E：统一质量报告（结构指标 + 视觉质量代理指标，口径见
     /// `image_engine::qc`）。美肤未执行时为 `None`，表示"未评估"而非"质量好"。
     #[serde(default)]
@@ -341,6 +345,32 @@ pub fn render_with_report(
             report.warnings.push(note.clone());
         }
         report.relight = Some(relight_report);
+        cancel.check()?;
+    }
+
+    // 阶段 4：天空替换。没有语义分割模型，当前为「颜色梯度辅助选区」的真实降级实现：
+    // 报告里 mode/provider/warnings 会如实标注，绝不冒充 AI 分割结果。
+    if params.sky.is_active() {
+        progress.report(0.53, "天空替换");
+        let custom = if params.sky.preset == crate::image_engine::params::SkyPresetKind::Custom {
+            params
+                .sky
+                .custom_image
+                .as_deref()
+                .and_then(|path| sky_stage::load_custom_sky(path).ok())
+        } else {
+            None
+        };
+        let sky_report = sky_stage::apply_sky(
+            &mut output,
+            &params.sky,
+            custom.as_deref(),
+            cancel,
+        )?;
+        for warning in &sky_report.warnings {
+            report.warnings.push(warning.clone());
+        }
+        report.sky = Some(sky_report);
         cancel.check()?;
     }
 

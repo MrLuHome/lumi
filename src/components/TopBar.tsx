@@ -1,15 +1,4 @@
-import {
-  Columns2,
-  Download,
-  Eraser,
-  FolderOpen,
-  Hand,
-  Redo2,
-  Ruler,
-  Save,
-  Sparkles,
-  Undo2,
-} from "lucide-react";
+import { Columns2, Download, Eraser, FolderOpen, Hand, Redo2, Ruler, Save, Sparkles, Undo2, Cloud } from "lucide-react";
 import type { PhotoAsset, Workspace } from "../types";
 import { Menu } from "./ui/Menu";
 import type { CompareMode, SlimEntry } from "../state/editorStore";
@@ -183,6 +172,15 @@ export function TopBar({
         >
           <Sparkles size={13} />
           人像美化
+        </button>
+        <button
+          type="button"
+          className={`slim-switch-btn ${!legacyWorkspace && entry === "sky" ? "is-active" : ""}`}
+          aria-pressed={!legacyWorkspace && entry === "sky"}
+          onClick={() => onEntry("sky")}
+        >
+          <Cloud size={13} />
+          光影与天空
         </button>
       </nav>
 

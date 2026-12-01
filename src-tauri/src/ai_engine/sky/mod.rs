@@ -1,0 +1,634 @@
+//! 天空处理（阶段 4）。
+//!
+//! 现状（诚实版）：仓库没有任何通过许可闸门的天空语义分割模型，`tract` 契约也只
+//! 支持单输入 F32 NCHW 固定 shape。因此本模块**不冒充 AI 天空识别**：
+//!
+//! * 检测阶段使用「上方连通 + 低纹理 + 天空色倾向」的受限梯度候选，从顶边种子
+//!   做 4 邻域生长，得到候选天空区域与逐列地平线；
+//! * 报告里 `mode` 固定为 `gradient`，并附带 warnings 说明「颜色梯度辅助选区，
+//!   非 AI 语义分割」；
+//! * 合成阶段做边缘羽化 + 原图像素 sky-likeness 加权，减少树枝/头发/建筑轮廓的
+//!   硬边与光晕；环境光协调只对非天空像素做低强度色调靠拢，并保护高光与肤色。
+//!
+//! 六种预设里五种为**程序化渐变天空**（非真实天空照片，UI 必须如实标注），
+//! 第六种「自定义」读取用户本地图片（路径来自前端导入命令），缺失时回退并告警。
+
+use std::sync::{Arc, OnceLock};
+
+use serde::Serialize;
+
+use crate::ai_engine::cache::SharedCache;
+use crate::ai_engine::mask::MaskBuffer;
+use crate::error::{AppError, AppResult};
+use crate::image_engine::buffer::{Image16, CHANNEL_MAX};
+use crate::image_engine::cancel::CancelToken;
+use crate::image_engine::params::{SkyParams, SkyPresetKind};
+
+/// 一种天空预设的渐变色（顶部 / 地平线 / 地平线雾霭）。
+#[derive(Debug, Clone, Copy)]
+pub struct SkyColors {
+    pub top: [f32; 3],
+    pub horizon: [f32; 3],
+    pub haze: [f32; 3],
+}
+
+impl SkyPresetKind {
+    /// 程序化渐变预设的颜色表；Custom 由外部图片提供，这里返回中性占位。
+    pub fn colors(self) -> SkyColors {
+        match self {
+            Self::Original => SkyColors {
+                top: [0.34, 0.44, 0.62],
+                horizon: [0.78, 0.82, 0.86],
+                haze: [0.72, 0.78, 0.84],
+            },
+            Self::Sunset => SkyColors {
+                top: [0.16, 0.20, 0.42],
+                horizon: [0.96, 0.52, 0.26],
+                haze: [0.98, 0.72, 0.44],
+            },
+            Self::Blue => SkyColors {
+                top: [0.16, 0.38, 0.72],
+                horizon: [0.62, 0.80, 0.94],
+                haze: [0.82, 0.90, 0.97],
+            },
+            Self::Overcast => SkyColors {
+                top: [0.68, 0.70, 0.73],
+                horizon: [0.86, 0.87, 0.88],
+                haze: [0.92, 0.92, 0.93],
+            },
+            Self::Golden => SkyColors {
+                top: [0.34, 0.44, 0.62],
+                horizon: [1.00, 0.76, 0.42],
+                haze: [1.00, 0.88, 0.64],
+            },
+            Self::Night => SkyColors {
+                top: [0.02, 0.03, 0.09],
+                horizon: [0.10, 0.14, 0.28],
+                haze: [0.18, 0.22, 0.36],
+            },
+            Self::Custom => SkyColors {
+                top: [0.20, 0.30, 0.50],
+                horizon: [0.70, 0.80, 0.90],
+                haze: [0.85, 0.90, 0.95],
+            },
+        }
+    }
+}
+
+/// 天空检测结果（gradient 候选）。
+#[derive(Debug, Clone)]
+pub struct SkyDetection {
+    pub mask: MaskBuffer,
+    /// 逐列地平线的中位数（图像 y 像素）。
+    pub horizon_y: u32,
+    /// 0..1：候选区域覆盖度打分，只用于展示，不代表 AI 置信度。
+    pub confidence: f32,
+    pub notes: Vec<String>,
+}
+
+/// 天空替换的真实报告（进 PipelineReport）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkyReport {
+    pub applied: bool,
+    /// 固定为 "gradient"（颜色梯度辅助），不冒充 AI。
+    pub mode: &'static str,
+    pub provider: Option<&'static str>,
+    pub preset: &'static str,
+    pub sky_pixels: usize,
+    pub horizon_y: u32,
+    pub edge_feather_px: u32,
+    pub harmonized: bool,
+    pub custom_image_used: bool,
+    pub warnings: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+impl SkyReport {
+    pub fn disabled() -> Self {
+        Self {
+            applied: false,
+            mode: "gradient",
+            provider: None,
+            preset: "original",
+            sky_pixels: 0,
+            horizon_y: 0,
+            edge_feather_px: 0,
+            harmonized: false,
+            custom_image_used: false,
+            warnings: Vec::new(),
+            notes: vec!["未启用天空替换".into()],
+        }
+    }
+}
+
+fn luma(rgb: [f32; 3]) -> f32 {
+    0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if (edge1 - edge0).abs() < f32::EPSILON {
+        return if x < edge0 { 0.0 } else { 1.0 };
+    }
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn rgb_at(image: &Image16, x: u32, y: u32) -> [f32; 3] {
+    let p = image.get_pixel(x, y).0;
+    [
+        p[0] as f32 / CHANNEL_MAX,
+        p[1] as f32 / CHANNEL_MAX,
+        p[2] as f32 / CHANNEL_MAX,
+    ]
+}
+
+/// 受限天空候选：顶边种子 + 低纹理 + 天空色倾向 4 邻域生长。
+///
+/// 明确不是语义分割：相邻的浅色墙/雪地可能被纳入，报告会给出 warning；
+/// 建筑物/树木遮挡形成的洞会保留在蒙版外。
+pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetection> {
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return Err(AppError::InvalidInput("图像为空".into()));
+    }
+    let w = width as usize;
+    let h = height as usize;
+
+    let mut luma_plane = vec![0f32; w * h];
+    for y in 0..h {
+        cancel.check()?;
+        for x in 0..w {
+            luma_plane[y * w + x] = luma(rgb_at(image, x as u32, y as u32));
+        }
+    }
+    let mut low = vec![0f32; w * h];
+    for y in 0..h {
+        let y0 = y.saturating_sub(2);
+        let y1 = (y + 2).min(h - 1);
+        for x in 0..w {
+            let x0 = x.saturating_sub(2);
+            let x1 = (x + 2).min(w - 1);
+            let mut sum = 0f32;
+            let mut n = 0f32;
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    sum += luma_plane[yy * w + xx];
+                    n += 1.0;
+                }
+            }
+            low[y * w + x] = sum / n;
+        }
+    }
+
+    let mut candidate = vec![false; w * h];
+    for y in 0..h {
+        cancel.check()?;
+        let y_norm = y as f32 / height as f32;
+        let upper = 1.0 - smoothstep(0.30, 0.72, y_norm);
+        for x in 0..w {
+            let rgb = rgb_at(image, x as u32, y as u32);
+            let y_luma = luma(rgb);
+            let texture = (luma_plane[y * w + x] - low[y * w + x]).abs();
+            let smooth = 1.0 - smoothstep(0.010, 0.045, texture);
+            let blue_sky = ((rgb[2] - rgb[0]) * 3.0).clamp(0.0, 1.0);
+            let bright_sky = smoothstep(0.30, 0.72, y_luma);
+            let low_sat_sky = {
+                let max = rgb[0].max(rgb[1]).max(rgb[2]);
+                let min = rgb[0].min(rgb[1]).min(rgb[2]);
+                let sat = if max > 1e-4 { (max - min) / max } else { 0.0 };
+                1.0 - smoothstep(0.12, 0.40, sat)
+            };
+            let color_sky = blue_sky.max(bright_sky * low_sat_sky);
+            let skyness = smooth * upper * (0.35 + 0.65 * color_sky);
+            candidate[y * w + x] = skyness > 0.42;
+        }
+    }
+
+    let mut visited = vec![false; w * h];
+    let mut best: Vec<usize> = Vec::new();
+    let mut queue: Vec<usize> = Vec::new();
+    for x in 0..w {
+        let idx = x;
+        if candidate[idx] && !visited[idx] {
+            visited[idx] = true;
+            queue.push(idx);
+            let mut region = Vec::new();
+            let mut head = 0usize;
+            while head < queue.len() {
+                let cur = queue[head];
+                head += 1;
+                region.push(cur);
+                let cx = cur % w;
+                let cy = cur / w;
+                if cx > 0 && candidate[cur - 1] && !visited[cur - 1] {
+                    visited[cur - 1] = true;
+                    queue.push(cur - 1);
+                }
+                if cx + 1 < w && candidate[cur + 1] && !visited[cur + 1] {
+                    visited[cur + 1] = true;
+                    queue.push(cur + 1);
+                }
+                if cy > 0 && candidate[cur - w] && !visited[cur - w] {
+                    visited[cur - w] = true;
+                    queue.push(cur - w);
+                }
+                if cy + 1 < h && candidate[cur + w] && !visited[cur + w] {
+                    visited[cur + w] = true;
+                    queue.push(cur + w);
+                }
+            }
+            queue.clear();
+            if region.len() > best.len() {
+                best = region;
+            }
+        }
+    }
+
+    let mut notes = Vec::new();
+    let mut confidence = 0.0f32;
+    let mut mask = MaskBuffer::new(0, 0, width, height);
+    let mut horizon_y = 0u32;
+    if best.is_empty() {
+        notes.push("未检测到天空候选区域（不是 AI 分割，仅为颜色梯度辅助）".into());
+    } else {
+        for &idx in &best {
+            mask.set_local((idx % w as usize) as u32, (idx / w as usize) as u32, 1.0);
+        }
+        let mut per_col: Vec<u32> = Vec::with_capacity(width as usize);
+        for x in 0..w {
+            let mut bottom = None;
+            for y in 0..h {
+                if mask.at(x as i32, y as i32) > 0.5 {
+                    bottom = Some(y as u32);
+                }
+            }
+            if let Some(b) = bottom {
+                per_col.push(b);
+            }
+        }
+        per_col.sort_unstable();
+        if !per_col.is_empty() {
+            horizon_y = per_col[per_col.len() / 2];
+        }
+        let coverage = best.len() as f32 / (w * h) as f32;
+        confidence = (coverage / 0.35).clamp(0.0, 1.0);
+        notes.push(format!(
+            "天空候选 {} 像素（占画面 {:.1}%），逐列地平线中位数 y={}（颜色梯度辅助，非 AI 语义分割）",
+            best.len(),
+            coverage * 100.0,
+            horizon_y
+        ));
+        if coverage < 0.05 {
+            notes.push("天空区域很小，替换效果可能不明显".into());
+        }
+        if coverage > 0.75 {
+            notes.push("天空候选占比过高（可能把浅色墙面/雪地纳入了候选）".into());
+        }
+    }
+
+    Ok(SkyDetection {
+        mask,
+        horizon_y,
+        confidence,
+        notes,
+    })
+}
+
+/// 生成/渲染新天空：预设渐变或自定义图片（cover 缩放）。
+fn render_sky(image: &Image16, params: &SkyParams, custom: Option<&Image16>) -> Vec<[f32; 3]> {
+    let (width, height) = image.dimensions();
+    let (w, h) = (width as usize, height as usize);
+    let mut out = vec![[0f32; 3]; w * h];
+    if let Some(custom) = custom {
+        let cw = custom.width() as f32;
+        let ch = custom.height() as f32;
+        let scale = (w as f32 / cw).max(h as f32 / ch);
+        let sw = (cw * scale).round().max(1.0) as u32;
+        let sh = (ch * scale).round().max(1.0) as u32;
+        let resized = image::imageops::resize(
+            &image::DynamicImage::ImageRgba16(custom.clone()).to_rgba8(),
+            sw,
+            sh,
+            image::imageops::FilterType::CatmullRom,
+        );
+        let ox = ((sw as i32 - width as i32) / 2).max(0) as u32;
+        let oy = ((sh as i32 - height as i32) / 2).max(0) as u32;
+        for y in 0..h {
+            for x in 0..w {
+                let sx = (x as u32 + ox).min(sw - 1);
+                let sy = (y as u32 + oy).min(sh - 1);
+                let p = resized.get_pixel(sx, sy).0;
+                out[y * w + x] = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
+            }
+        }
+        return out;
+    }
+    let colors = params.preset.colors();
+    for y in 0..h {
+        let t = y as f32 / (h.max(2) - 1) as f32;
+        let blend = t.powf(0.85);
+        let mut rgb = [
+            colors.top[0] + (colors.horizon[0] - colors.top[0]) * blend,
+            colors.top[1] + (colors.horizon[1] - colors.top[1]) * blend,
+            colors.top[2] + (colors.horizon[2] - colors.top[2]) * blend,
+        ];
+        let haze = smoothstep(0.78, 1.0, t);
+        for c in 0..3 {
+            rgb[c] += (colors.haze[c] - rgb[c]) * haze * 0.55;
+        }
+        for x in 0..w {
+            out[y * w + x] = rgb;
+        }
+    }
+    out
+}
+
+/// 估算原图像素「像天空」的程度（用于边缘软混合，减少树枝/头发硬边）。
+fn original_sky_likeness(rgb: [f32; 3]) -> f32 {
+    let y = luma(rgb);
+    let max = rgb[0].max(rgb[1]).max(rgb[2]);
+    let min = rgb[0].min(rgb[1]).min(rgb[2]);
+    let sat = if max > 1e-4 { (max - min) / max } else { 0.0 };
+    let blue = ((rgb[2] - rgb[0]) * 3.0).clamp(0.0, 1.0);
+    (blue.max(1.0 - smoothstep(0.10, 0.45, sat)) * smoothstep(0.20, 0.65, y)).clamp(0.0, 1.0)
+}
+
+/// 自定义天空素材缓存（路径 + 大小 + mtime 作为键，64MB 预算）。
+static CUSTOM_SKY_CACHE: OnceLock<SharedCache<String, Arc<Image16>>> = OnceLock::new();
+
+fn custom_sky_cache() -> &'static SharedCache<String, Arc<Image16>> {
+    CUSTOM_SKY_CACHE.get_or_init(|| SharedCache::new(64 * 1024 * 1024))
+}
+
+/// 读取本地自定义天空素材（PNG/JPEG 等），解码为 16 位图像并按文件信息缓存。
+///
+/// 这是阶段 4 唯一会接触用户文件的入口；路径来自前端 `import_sky_image` 命令的
+/// 返回值。解码失败一律返回显式错误，上层会回退到预设渐变并在报告里写原因。
+pub fn load_custom_sky(path: &str) -> AppResult<Arc<Image16>> {
+    let meta = std::fs::metadata(path).map_err(|error| {
+        AppError::InvalidInput(format!("自定义天空素材不可读：{error}"))
+    })?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let key = format!("{path}|{}|{modified}", meta.len());
+    if let Some(cached) = custom_sky_cache().get(&key) {
+        return Ok(cached);
+    }
+    let decoded = image::open(path).map_err(|error| {
+        AppError::InvalidInput(format!("自定义天空素材解码失败：{error}"))
+    })?;
+    let rgba = decoded.to_rgba16();
+    let size = rgba.as_raw().len() * std::mem::size_of::<u16>();
+    let image = Arc::new(rgba);
+    let _ = custom_sky_cache().insert(key, image.clone(), size);
+    Ok(image)
+}
+
+/// 应用天空替换。
+pub fn apply_sky(
+    image: &mut Image16,
+    params: &SkyParams,
+    custom: Option<&Image16>,
+    cancel: &CancelToken,
+) -> AppResult<SkyReport> {
+    let (width, height) = image.dimensions();
+    if !params.enabled {
+        return Ok(SkyReport::disabled());
+    }
+    let strength = params.strength.clamp(0.0, 100.0) / 100.0;
+    if strength <= 0.0 {
+        return Ok(SkyReport::disabled());
+    }
+
+    let mut detection = detect_sky(image, cancel)?;
+    let mut warnings = Vec::new();
+    warnings.push("当前为颜色梯度辅助选区，不是 AI 语义分割；复杂边缘（树枝/发丝）可能不完美".into());
+
+    let offset = (params.horizon_offset.clamp(-0.25, 0.25) * height as f32).round() as i32;
+    if offset > 0 {
+        detection.mask = detection.mask.dilate(offset as u32);
+    } else if offset < 0 {
+        detection.mask = detection.mask.erode((-offset) as u32);
+    }
+    let feather = params.feather_px.min(32);
+    if feather > 0 {
+        detection.mask = detection.mask.feather(feather.max(1));
+    }
+    let sky_pixels = detection.mask.active_pixels(0.05);
+    if sky_pixels == 0 {
+        let mut report = SkyReport::disabled();
+        report.provider = Some("gradient");
+        report.preset = params.preset.id();
+        report.warnings = warnings;
+        report.notes = detection.notes;
+        return Ok(report);
+    }
+
+    let mut custom_used = false;
+    if params.preset == SkyPresetKind::Custom {
+        if custom.is_none() {
+            warnings.push("自定义天空素材缺失或无法解码，已回退到「日落」预设渐变".into());
+        } else {
+            custom_used = true;
+        }
+    }
+    let render_params = if params.preset == SkyPresetKind::Custom && custom.is_none() {
+        let mut fallback = params.clone();
+        fallback.preset = SkyPresetKind::Sunset;
+        fallback
+    } else {
+        params.clone()
+    };
+    let sky_plane = render_sky(image, &render_params, if custom_used { custom } else { None });
+
+    let harmonize = (params.light_harmonize.clamp(0.0, 100.0) / 100.0).max(0.0);
+    let mut ambience = [0f32; 3];
+    let mut ambience_n = 0f32;
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            if detection.mask.at(x as i32, y as i32) > 0.5 {
+                let c = sky_plane[y * width as usize + x];
+                ambience[0] += c[0];
+                ambience[1] += c[1];
+                ambience[2] += c[2];
+                ambience_n += 1.0;
+            }
+        }
+    }
+    if ambience_n > 0.0 {
+        for c in ambience.iter_mut() {
+            *c /= ambience_n;
+        }
+    }
+    let ambience_luma = luma(ambience);
+    let tint = [
+        ambience[0] - ambience_luma,
+        ambience[1] - ambience_luma,
+        ambience[2] - ambience_luma,
+    ];
+
+    for y in 0..height {
+        cancel.check()?;
+        for x in 0..width {
+            let alpha = detection.mask.at(x as i32, y as i32);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let original = rgb_at(image, x, y);
+            let sky = sky_plane[y as usize * width as usize + x as usize];
+            let like = original_sky_likeness(original);
+            let weight = alpha * strength * (0.55 + 0.45 * like);
+            let pixel = image.get_pixel_mut(x, y);
+            for c in 0..3 {
+                let value = original[c] + (sky[c] - original[c]) * weight;
+                pixel.0[c] = (value.clamp(0.0, 1.0) * 65535.0).round() as u16;
+            }
+        }
+    }
+
+    let mut harmonized = false;
+    if harmonize > 0.0 && ambience_n > 0.0 {
+        harmonized = true;
+        for y in 0..height {
+            cancel.check()?;
+            for x in 0..width {
+                if detection.mask.at(x as i32, y as i32) > 0.05 {
+                    continue;
+                }
+                let original = rgb_at(image, x, y);
+                let yl = luma(original);
+                let highlight = smoothstep(0.88, 0.99, yl);
+                let max = original[0].max(original[1]).max(original[2]);
+                let min = original[0].min(original[1]).min(original[2]);
+                let sat = if max > 1e-4 { (max - min) / max } else { 0.0 };
+                let skin_like = smoothstep(0.06, 0.18, (original[0] - original[2]).max(0.0))
+                    * (1.0 - smoothstep(0.35, 0.55, sat));
+                let protection = (1.0 - 0.85 * highlight - 0.45 * skin_like).max(0.0);
+                let amount = harmonize * 0.30 * protection;
+                let pixel = image.get_pixel_mut(x, y);
+                for c in 0..3 {
+                    let value = (original[c] + tint[c] * amount * 2.2).clamp(0.0, 1.0);
+                    pixel.0[c] = (value * 65535.0).round() as u16;
+                }
+            }
+        }
+    }
+
+    let mut notes = detection.notes;
+    if custom_used {
+        notes.push("已使用自定义天空素材（本地图片，cover 缩放）".into());
+    } else if params.preset == SkyPresetKind::Custom {
+        notes.push("自定义素材不可用，回退到预设渐变".into());
+    }
+    notes.push("预设天空为程序化渐变（非真实天空照片），UI 需如实标注".into());
+
+    Ok(SkyReport {
+        applied: true,
+        mode: "gradient",
+        provider: Some("gradient"),
+        preset: render_params.preset.id(),
+        sky_pixels,
+        horizon_y: detection.horizon_y,
+        edge_feather_px: feather,
+        harmonized,
+        custom_image_used: custom_used,
+        warnings,
+        notes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sky_ground_image(w: u32, h: u32) -> Image16 {
+        let mut image = Image16::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let p = if y < h / 2 {
+                    let t = y as f32 / (h / 2) as f32;
+                    image::Rgba([
+                        ((0.30 + 0.30 * t) * 65535.0) as u16,
+                        ((0.50 + 0.20 * t) * 65535.0) as u16,
+                        ((0.80 + 0.10 * t) * 65535.0) as u16,
+                        65535,
+                    ])
+                } else {
+                    image::Rgba([18000, 42000, 16000, 65535])
+                };
+                image.put_pixel(x, y, p);
+            }
+        }
+        image
+    }
+
+    fn params(preset: SkyPresetKind) -> SkyParams {
+        SkyParams {
+            enabled: true,
+            preset,
+            custom_image: None,
+            horizon_offset: 0.0,
+            feather_px: 2,
+            light_harmonize: 0.0,
+            strength: 100.0,
+        }
+    }
+
+    #[test]
+    fn detects_synthetic_sky_and_leaves_ground() {
+        let image = sky_ground_image(64, 64);
+        let detection = detect_sky(&image, &CancelToken::default()).unwrap();
+        assert!(detection.mask.at(10, 5) > 0.5, "顶部应为天空");
+        assert!(detection.mask.at(10, 60) < 0.2, "底部不应是天空");
+        assert!(detection.horizon_y >= 26 && detection.horizon_y <= 38);
+    }
+
+    #[test]
+    fn replaces_synthetic_sky_with_preset_and_protects_ground() {
+        let mut image = sky_ground_image(64, 64);
+        let before_ground = *image.get_pixel(32, 60);
+        let report =
+            apply_sky(&mut image, &params(SkyPresetKind::Sunset), None, &CancelToken::default())
+                .unwrap();
+        assert!(report.applied);
+        assert_eq!(report.mode, "gradient");
+        assert_eq!(report.preset, "sunset");
+        assert!(report.sky_pixels > 64 * 64 / 4);
+        assert_eq!(before_ground, *image.get_pixel(32, 60), "地面不应被修改");
+        let top = image.get_pixel(32, 2).0;
+        assert!(top[0] < 30000, "顶部应被替换为渐变天空（非原图亮蓝）");
+        let near_horizon = image.get_pixel(32, 28).0;
+        assert!(
+            near_horizon[0] > near_horizon[2],
+            "日落预设近地平线应为暖色"
+        );
+    }
+
+    #[test]
+    fn custom_preset_without_image_falls_back_with_warning() {
+        let mut image = sky_ground_image(64, 64);
+        let report =
+            apply_sky(&mut image, &params(SkyPresetKind::Custom), None, &CancelToken::default())
+                .unwrap();
+        assert!(report.applied);
+        assert!(!report.custom_image_used);
+        assert!(report.warnings.iter().any(|w| w.contains("回退")));
+        assert!(report.notes.iter().any(|n| n.contains("程序化渐变")));
+    }
+
+    #[test]
+    fn zero_strength_is_identity() {
+        let mut image = sky_ground_image(32, 32);
+        let before = image.clone();
+        let mut p = params(SkyPresetKind::Blue);
+        p.strength = 0.0;
+        let report = apply_sky(&mut image, &p, None, &CancelToken::default()).unwrap();
+        assert!(!report.applied);
+        assert_eq!(before, image);
+    }
+}

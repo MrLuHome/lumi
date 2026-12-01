@@ -1,0 +1,154 @@
+//! 阶段 4 天空替换集成测试：真实渲染管线 + 真实照片（无模型时诚实降级）。
+use lumi_retouch_lib::ai_engine::sky::{apply_sky, detect_sky};
+use lumi_retouch_lib::image_engine::cancel::CancelToken;
+use lumi_retouch_lib::image_engine::params::{EditParams, SkyParams, SkyPresetKind};
+use lumi_retouch_lib::image_engine::pipeline::render_with_report;
+
+type Image16 = image::ImageBuffer<image::Rgba<u16>, Vec<u16>>;
+
+fn synthetic_scene(width: u32, height: u32) -> Image16 {
+    let mut image = Image16::new(width, height);
+    let horizon = (height as f32 * 0.45) as u32;
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = if y < horizon {
+                let t = y as f32 / horizon.max(1) as f32;
+                image::Rgba([
+                    ((0.30 + 0.35 * t) * 65535.0) as u16,
+                    ((0.52 + 0.30 * t) * 65535.0) as u16,
+                    ((0.85 + 0.10 * t) * 65535.0) as u16,
+                    65535,
+                ])
+            } else {
+                let shade = 0.34 + 0.10 * ((x as f32 * 0.05).sin().abs());
+                image::Rgba([
+                    (shade * 65535.0) as u16,
+                    (shade * 0.82 * 65535.0) as u16,
+                    (shade * 0.55 * 65535.0) as u16,
+                    65535,
+                ])
+            };
+            image.put_pixel(x, y, pixel);
+        }
+    }
+    image
+}
+
+fn render_params() -> EditParams {
+    let mut params = EditParams::default();
+    params.sky = SkyParams {
+        enabled: true,
+        preset: SkyPresetKind::Blue,
+        custom_image: None,
+        horizon_offset: 0.0,
+        feather_px: 3,
+        light_harmonize: 0.0,
+        strength: 100.0,
+    };
+    params
+}
+
+fn render(image: &Image16, params: &EditParams) -> (Image16, lumi_retouch_lib::image_engine::pipeline::PipelineReport) {
+    let mut progress = |_: f32, _: &str| {};
+    let outcome = render_with_report(image, params, &[], &CancelToken::default(), &mut progress)
+        .expect("render_with_report");
+    (outcome.0, outcome.1)
+}
+
+#[test]
+fn synthetic_sky_is_replaced_and_ground_is_untouched() {
+    let image = synthetic_scene(320, 240);
+    let (output, report) = render(&image, &render_params());
+    let sky = report.sky.expect("天空报告");
+    assert!(sky.applied, "应真实执行");
+    assert_eq!(sky.mode, "gradient", "无模型时必须是颜色梯度降级模式");
+    assert_eq!(sky.preset, "blue");
+    assert!(sky.sky_pixels > 320 * 240 / 5, "天空像素应占可观比例");
+    // 地面远离地平线与羽化带，应逐像素不变。
+    for (x, y) in [(160u32, 225u32), (40, 230), (300, 210)] {
+        assert_eq!(image.get_pixel(x, y), output.get_pixel(x, y), "地面像素 ({x},{y}) 不应被修改");
+    }
+    // 顶部天空应变成预设蓝天的深色顶部。
+    let top = output.get_pixel(160, 4).0;
+    assert!(top[2] > 40000 && top[2] > top[0], "顶部应为蓝色天空，实际 {top:?}");
+}
+
+#[test]
+fn sky_report_explicitly_declares_degraded_mode() {
+    let image = synthetic_scene(200, 140);
+    let (_, report) = render(&image, &render_params());
+    let sky = report.sky.expect("天空报告");
+    assert_eq!(sky.provider.as_deref(), Some("gradient"));
+    assert!(
+        sky.warnings.iter().any(|w| w.contains("不是 AI")),
+        "报告必须明确不是 AI 分割：{:?}",
+        sky.warnings
+    );
+}
+
+#[test]
+fn custom_preset_without_asset_falls_back_with_warning() {
+    let mut params = render_params();
+    params.sky.preset = SkyPresetKind::Custom;
+    let image = synthetic_scene(200, 140);
+    let (_, report) = render(&image, &params);
+    let sky = report.sky.expect("天空报告");
+    assert!(sky.applied);
+    assert!(!sky.custom_image_used);
+    assert!(sky.warnings.iter().any(|w| w.contains("回退")), "{:?}", sky.warnings);
+}
+
+#[test]
+fn disabled_sky_is_identity() {
+    let image = synthetic_scene(160, 120);
+    let params = EditParams::default();
+    let (output, report) = render(&image, &params);
+    assert!(report.sky.is_none());
+    assert_eq!(image, output);
+}
+
+#[test]
+fn real_photos_run_detection_without_fabricating_ai() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let candidates = [
+        root.join("test-assets/ai-suite/street_scene_01.jpg"),
+        root.join("test-assets/ai-suite/passerby_street_01.jpg"),
+        root.join("test-assets/ai-suite/clutter_object_01.jpg"),
+        root.join("test-assets/ai-suite/cafe_interior_01.jpg"),
+    ];
+    let mut checked = 0;
+    for path in candidates {
+        // 调试构建下解码超大原图会极慢（8384×5612 曾挂起 >30min），只取中小图。
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if meta.len() > 8 * 1024 * 1024 {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(decoded) = image::load_from_memory(&bytes) else { continue };
+        checked += 1;
+        let fitted = lumi_retouch_lib::image_engine::buffer::fit_within(
+            &decoded.to_rgba16(),
+            1600,
+        );
+        let detection = detect_sky(&fitted, &CancelToken::default()).expect("detect_sky");
+        assert!(detection.confidence >= 0.0 && detection.confidence <= 1.0);
+        let coverage = detection.mask.coverage();
+        assert!((0.0..=1.0).contains(&coverage), "{path:?} coverage={coverage}");
+        let mut image = fitted.clone();
+        let mut params = EditParams::default();
+        params.sky = SkyParams {
+            enabled: true,
+            preset: SkyPresetKind::Sunset,
+            custom_image: None,
+            horizon_offset: 0.0,
+            feather_px: 2,
+            light_harmonize: 30.0,
+            strength: 80.0,
+        };
+        let report = apply_sky(&mut image, &params.sky, None, &CancelToken::default())
+            .expect("apply_sky");
+        assert_eq!(report.mode, "gradient");
+        assert!(report.warnings.iter().any(|w| w.contains("不是 AI")));
+    }
+    assert!(checked >= 2, "至少应可读取两张真实照片用于天空流程");
+}

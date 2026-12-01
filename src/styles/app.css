@@ -4419,3 +4419,63 @@
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
+
+/* 阶段 4：光影与天空面板 */
+.sky-panel { gap: 10px; }
+.sky-preview { border-radius: 10px; overflow: hidden; background: var(--bg-elevated); }
+.sky-preview img { display: block; width: 100%; height: auto; user-select: none; }
+.sky-notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  background: color-mix(in srgb, #d97706 10%, transparent);
+  border: 1px solid color-mix(in srgb, #d97706 26%, transparent);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.sky-notice svg { flex: none; margin-top: 2px; color: #d97706; }
+.sky-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.sky-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: stretch;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 5px;
+  cursor: pointer;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.sky-preset:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.sky-preset.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.sky-preset:disabled { opacity: .6; cursor: progress; }
+.sky-preset-swatch {
+  display: flex; align-items: center; justify-content: center;
+  height: 42px; border-radius: 6px; color: #fff;
+  background-size: cover; background-position: center;
+}
+.sky-preset-swatch.is-custom { background: repeating-conic-gradient(#3a3f4b 0% 25%, #2b2f38 0% 50%) 50% / 14px 14px; }
+.sky-preset-label { font-size: 11px; color: var(--text-secondary); text-align: center; }
+.sky-hint { margin: 2px 0 8px; font-size: 11px; line-height: 1.5; color: var(--text-muted); }
+.sky-error { margin: 2px 0 8px; font-size: 11px; color: var(--danger, #dc2626); }
+.sky-actions { display: flex; gap: 8px; margin: 12px 0 6px; }
+.sky-apply, .sky-reset {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 8px 10px; border-radius: 8px; font-size: 12px; cursor: pointer;
+  border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary);
+}
+.sky-apply { border-color: color-mix(in srgb, var(--accent) 46%, transparent); }
+.sky-apply:hover, .sky-reset:hover { border-color: var(--accent); }
+.sky-status { margin: 6px 0 0; font-size: 11px; color: var(--text-muted); }
+.sky-warnings { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.sky-warnings li { display: flex; gap: 5px; align-items: flex-start; font-size: 11px; color: #d97706; line-height: 1.45; }
+.sky-warnings svg { flex: none; margin-top: 2px; }

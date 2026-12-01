@@ -1016,6 +1016,112 @@ impl RelightModeKind {
     }
 }
 
+
+/// 阶段 4：天空预设（与 `ai_engine::sky::SkyColors` 对应）。
+///
+/// 前五种是程序化渐变（非真实天空照片），`Custom` 使用用户导入的本地图片。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SkyPresetKind {
+    /// 不替换（保持原天空）。
+    #[default]
+    Original,
+    /// 日落渐变。
+    Sunset,
+    /// 蓝天渐变。
+    Blue,
+    /// 阴天灰蓝。
+    Overcast,
+    /// 黄金时刻暖调。
+    Golden,
+    /// 夜空。
+    Night,
+    /// 自定义素材（本地图片路径见 `SkyParams::custom_image`）。
+    Custom,
+}
+
+impl SkyPresetKind {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Sunset => "sunset",
+            Self::Blue => "blue",
+            Self::Overcast => "overcast",
+            Self::Golden => "golden",
+            Self::Night => "night",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Original => "原始天空",
+            Self::Sunset => "日落",
+            Self::Blue => "蓝天",
+            Self::Overcast => "阴天",
+            Self::Golden => "黄金时刻",
+            Self::Night => "夜空",
+            Self::Custom => "自定义图片",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Some(match id {
+            "original" => Self::Original,
+            "sunset" => Self::Sunset,
+            "blue" => Self::Blue,
+            "overcast" => Self::Overcast,
+            "golden" => Self::Golden,
+            "night" => Self::Night,
+            "custom" => Self::Custom,
+            _ => return None,
+        })
+    }
+}
+
+/// 阶段 4：天空替换参数。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SkyParams {
+    /// 是否启用天空替换。
+    pub enabled: bool,
+    /// 预设。
+    pub preset: SkyPresetKind,
+    /// 自定义天空图片的本地路径（仅在 `preset == Custom` 时读取）。
+    pub custom_image: Option<String>,
+    /// 地平线偏移 -0.25..0.25（正=天空向下扩展）。
+    pub horizon_offset: f32,
+    /// 边缘羽化像素 0..32。
+    pub feather_px: u32,
+    /// 环境光协调强度 0..100。
+    pub light_harmonize: f32,
+    /// 替换强度 0..100。
+    pub strength: f32,
+}
+
+impl Default for SkyParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            preset: SkyPresetKind::Original,
+            custom_image: None,
+            horizon_offset: 0.0,
+            feather_px: 3,
+            light_harmonize: 0.0,
+            strength: 100.0,
+        }
+    }
+}
+
+impl SkyParams {
+    /// 是否真的会改变图像。
+    pub fn is_active(&self) -> bool {
+        self.enabled
+            && self.strength > 0.0
+            && !matches!(self.preset, SkyPresetKind::Original)
+    }
+}
+
 /// 统一编辑参数。前后端共用同一套字段名（camelCase），
 /// 滑杆、撤销快照、Rust 渲染管线、项目文件都直接使用这个结构。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1084,6 +1190,9 @@ pub struct EditParams {
     /// 阶段 3：补光强度 0..100。
     #[serde(default)]
     pub relight_amount: f32,
+    /// 阶段 4：天空替换参数。
+    #[serde(default)]
+    pub sky: SkyParams,
     pub hsl: HslParams,
     pub curves: CurveSet,
     pub lut: Option<LutSettings>,
@@ -1122,6 +1231,7 @@ impl Default for EditParams {
             teeth_whiten: 0.0,
             relight_mode: RelightModeKind::default(),
             relight_amount: 0.0,
+            sky: SkyParams::default(),
             hsl: HslParams::default(),
             curves: CurveSet::default(),
             lut: None,
@@ -1158,6 +1268,13 @@ impl EditParams {
             &mut self.relight_amount,
         ] {
             *value = value.clamp(0.0, 100.0);
+        }
+        self.sky.horizon_offset = self.sky.horizon_offset.clamp(-0.25, 0.25);
+        self.sky.feather_px = self.sky.feather_px.min(32);
+        self.sky.light_harmonize = self.sky.light_harmonize.clamp(0.0, 100.0);
+        self.sky.strength = self.sky.strength.clamp(0.0, 100.0);
+        if !self.sky.is_active() {
+            self.sky.enabled = false;
         }
         self.faces
             .retain(|face| face.beauty.is_active() || face.enabled);
@@ -1294,6 +1411,7 @@ impl EditParams {
             && clamped.neutral_gray == 0.0
             && clamped.teeth_whiten == 0.0
             && clamped.relight_amount == 0.0
+            && !clamped.sky.is_active()
             && clamped
                 .faces
                 .iter()

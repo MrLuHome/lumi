@@ -528,6 +528,53 @@ export const RELIGHT_MODES: { key: RelightModeKind; label: string; hint: string 
   { key: "backlight", label: "逆光", hint: "压暗背景、轻微提亮主体，强化逆光轮廓" },
 ];
 
+
+/** 阶段 4：天空预设（与后端 `SkyPresetKind` 一一对应；original 表示不替换）。 */
+export type SkyPresetKind =
+  | "original"
+  | "sunset"
+  | "blue"
+  | "overcast"
+  | "golden"
+  | "night"
+  | "custom";
+
+export const SKY_PRESETS: { key: SkyPresetKind; label: string; hint: string }[] = [
+  { key: "sunset", label: "日落", hint: "暖橙到深蓝渐变，适合傍晚与逆光人像" },
+  { key: "blue", label: "晴空", hint: "通透蓝天，适合户外人像与街景" },
+  { key: "overcast", label: "阴天", hint: "低对比灰白天空，适合柔和光线" },
+  { key: "golden", label: "黄金时刻", hint: "暖金色调，适合日出后与日落前" },
+  { key: "night", label: "夜空", hint: "深蓝夜空，适合夜景与氛围片" },
+];
+
+/** 阶段 4：天空替换参数（无分割模型时为颜色梯度辅助选区的真实降级实现）。 */
+export interface SkyParams {
+  enabled: boolean;
+  preset: SkyPresetKind;
+  /** 自定义天空素材路径（由 `import_sky_image` 命令写入本地缓存后返回）。 */
+  customImage: string | null;
+  /** 地平线偏移，-0.25..0.25（按图像高度归一化）。 */
+  horizonOffset: number;
+  /** 边缘羽化像素，0..32。 */
+  featherPx: number;
+  /** 环境光协调强度 0..100。 */
+  lightHarmonize: number;
+  /** 替换强度 0..100。 */
+  strength: number;
+}
+
+export function defaultSky(): SkyParams {
+  return {
+    enabled: false,
+    preset: "original",
+    customImage: null,
+    horizonOffset: 0,
+    featherPx: 3,
+    lightHarmonize: 0,
+    strength: 100,
+  };
+}
+
 export interface EditParams {
   exposure: number;
   contrast: number;
@@ -566,6 +613,8 @@ export interface EditParams {
   relightMode: RelightModeKind;
   /** 阶段 3：补光强度 0..100。 */
   relightAmount: number;
+  /** 阶段 4：天空替换参数。 */
+  sky: SkyParams;
   hsl: HslParams;
   curves: CurveSet;
   lut: LutSettings | null;
@@ -759,6 +808,7 @@ export function defaultParams(): EditParams {
     teethWhiten: 0,
     relightMode: "natural",
     relightAmount: 0,
+    sky: defaultSky(),
     hsl: neutralHsl(),
     curves: emptyCurves(),
     lut: null,
@@ -1165,6 +1215,29 @@ export function clampParams(input: EditParams): EditParams {
     : "natural";
   next.relightAmount = clampValue(source.relightAmount, 0, 100);
 
+  const sky = source.sky as Partial<SkyParams> | undefined;
+  const skyPresetKeys: SkyPresetKind[] = [
+    "original",
+    "sunset",
+    "blue",
+    "overcast",
+    "golden",
+    "night",
+    "custom",
+  ];
+  const preset = skyPresetKeys.includes(sky?.preset as SkyPresetKind)
+    ? (sky?.preset as SkyPresetKind)
+    : "original";
+  next.sky = {
+    enabled: sky?.enabled === true,
+    preset,
+    customImage: typeof sky?.customImage === "string" ? sky.customImage : null,
+    horizonOffset: clampValue(sky?.horizonOffset, -0.25, 0.25),
+    featherPx: Math.max(0, Math.min(32, Math.round(clampValue(sky?.featherPx, 0, 32)))),
+    lightHarmonize: clampValue(sky?.lightHarmonize, 0, 100),
+    strength: clampValue(sky?.strength, 0, 100),
+  };
+
   const hsl = source.hsl as Partial<HslParams> | undefined;
   for (const channel of HSL_CHANNELS) {
     const value = hsl?.[channel.key];
@@ -1244,6 +1317,9 @@ export function activeParamCount(params: EditParams): number {
     if (layer.enabled) count += 1;
   }
   if (params.neutralGray > 0.001) count += 1;
+  if (params.sky.enabled && params.sky.strength > 0.001 && params.sky.preset !== "original") {
+    count += 1;
+  }
   if (params.teethWhiten > 0.001) count += 1;
   if (params.relightAmount > 0.001) count += 1;
   return count;

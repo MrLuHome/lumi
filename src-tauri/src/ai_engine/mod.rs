@@ -15,6 +15,7 @@ pub mod repair;
 pub mod retouch;
 pub mod scheduler;
 pub mod segmentation;
+pub mod sky;
 pub mod skin_segmentation;
 
 pub use face_frame::{FaceFrame, FaceGeometry, FaceTracker};

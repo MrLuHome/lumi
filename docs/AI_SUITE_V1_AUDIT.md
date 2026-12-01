@@ -25,7 +25,7 @@
 | 3 | AI 去胡渣 | **Partial**（阶段 2） | 手动涂抹 + 皮肤邻域纹理补丁（`RepairPanel` → `InpaintingEngine::Patch`） | 胡渣自动检测与 bee 毛发级重建需要模型；当前不宣称 AI 自动去胡渣 |
 | 4 | AI 消除穿帮 | **Partial**（阶段 2） | 手动笔刷/点选 + Patch/Fill 真实修复，选区外逐像素保护（测试断言 max_outside_delta=0） | 自动物体检测 Blocked（模型许可/契约未解决） |
 | 5 | AI 补光 | **Partial**（阶段 3） | 四种模式（自然/戏剧/柔光/逆光）真实渲染，高光保护、逆光皮肤保护（`ai_engine/retouch/relight.rs`）；UI `BeautyPolishPanel` | 背景/肤色联动仍为启发式；无真实光照方向估计 |
-| 6 | 换天空 | **Missing** | 无 | 天空分割 + 6 预设 + 自定义 + 边缘融合 + 环境光 |
+| 6 | 换天空 | **Partial**（阶段 4） | 真实参数 + 管线 + UI：`ai_engine/sky/mod.rs`（颜色梯度 + 连通性选区、五档程序化渐变 + 自定义素材、环境光协调、边缘羽化）、`SkyPanel.tsx`、`import_sky_image` 命令；无模型时 `mode="gradient"` 并在报告/UI 如实标注 | 天空语义分割模型（许可与下载均未解决，`SegTask::Sky` 仍 ModelUnavailable）；强遮挡天空会检测失败（实测裸枝照片 coverage≈0.0001，`test-assets/ai-suite/sky_trees_01.jpg`）；预设为程序化渐变而非实景素材 |
 | 7 | 中性灰磨皮 | **Partial**（阶段 3，磨皮本体 Verified） | 新增 `neutral_gray` 参数与 `retouch/neutral_gray.rs`（低频匀化 + 高频保留），复用 Skin Engine V3 蒙版；UI 已接 | 仍基于低频均值的近似「中性灰」；无 dodge&burn 级局部减淡加深 |
 | 8 | 智能调色 | **Partial** | 后端分析+建议已实现（`commands/analysis.rs`、`SmartPanel.tsx`）；调色后端实 | 面板不可达；只有 8 参数硬上限（`slim.ts:399-408`） |
 | 9 | 局部调色 | **Missing** | `MaskLayer{Brush,Linear,Radial}` 数据壳（`project.rs:19-66`）与 ChangeSet 操作，渲染不消费 | 局部参数结构 + 蒙版混合算子 + 5 类蒙版 UI |

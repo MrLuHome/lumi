@@ -43,6 +43,7 @@ describe("参数定义", () => {
         "teethWhiten",
         "relightMode",
         "relightAmount",
+        "sky",
       ].includes(key),
   );
 

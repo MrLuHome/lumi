@@ -16,6 +16,7 @@ import { OneClickPanel } from "./components/slim/OneClickPanel";
 import { ManualPanel } from "./components/slim/ManualPanel";
 import { RepairPanel } from "./components/slim/RepairPanel";
 import { BeautyPolishPanel } from "./components/slim/BeautyPolishPanel";
+import { SkyPanel } from "./components/slim/SkyPanel";
 import { StatusBar } from "./components/StatusBar";
 import { Toast } from "./components/ui/Toast";
 import { LEGACY_PANELS_ENABLED } from "./components/slim/featureFlags";
@@ -634,6 +635,8 @@ export default function App() {
                 <RepairPanel photo={photo} />
               ) : slimEntry === "beauty" ? (
                 <BeautyPolishPanel photo={photo} />
+              ) : slimEntry === "sky" ? (
+                <SkyPanel photo={photo} />
               ) : (
                 <ManualPanel photo={photo} />
               )

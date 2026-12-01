@@ -172,6 +172,21 @@ export interface RelightReport {
 }
 
 /** 与 Rust `RenderResult` 对应。 */
+/** 阶段 4：天空替换报告（无分割模型时 mode 为 "gradient" 的诚实降级）。 */
+export interface SkyReport {
+  applied: boolean;
+  mode: "gradient" | "disabled" | string;
+  provider?: string | null;
+  preset: string;
+  skyPixels: number;
+  horizonY: number;
+  edgeFeatherPx: number;
+  harmonized: boolean;
+  customImageUsed: boolean;
+  warnings: string[];
+  notes: string[];
+}
+
 export interface RenderResult {
   requestId: number;
   previewUrl: string;
@@ -191,6 +206,8 @@ export interface RenderResult {
   repair?: RepairLayerReport[];
   /** 阶段 3：补光执行明细；未启用时为 null。 */
   relight?: RelightReport | null;
+  /** 阶段 4：天空替换执行明细；未启用时为 null。 */
+  sky?: SkyReport | null;
   /** 阶段 E：统一质量报告（结构指标 + 视觉代理指标）。美肤未执行时为 null（未评估）。 */
   qc?: QcReport | null;
   warnings: string[];

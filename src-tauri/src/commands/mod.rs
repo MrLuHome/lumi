@@ -17,3 +17,4 @@ pub mod repair;
 pub mod reshape;
 pub mod segmentation;
 pub mod shape_plan;
+pub mod sky;

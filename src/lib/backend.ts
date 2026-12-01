@@ -96,6 +96,14 @@ export async function renderPreview(
 }
 
 /** AI 修复四项功能的真实能力表（自动检测是否可用、方法、降级原因）。 */
+/** 阶段 4：把前端读到的天空素材 data URL 交给后端解码落盘，返回本地路径。 */
+export async function importSkyImage(dataUrl: string): Promise<string> {
+  if (!isDesktopRuntime()) {
+    throw new Error("浏览器模式不支持导入自定义天空素材，请在桌面端使用");
+  }
+  return invoke<string>("import_sky_image", { dataUrl });
+}
+
 export async function repairCapabilities(): Promise<RepairCapability[]> {
   if (!isDesktopRuntime()) return [];
   return invoke<RepairCapability[]>("repair_capabilities");
