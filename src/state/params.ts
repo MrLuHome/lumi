@@ -518,6 +518,116 @@ export interface RepairLayer {
   featherPx: number;
 }
 
+/** 阶段 5：局部调色的蒙版类型（与后端 `LocalMaskKind` 一一对应）。 */
+export type LocalMaskKind = "brush" | "linear" | "radial" | "subject" | "background";
+
+export interface LocalMaskKindOption {
+  key: LocalMaskKind;
+  label: string;
+  hint: string;
+}
+
+export const LOCAL_MASK_KINDS: LocalMaskKindOption[] = [
+  { key: "brush", label: "画笔", hint: "手动涂抹要调整的区域" },
+  { key: "linear", label: "线性", hint: "沿一条线做渐变的局部调整" },
+  { key: "radial", label: "径向", hint: "以椭圆为中心的局部调整" },
+  { key: "subject", label: "主体", hint: "需要先在人物蒙版里涂抹主体（本地手动蒙版，不是 AI 分割）" },
+  { key: "background", label: "背景", hint: "主体蒙版的反选，需要先有主体蒙版" },
+];
+
+export interface LocalLinearMask {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface LocalRadialMask {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  rotation: number;
+}
+
+/** 局部调色数值（与后端 `LocalAdjustments` 同名字段）。 */
+export interface LocalAdjustValues {
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  saturation: number;
+  temperature: number;
+  tint: number;
+}
+
+/** 阶段 5：一个局部调色图层。 */
+export interface LocalAdjustLayer {
+  id: number;
+  kind: LocalMaskKind;
+  enabled: boolean;
+  invert: boolean;
+  /** 合成不透明度 0..1。 */
+  opacity: number;
+  /** 额外羽化像素（0 = 用蒙版自身形状）。 */
+  featherPx: number;
+  strokes: MaskStroke[];
+  linear: LocalLinearMask;
+  radial: LocalRadialMask;
+  adjustments: LocalAdjustValues;
+}
+
+export const LOCAL_ADJUST_FIELDS: {
+  key: keyof LocalAdjustValues;
+  label: string;
+  hint: string;
+}[] = [
+  { key: "exposure", label: "曝光", hint: "整体明暗" },
+  { key: "contrast", label: "对比度", hint: "明暗反差" },
+  { key: "highlights", label: "高光", hint: "压暗或提亮亮部" },
+  { key: "shadows", label: "阴影", hint: "提亮或压暗暗部" },
+  { key: "saturation", label: "饱和度", hint: "色彩浓淡" },
+  { key: "temperature", label: "色温", hint: "负冷正暖" },
+  { key: "tint", label: "色调", hint: "负绿正品红" },
+];
+
+export function defaultLocalAdjustValues(): LocalAdjustValues {
+  return {
+    exposure: 0,
+    contrast: 0,
+    highlights: 0,
+    shadows: 0,
+    saturation: 0,
+    temperature: 0,
+    tint: 0,
+  };
+}
+
+export function defaultLocalAdjustLayer(id: number, kind: LocalMaskKind = "brush"): LocalAdjustLayer {
+  return {
+    id,
+    kind,
+    enabled: true,
+    invert: false,
+    opacity: 1,
+    featherPx: kind === "brush" ? 0 : 6,
+    strokes: [],
+    linear: { x1: 0.15, y1: 0, x2: 0.85, y2: 0 },
+    radial: { cx: 0.5, cy: 0.5, rx: 0.3, ry: 0.3, rotation: 0 },
+    adjustments: defaultLocalAdjustValues(),
+  };
+}
+
+export function localAdjustLayerIsActive(layer: LocalAdjustLayer): boolean {
+  if (!layer.enabled) return false;
+  const values = Object.values(layer.adjustments);
+  if (!values.some((value) => Math.abs(value) > 0.001)) return false;
+  if (layer.kind === "brush") {
+    return layer.strokes.some((stroke) => stroke.points.length > 0);
+  }
+  return true;
+}
+
 /** 阶段 3：补光模式（与后端 `RelightModeKind` 一一对应）。 */
 export type RelightModeKind = "natural" | "dramatic" | "soft" | "backlight";
 
@@ -613,6 +723,8 @@ export interface EditParams {
   relightMode: RelightModeKind;
   /** 阶段 3：补光强度 0..100。 */
   relightAmount: number;
+  /** 阶段 5：局部调色图层（画笔/线性/径向/主体/背景）。 */
+  localAdjustLayers: LocalAdjustLayer[];
   /** 阶段 4：天空替换参数。 */
   sky: SkyParams;
   hsl: HslParams;
@@ -808,6 +920,7 @@ export function defaultParams(): EditParams {
     teethWhiten: 0,
     relightMode: "natural",
     relightAmount: 0,
+    localAdjustLayers: [],
     sky: defaultSky(),
     hsl: neutralHsl(),
     curves: emptyCurves(),
@@ -1207,6 +1320,64 @@ export function clampParams(input: EditParams): EditParams {
     })
     .filter((layer) => layer.strokes.length > 0 || layer.points.length > 0);
 
+  const localMaskKinds: LocalMaskKind[] = ["brush", "linear", "radial", "subject", "background"];
+  const localAdjustLayers = Array.isArray(source.localAdjustLayers) ? source.localAdjustLayers : [];
+  next.localAdjustLayers = localAdjustLayers
+    .slice(0, 12)
+    .map((layer, index) => {
+      const kind = localMaskKinds.includes(layer?.kind as LocalMaskKind)
+        ? (layer?.kind as LocalMaskKind)
+        : "brush";
+      const base = defaultLocalAdjustLayer(
+        Number.isFinite(layer?.id) ? Math.max(0, Math.round(layer.id as number)) : index,
+        kind,
+      );
+      const layerStrokes = Array.isArray(layer?.strokes) ? layer.strokes : [];
+      const strokes = layerStrokes
+        .slice(0, 64)
+        .map((stroke) => ({
+          erase: stroke?.erase === true,
+          radius: clampValue(stroke?.radius, 0.002, 0.5),
+          points: (Array.isArray(stroke?.points) ? stroke.points : [])
+            .slice(0, 4000)
+            .filter((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y))
+            .map((point) => ({ x: clampValue(point.x, 0, 1), y: clampValue(point.y, 0, 1) })),
+        }))
+        .filter((stroke) => stroke.points.length > 0);
+      const adjustments = layer?.adjustments ?? {};
+      return {
+        ...base,
+        enabled: layer?.enabled !== false,
+        invert: layer?.invert === true,
+        opacity: clampValue(layer?.opacity, 0, 1),
+        featherPx: Math.max(0, Math.min(64, Math.round(clampValue(layer?.featherPx, 0, 64)))),
+        strokes,
+        linear: {
+          x1: clampValue(layer?.linear?.x1, 0, 1),
+          y1: clampValue(layer?.linear?.y1, 0, 1),
+          x2: clampValue(layer?.linear?.x2, 0, 1),
+          y2: clampValue(layer?.linear?.y2, 0, 1),
+        },
+        radial: {
+          cx: clampValue(layer?.radial?.cx, 0, 1),
+          cy: clampValue(layer?.radial?.cy, 0, 1),
+          rx: clampValue(layer?.radial?.rx, 0.01, 2),
+          ry: clampValue(layer?.radial?.ry, 0.01, 2),
+          rotation: clampValue(layer?.radial?.rotation, -3.15, 3.15),
+        },
+        adjustments: {
+          exposure: clampValue(adjustments.exposure, -100, 100),
+          contrast: clampValue(adjustments.contrast, -100, 100),
+          highlights: clampValue(adjustments.highlights, -100, 100),
+          shadows: clampValue(adjustments.shadows, -100, 100),
+          saturation: clampValue(adjustments.saturation, -100, 100),
+          temperature: clampValue(adjustments.temperature, -100, 100),
+          tint: clampValue(adjustments.tint, -100, 100),
+        },
+      };
+    })
+    .filter((layer) => localAdjustLayerIsActive(layer));
+
   next.neutralGray = clampValue(source.neutralGray, 0, 100);
   next.teethWhiten = clampValue(source.teethWhiten, 0, 100);
   const relightModes: RelightModeKind[] = ["natural", "dramatic", "soft", "backlight"];
@@ -1322,6 +1493,9 @@ export function activeParamCount(params: EditParams): number {
   }
   if (params.teethWhiten > 0.001) count += 1;
   if (params.relightAmount > 0.001) count += 1;
+  for (const layer of params.localAdjustLayers) {
+    if (localAdjustLayerIsActive(layer)) count += 1;
+  }
   return count;
 }
 

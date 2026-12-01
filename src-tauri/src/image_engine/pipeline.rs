@@ -77,6 +77,9 @@ pub struct PipelineReport {
     /// 阶段 3：补光执行明细（模式 / 强度 / 高光保护像素数）。
     #[serde(default)]
     pub relight: Option<RelightReport>,
+    /// 阶段 5：局部调色图层执行明细。
+    #[serde(default)]
+    pub local_adjust: Vec<crate::ai_engine::local_adjust::layers::LocalAdjustLayerReport>,
     /// 阶段 4：天空替换执行明细（真实执行方式 / 降级原因 / 警告）。
     #[serde(default)]
     pub sky: Option<SkyReport>,
@@ -428,6 +431,38 @@ pub fn render_with_report(
     if params.vignette > 0.0 {
         progress.report(0.90, "暗角");
         detail::add_vignette(&mut output, params.vignette / 100.0);
+    }
+
+    if params.has_local_adjust() {
+        progress.report(0.92, "局部调整");
+        let layer_reports = crate::ai_engine::local_adjust::layers::apply_layers(
+            &mut output,
+            &params.local_adjust_layers,
+            &params.subject_mask,
+            cancel,
+        )?;
+        for layer in layer_reports.iter() {
+            let label = match layer.kind {
+                "brush" => "画笔",
+                "linear" => "线性渐变",
+                "radial" => "径向渐变",
+                "subject" => "主体",
+                "background" => "背景",
+                _ => layer.kind,
+            };
+            if let Some(reason) = layer.skipped_reason {
+                report
+                    .warnings
+                    .push(format!("局部调色（{}）：{}", label, reason));
+            } else if layer.applied_pixels > 0 {
+                report.warnings.push(format!(
+                    "局部调色（{}）：{} 像素，平均变化 {:.4}",
+                    label, layer.applied_pixels, layer.mean_abs_delta
+                ));
+            }
+        }
+        report.local_adjust = layer_reports;
+        cancel.check()?;
     }
 
     progress.report(0.96, "编码");

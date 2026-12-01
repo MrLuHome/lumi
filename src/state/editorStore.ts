@@ -127,7 +127,7 @@ export type MaskStatus = "idle" | "loading" | "ready" | "error";
 export type BrushMode = "off" | "paint" | "erase" | "repair";
 
 /** 精简版的两个入口。右栏只渲染当前入口，画布/图库/撤销栈完全不受影响。 */
-export type SlimEntry = "oneclick" | "manual" | "repair" | "beauty" | "sky";
+export type SlimEntry = "oneclick" | "manual" | "repair" | "beauty" | "sky" | "local";
 
 /** 单张照片的整图分析缓存（⑤⑥ 的方向与幅度来源）。 */
 export interface SlimReport {

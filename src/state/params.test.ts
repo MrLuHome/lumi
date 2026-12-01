@@ -44,6 +44,7 @@ describe("参数定义", () => {
         "relightMode",
         "relightAmount",
         "sky",
+        "localAdjustLayers",
       ].includes(key),
   );
 

@@ -12,6 +12,8 @@
 //! 不支持的能力（本地调整暂不含局部磨皮/局部放大器等）直接不在参数里出现，
 //! 不做占位。
 
+pub mod layers;
+
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};

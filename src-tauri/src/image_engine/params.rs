@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ai_engine::local_adjust::LocalAdjustments;
+
 /// HSL 八色通道。色相偏移单位为度（-30..30 由 -100..100 映射），
 /// 饱和度与明度是百分比增益（-100..100）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -1124,6 +1126,126 @@ impl SkyParams {
 
 /// 统一编辑参数。前后端共用同一套字段名（camelCase），
 /// 滑杆、撤销快照、Rust 渲染管线、项目文件都直接使用这个结构。
+/// 阶段 5：局部调色的蒙版类型（与任务书的五种局部选择一致）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalMaskKind {
+    #[default]
+    Brush,
+    Linear,
+    Radial,
+    /// 主体：当前实现为「手动主体蒙版（非 AI 分割）」的近似选区，报告里如实标注。
+    Subject,
+    /// 背景：主体蒙版的反选；主体蒙版为空时跳过并说明原因。
+    Background,
+}
+
+impl LocalMaskKind {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Brush => "brush",
+            Self::Linear => "linear",
+            Self::Radial => "radial",
+            Self::Subject => "subject",
+            Self::Background => "background",
+        }
+    }
+}
+
+/// 线性渐变蒙版（归一化坐标 + 羽化宽度由图层 feather 控制）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LocalLinearMask {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+}
+
+impl Default for LocalLinearMask {
+    fn default() -> Self {
+        Self {
+            x1: 0.15,
+            y1: 0.0,
+            x2: 0.85,
+            y2: 0.0,
+        }
+    }
+}
+
+/// 径向蒙版（归一化圆心与半径；rotation 单位为弧度）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LocalRadialMask {
+    pub cx: f32,
+    pub cy: f32,
+    pub rx: f32,
+    pub ry: f32,
+    pub rotation: f32,
+}
+
+impl Default for LocalRadialMask {
+    fn default() -> Self {
+        Self {
+            cx: 0.5,
+            cy: 0.5,
+            rx: 0.3,
+            ry: 0.3,
+            rotation: 0.0,
+        }
+    }
+}
+
+/// 阶段 5：一个局部调色图层。坐标全部按图像归一化保存，预览/导出各自重建蒙版。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LocalAdjustLayer {
+    pub id: u64,
+    pub kind: LocalMaskKind,
+    pub enabled: bool,
+    /// 反转蒙版（线性反选、主体反选等）。
+    pub invert: bool,
+    /// 合成不透明度 0..1。
+    pub opacity: f32,
+    /// 额外羽化像素（0 = 使用蒙版自身形状）。
+    pub feather_px: u32,
+    /// 画笔蒙版的笔触（kind=Brush 时使用）。
+    pub strokes: Vec<MaskStroke>,
+    pub linear: LocalLinearMask,
+    pub radial: LocalRadialMask,
+    /// 局部调色数值（复用统一 LocalAdjustments 结构）。
+    pub adjustments: LocalAdjustments,
+}
+
+impl Default for LocalAdjustLayer {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: LocalMaskKind::default(),
+            enabled: true,
+            invert: false,
+            opacity: 1.0,
+            feather_px: 0,
+            strokes: Vec::new(),
+            linear: LocalLinearMask::default(),
+            radial: LocalRadialMask::default(),
+            adjustments: LocalAdjustments::default(),
+        }
+    }
+}
+
+impl LocalAdjustLayer {
+    pub fn is_empty(&self) -> bool {
+        if self.adjustments.is_neutral() || self.opacity <= 0.0 {
+            return true;
+        }
+        match self.kind {
+            LocalMaskKind::Brush => self.strokes.iter().all(|stroke| stroke.points.is_empty()),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EditParams {
@@ -1178,6 +1300,9 @@ pub struct EditParams {
     /// 阶段 2：AI 修复图层（去路人/祛纹身/去胡渣/消除穿帮），可撤销、可随项目保存。
     #[serde(default)]
     pub repair_layers: Vec<RepairLayer>,
+    /// 阶段 5：局部调色图层（画笔/线性/径向/主体/背景共用统一引擎）。
+    #[serde(default)]
+    pub local_adjust_layers: Vec<LocalAdjustLayer>,
     /// 阶段 3：中性灰磨皮强度 0..100（低频明暗匀化，纹理保留）。
     #[serde(default)]
     pub neutral_gray: f32,
@@ -1227,6 +1352,7 @@ impl Default for EditParams {
             manual_mask: ManualMask::default(),
             repair_points: Vec::new(),
             repair_layers: Vec::new(),
+            local_adjust_layers: Vec::new(),
             neutral_gray: 0.0,
             teeth_whiten: 0.0,
             relight_mode: RelightModeKind::default(),
@@ -1347,6 +1473,34 @@ impl EditParams {
             }
         }
         self.repair_layers.retain(|layer| !layer.is_empty());
+        self.local_adjust_layers.truncate(12);
+        for layer in self.local_adjust_layers.iter_mut() {
+            layer.opacity = layer.opacity.clamp(0.0, 1.0);
+            layer.feather_px = layer.feather_px.min(64);
+            layer.linear.x1 = layer.linear.x1.clamp(0.0, 1.0);
+            layer.linear.y1 = layer.linear.y1.clamp(0.0, 1.0);
+            layer.linear.x2 = layer.linear.x2.clamp(0.0, 1.0);
+            layer.linear.y2 = layer.linear.y2.clamp(0.0, 1.0);
+            layer.radial.cx = layer.radial.cx.clamp(0.0, 1.0);
+            layer.radial.cy = layer.radial.cy.clamp(0.0, 1.0);
+            layer.radial.rx = layer.radial.rx.clamp(0.01, 2.0);
+            layer.radial.ry = layer.radial.ry.clamp(0.01, 2.0);
+            layer.radial.rotation = layer.radial.rotation.clamp(-3.15, 3.15);
+            layer.strokes.truncate(64);
+            for stroke in layer.strokes.iter_mut() {
+                stroke.radius = stroke.radius.clamp(0.002, 0.5);
+                stroke.points.truncate(4000);
+                stroke
+                    .points
+                    .retain(|point| point.x.is_finite() && point.y.is_finite());
+                for point in stroke.points.iter_mut() {
+                    point.x = point.x.clamp(0.0, 1.0);
+                    point.y = point.y.clamp(0.0, 1.0);
+                }
+            }
+            layer.strokes.retain(|stroke| !stroke.points.is_empty());
+        }
+        self.local_adjust_layers.retain(|layer| !layer.is_empty());
         self.repair_points
             .retain(|point| point.x.is_finite() && point.y.is_finite());
         self.repair_points.truncate(200);
@@ -1426,6 +1580,7 @@ impl EditParams {
                 .all(|entry| !entry.enabled || !entry.is_active())
             && !clamped.background.is_active()
             && clamped.repair_layers.iter().all(|layer| !layer.is_active())
+            && !clamped.has_local_adjust()
             && clamped.hsl.is_neutral()
             && clamped.curves.is_neutral()
             && clamped.lut.is_none()
@@ -1486,6 +1641,13 @@ impl EditParams {
     }
 
     /// 是否存在需要执行的 AI 修复图层。
+    /// 阶段 5：是否存在需要执行的局部调色图层。
+    pub fn has_local_adjust(&self) -> bool {
+        self.local_adjust_layers
+            .iter()
+            .any(|layer| layer.enabled && !layer.is_empty())
+    }
+
     pub fn has_repair(&self) -> bool {
         self.repair_layers.iter().any(|layer| layer.is_active())
     }

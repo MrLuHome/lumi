@@ -128,6 +128,9 @@ pub struct RenderResult {
     /// 阶段 3：补光执行明细（模式/强度/高光保护像素数）。
     #[serde(default)]
     pub relight: Option<crate::ai_engine::retouch::relight::RelightReport>,
+    /// 阶段 5：局部调色图层执行明细。
+    #[serde(default)]
+    pub local_adjust: Vec<crate::ai_engine::local_adjust::layers::LocalAdjustLayerReport>,
     /// 阶段 4：天空替换执行明细（真实执行方式/降级原因）。
     #[serde(default)]
     pub sky: Option<crate::ai_engine::sky::SkyReport>,
@@ -265,6 +268,7 @@ pub async fn render_preview(
             mask: report.mask,
             repair: report.repair,
             relight: report.relight,
+            local_adjust: report.local_adjust,
             sky: report.sky,
             qc: report.qc,
             warnings: report.warnings,
@@ -408,6 +412,7 @@ mod tests {
             mask: None,
             repair: Vec::new(),
             relight: None,
+            local_adjust: Vec::new(),
             sky: None,
             qc: None,
             warnings: Vec::new(),

@@ -187,6 +187,17 @@ export interface SkyReport {
   notes: string[];
 }
 
+/** 与 Rust `LocalAdjustLayerReport` 对应：阶段 5 局部调色图层的真实执行结果。 */
+export interface LocalAdjustLayerReport {
+  layerId: number;
+  kind: string;
+  appliedPixels: number;
+  meanAbsDelta: number;
+  maxDelta: number;
+  elapsedMs: number;
+  skippedReason?: string | null;
+}
+
 export interface RenderResult {
   requestId: number;
   previewUrl: string;
@@ -208,6 +219,8 @@ export interface RenderResult {
   relight?: RelightReport | null;
   /** 阶段 4：天空替换执行明细；未启用时为 null。 */
   sky?: SkyReport | null;
+  /** 阶段 5：局部调色图层执行明细。 */
+  localAdjust?: LocalAdjustLayerReport[];
   /** 阶段 E：统一质量报告（结构指标 + 视觉代理指标）。美肤未执行时为 null（未评估）。 */
   qc?: QcReport | null;
   warnings: string[];
