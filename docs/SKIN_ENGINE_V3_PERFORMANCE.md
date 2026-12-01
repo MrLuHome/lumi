@@ -1,104 +1,122 @@
 # Skin Engine V3.0 性能与内存报告
 
-> 本报告的数据来自 `src-tauri/tests/skin_v3_perf.rs`（可复跑）。
-> **注意：所有数字是 debug 构建（未优化）在 macOS / 16GB 机器上测的。**
-> debug 下 f32 数值代码通常比 release 慢 3–10 倍；本文给出的 release 值只能作为待验证猜测，
-> 不得当作已验证数据（任务书要求「不得编造数据」）。
+> 数据来源：`src-tauri/tests/skin_v3_perf.rs`（可复跑，任务书阶段 5）。
+> 除非特别标注，本文数字均为 **release 构建实测**（`cargo test --release`），
+> 机器：macOS / Apple Silicon / 16GB RAM。debug 数字仅用于相对比较与回归。
+> 本文不含任何估算当实测的表述：估算值只出现在「内存口径公式」与优化建议里，且明确标注。
 
-## 1. 测试环境
+## 1. 测试环境与口径
 
-- 机器：macOS，16GB RAM（swap 曾接近打满，测试期间无其他重负载）。
-- 构建：`cargo test`（debug，未 `--release`）。
-- 素材：`src-tauri/tests/fixtures/v2_preview/` 的 1600px 真实照片预览；
-  更高分辨率由 `fit_within` 从原始 40MP 图解码后缩放得到。
-- 计时方式：`std::time::Instant` 包住 `render_with_report` / `run_skin_retouch`；
-  `reus_read`/内存为**估算**（按缓冲区字节数累加，不含分配器开销与图片解码副本）。
+- 构建：`cargo test --release`（优化开启）。
+- 计时：`std::time::Instant` 包住 `render_with_report` / `run_skin_retouch`；
+  每个分辨率只跑一次，含首次懒加载（模型读取）与分配器抖动，绝对误差约 ±10%。
+- 素材：`src-tauri/tests/fixtures/v2_preview/` 的 1600px 真实照片；
+  3200/4243 由同一张图 `resize` 放大（模拟导出分辨率）。
+- 高分辨率：`test-assets/skin-v3/real/acne-side-02-sedef94.jpg`（8160×6120，49.9MP，
+  Wikimedia Commons，许可见 [IMAGE_SOURCES](SKIN_ENGINE_V3_IMAGE_SOURCES.md)），
+  用 `fit_within` 缩到 24.7MP（5739×4304）与 38.9MP（7200×5400）。
+- 内存：峰值 RSS 用 `/usr/bin/time -l` 测**整个测试进程**；引擎缓冲用
+  `bytes ≈ 66 × ROI 像素` 的保守公式估算（不含全图副本、PNG 编解码与分配器开销）。
 
-## 2. 全链路耗时（含检测 + 蒙版 + 磨皮）
+## 2. 全链路耗时（release）
 
 | 分辨率 | 像素 | detect(ms) | render(ms) | meanΔRGB |
 |---|---|---|---|---|
-| 1600×1067 | 1.7MP | 1544 | 219 | 0.0118 |
-| 3200×2134 | 6.8MP | 2329 | 874 | 0.0086 |
-| 4243×2830 | 12.0MP | 3151 | 1584 | 0.0084 |
+| 1600×1067 | 1.7MP | 62 | 16 | 0.0118 |
+| 3200×2134 | 6.8MP | 81 | 63 | 0.0086 |
+| 4243×2830 | 12.0MP | 107 | 108 | 0.0084 |
 
-detect = `FaceEngine` 初始化 + YuNet 检测（一次性；实际产品会复用引擎）；
+detect = `FaceEngine` 初始化 + YuNet 检测（产品内引擎复用，此值为一次性冷启动成本）；
 render = `render_with_report`（蒙版构建 + 磨皮 + 合成全图）。
+→ **release 下 12MP 全链 ~215ms**，前端拖动滑杆场景（1600px 预览）~80ms 量级可接受。
 
-## 3. 磨皮引擎耗时分解
+## 3. 磨皮引擎耗时分解（release）
 
-| 分辨率 | ROI(px) | 蒙版构建(ms) | 磨皮引擎(ms) | 引擎误差率 | est.RSS(MB) | keep1 | recovered(px) |
-|---|---|---|---|---|---|---|---|
-| 1600×1067 | 133×224 = 29,792 | 3481 | 208 | 0.713 | 2 | 0.713 | 525 |
-| 3200×2134 | 265×449 = 118,985 | 2062 | 813 | 0.740 | 7 | 0.740 | 1345 |
-| 4243×2830 | 352×595 = 209,440 | 2241 | 1442 | 0.746 | 13 | 0.746 | 838 |
+| 分辨率 | ROI(px) | 蒙版构建(ms) | 磨皮引擎(ms) | 引擎 at 1px | keep1 | recovered(px) |
+|---|---|---|---|---|---|---|
+| 1600×1067 | 133×224 = 29,792 | 217 | 13 | 0.44 µs/px | 0.713 | 525 |
+| 3200×2134 | 265×449 = 118,985 | 61 | 52 | 0.44 µs/px | 0.740 | 1345 |
+| 4243×2830 | 352×595 = 209,440 | 72 | 97 | 0.46 µs/px | 0.746 | 838 |
+| 5739×4304 (24.7MP) | 1413×2041 = 2,883,933 | 487 | 1552 | **0.54 µs/px** | 0.670 | 0 |
+| 7200×5400 (38.9MP) | 1773×2563 = 4,544,199 | 451 | 2416 | **0.53 µs/px** | 0.668 | 0 |
 
-（`蒙版构建` 包含 6 类分割推理 + 蒙版融合；`磨皮引擎` 是 `run_skin_retouch`，
-包含频率分离、双边网格、自适应、质量门、融合）
+（`蒙版构建` = 6 类分割推理 + 蒙版融合；`磨皮引擎` = `run_skin_retouch`：
+频率分离 + 双边网格 + 自适应 + 质量门 + 融合。1600px 首次蒙版构建含模型冷启动 217ms，
+后续同分辨率 ~60–70ms。）
 
 结论：
 
-1. 磨皮引擎随 ROI 像素近似线性：**≈7 µs/像素（debug）**。
-2. 蒙版构建是主要成本（2.9–4.8 s @debug），且**不随分辨率线性增长**——
-   分割固定把脸缩放到 256×256 推理，耗时接近常数，加上 OE 缓存未命中时的 ROI 解析。
-3. 引擎内部最重的是双边网格（多尺度 splat/blur/slice），频率分离次之；
-   自适应与质量门只增加约 5–10%（同一数量级内）。
-4. `recovered` 1600px 525px、3200px 1345px、4243px 838px：正常档也会触发少量局部纹理
-   恢复（阶段 3 质量门），说明质量门在正常工作，不是只在极端参数下生效。
-   但触发量随分辨率不是单调的（阈值按 1600px 口径标定，见 §5 风险）。
+1. 磨皮引擎随 ROI 像素近似线性：**≈0.44–0.54 µs/像素（release）**，
+   高分辨率略慢（缓存未命中增加），不是超线性。
+2. 小分辨率（≤12MP）时**蒙版构建占大头**；高分辨率时引擎成本与蒙版成本同量级，
+   24MP 约 2.0s、40MP 约 2.9s（蒙版 + 引擎合计），可接受但不轻。
+3. 24/40MP 的 `recovered=0`：质量门没有触发局部恢复（大 ROI 下模型更「平滑」，
+   纹理损失比在 0.25–0.55 区间外），与 12MP 的 838px 不同——见 §5 一致性风险。
+4. debug vs release：引擎约 **15×**（debug 12MP 1442ms vs release 97ms），
+   分割推理约 **30×**（2241ms vs 72ms）。release 是唯一应引用的性能口径。
 
 ## 4. 内存
 
-- 估算口径（引擎内，按 ROI 像素）：
-  `orig_rgb 12B + rgb 12B + luma 4B + alpha 4B + protect 4B + process_w 4B + atten 4B + recovery 4B ≈ 48B/ROI像素`，
-  再加频率分离的 padded planes（`pad=(radius*2+4).min(40)`，约 3×(ROI+2pad) × 4B）
-  与引导滤波临时缓冲，实测口径取 **≈66 B/ROI像素**。
-- 1600 → 2MB；3200 → 7MB；4243 → 13MB。
-- 另有大头：全图 `Image16` 的 RGBA u16 副本（12MP = 96MB，40MP = 320MB）与
-  PNG 编解码缓冲；这些属于 pipeline 既有成本，不计入本引擎新增。
+- 引擎新增缓冲（按 ROI 像素估算，保守口径 **≈66 B/ROI像素**）：
+  `orig_rgb 12B + rgb 12B + luma 4B + alpha 4B + protect 4B + process_w 4B + atten 4B + recovery 4B ≈ 48B`
+  再加频率分离 padded planes（`pad=(radius*2+4).min(40)`）与引导滤波临时的 ~18B。
+  → 1600px ROI：**2MB**；3200px：**7MB**；12MP：**13MB**；
+  24.7MP：**182MB**；38.9MP：**286MB**（单脸）。
+- **实测峰值 RSS：3,476,652,032 B ≈ 3.24GB**（`/usr/bin/time -l` 跑 24MP+40MP 测试进程）。
+  组成：50MP JPEG 解码后的 RGBA16 全图 400MB + 缩放副本 + 每个分辨率各一份
+  `image.clone()` 输出 + 蒙版/引擎缓冲 + 测试进程本身。**这是上限式测量**（同进程连跑两次、
+  保留 50MP 原图），真实应用单图导出预计显著低于此值，但 16GB 机器上做 40MP 导出
+  仍应避免同时保留多份全图副本。
+- 产品层既有成本（不计入本引擎）：全图 `Image16` RGBA16（12MP 96MB / 40MP 320MB）、
+  PNG 编码缓冲、撤销快照。
 
-### 24MP / 40MP 外推（**未实测，仅估算**）
+## 5. 已知一致性与风险（如实记录，未解决）
 
-| 分辨率 | 预期 ROI | 引擎(debug 外推) | 引擎(RSS 外推) |
-|---|---|---|---|
-| 24MP (6000×4000) | ≈498×841 = 419k px | ≈4.2 s | ≈28 MB |
-| 40MP (7728×5152) | ≈641×1083 = 694k px | ≈7.0 s | ≈46 MB |
+1. **自适应/质量门的绝对阈值按 1600px 口径标定**（`adaptive.rs` 的
+   `texture_low=0.008/texture_high=0.045`、`quality_gate.rs` 的 `min_texture=0.010`、
+   `report.rs` 的 risk 标定常数 0.86/0.42）。高分辨率 ROI 更大、皮肤细节更细，
+   同一阈值会偏严/偏松。**实测证据**：public keep1 随分辨率
+   0.713→0.740→0.746（1600→12MP）但在 24.7/38.9MP 跌到 0.670/0.668，
+   说明高分辨率下相对处理量变了。**当前未做分辨率归一化。**
+2. **预览/导出分辨率一致性**：预览 1600（`PREVIEW_MAX_EDGE=1800` 内）与导出
+   3200/12MP 的 keep 差 0.013–0.033（可接受但非一致）；24/40MP 掉到 0.67 属于
+   1 的具体表现。真正一致需要把滤波尺度/阈值按「相对脸宽」归一化，本阶段未做。
+3. **取消及时性（已验证）**：release 12MP 完整运行 85ms；在第 20ms 取消后
+   **26ms 返回 `Cancelled`**（比完整运行早 69%），不继续占用 CPU/内存。
+   测试 `cancel_mid_engine_returns_early` 可复跑。长时间压测未做。
+4. **多脸 40MP 内存叠加**：当前逐脸串行处理，但每脸 Mask/ROI 缓冲在同一次 render 内
+   依次分配释放；理论峰值 ≈ 单脸级。未在真实多人 40MP 素材上实测（素材只覆盖单人）。
+5. **24/40MP recovered=0**：质量门在高分辨率下不触发（阈值问题，见 1），
+   需按 ROI 归一化后复核。
 
-风险：40MP 下若同时存在多张人脸，每脸一个 ROI 串行处理，内存峰值叠加
-（460/46 = 10 人脸 → ≈460MB 额外，需实测确认）；再加上全图副本，16GB 机器上
-多脸 40MP 可能触发 swap。**这是阶段 5 未完成项**。
+## 6. 优化建议（未实施，属后续工作）
 
-## 5. 已知一致性与风险（如实记录）
-
-1. **自适应/质量门的绝对阈值按 1600px 口径标定**（`texture_low=0.008`、
-   `texture_high=0.045`、`min_texture=0.010`、`risk` 标定常数 0.86/0.42 等）。
-   24/40MP 时 ROI 更大、皮肤细节更细，同一阈值会偏严；应在阶段 5 用
-   「相对 ROI 尺寸归一化」重标（或按分辨率缩放阈值）。**当前未处理。**
-2. **预览/导出分辨率一致性**：阶段 1 已把引导滤波半径上限 3..96、sigma_s 缩放上限 9.0、
-   even 半径上限 160 放宽，1600→3200→4243 的 keep1 为 0.729→0.759→0.767
-   （差 0.038，在可接受范围但非完全一致）。根因是双边网格尺度由 ROI 像素决定，
-   而 ROI 内「毛孔尺度」不随分辨率同步——仍需 release 下用真实人像复核。
-3. **release 未测**：所有数字需在 `cargo build --release` 后重测；按经验 debug→release
-   可快 3–10 倍，但本项目未验证，故不发布猜测值。
-4. **取消**：网格与自适应均按行检查 `cancel`；实测取消后会在当前网格层返回错误，
-   不继续占用 CPU（未做长时间压测）。
-
-## 6. 优化建议（未实施，供阶段 5）
-
-1. 复用分割结果：相邻参数调整（只改强度/三档）时蒙版不变，可缓存 per-(image id, geometry)
-   的 `Parsing`/`SkinMask`（现有 `perception::cache` 已能命中，但 pipeline 仍在每次
-   render 重建蒙版——需把缓存键扩到 pipeline 层）。
-2. 多脸并行或 ROI 批处理（当前逐脸串行；40MP 多脸是内存峰值来源）。
-3. 引擎内缓冲池（rgb/planes/luma/atten/recovery）复用，减少 40MP 下的分配抖动。
-4. 双边网格在「下采样后的 guide + 上采样结果」上跑（当前已有 0.5× 引导，可再评估）。
-5. 24/40MP 的阈值按 ROI 尺寸归一化，并在 release 下建性能基线（CI 门禁）。
+1. **蒙版缓存到 pipeline 层**：相邻参数调整（只改强度/三档）时分割结果不变，
+   现有 `perception::cache` 已能命中解析层，但 `pipeline` 每次 render 仍重建 `SkinMask`；
+   把缓存键扩到 pipeline 可省 60–490ms/帧。
+2. **引擎缓冲复用**：rgb/planes/luma/atten/recovery 按 ROI 尺寸做池化，减少高分辨率分配抖动。
+3. **阈值分辨率归一化**：`texture_low/high`、`min_texture`、risk 常数改为按
+   `ROI 宽度/脸宽` 缩放，或统一在归一化分辨率上判定后再映射回像素。
+4. 多脸并行或 ROI 批处理（当前串行；40MP 多脸是内存峰值来源）。
+5. 在 CI 上用 release 跑 `perf_engine_stage_breakdown` 建基线，防性能回退。
 
 ## 7. 复跑命令
 
 ```bash
 cd src-tauri
+
+# debug（快速回归，看相对变化）
 cargo test --test skin_v3_perf -- --nocapture --test-threads=1
+
+# release（本文口径：1600/3200/12MP 全链 + 引擎分解 + 取消）
+cargo test --release --test skin_v3_perf -- --nocapture --test-threads=1
+
+# 24MP / 40MP 实测（解码 50MP 素材，内存峰值约 3.2GB，单独跑）
+cargo test --release --test skin_v3_perf -- --ignored --nocapture --test-threads=1
+
+# 峰值 RSS（对上一条的测试进程）
+BIN=$(ls -t target/release/deps/skin_v3_perf-* | grep -v '\.d$' | head -1)
+/usr/bin/time -l "$BIN" perf_high_resolution --ignored --nocapture --test-threads=1
 ```
 
-> 该测试会在 debug 下跑 3 个分辨率（12MP 需从原图解码），总耗时约 1–2 分钟；
-> 若只想看引擎分解，单独跑 `perf_engine_stage_breakdown`。
+> 24/40MP 测试依赖 `test-assets/skin-v3/real/`（gitignore）；素材缺失会自动跳过。
