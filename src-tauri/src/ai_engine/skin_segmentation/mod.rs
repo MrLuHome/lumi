@@ -11,6 +11,14 @@
 pub mod model;
 pub mod onnx;
 
+/// 皮肤语义分割模型是否真的可用。
+///
+/// 引擎层（`segmentation::engine`）用它区分「语义解析」与「几何近似兜底」，
+/// 避免降级路径被悄悄当成 AI 结果展示。
+pub fn model_available() -> bool {
+    onnx::load().is_some()
+}
+
 use image::Rgba;
 
 use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};

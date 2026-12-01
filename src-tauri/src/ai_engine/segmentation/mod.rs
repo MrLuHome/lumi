@@ -6,6 +6,7 @@
 
 pub mod alpha;
 pub mod cache;
+pub mod engine;
 pub mod hair;
 pub mod inference;
 pub mod manual;
