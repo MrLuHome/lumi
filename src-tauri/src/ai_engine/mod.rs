@@ -6,6 +6,7 @@ pub mod body;
 pub mod face_frame;
 pub mod inference;
 pub mod inpaint;
+pub mod local_adjust;
 pub mod mask;
 pub mod model_registry;
 pub mod perception;
