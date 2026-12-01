@@ -40,6 +40,14 @@ pub enum InpaintDegrade {
 }
 
 impl InpaintDegrade {
+    /// 稳定的机器可读 ID（写入报告/前端提示，不随文案变化）。
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::ModelUnavailable => "modelUnavailable",
+            Self::NoValidSource => "noValidSource",
+        }
+    }
+
     pub fn message(&self) -> &'static str {
         match self {
             Self::ModelUnavailable => "本地修复模型未安装或未通过许可核验，已使用传统补丁合成",

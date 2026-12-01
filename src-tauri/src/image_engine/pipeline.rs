@@ -3,6 +3,7 @@ use std::time::Instant;
 use crate::ai_engine::background::{apply_background, BackgroundReport};
 use crate::ai_engine::body::{self, BodyReport, SubjectMasks};
 use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};
+use crate::ai_engine::repair::{apply_repair_layers, RepairLayerReport};
 use crate::ai_engine::retouch::{apply_face_retouch, FaceRetouchReport};
 use crate::ai_engine::segmentation;
 use crate::ai_engine::skin_segmentation::{apply_ownership, build_skin_mask, SkinMask};
@@ -68,6 +69,9 @@ pub struct PipelineReport {
     pub background: Option<BackgroundReport>,
     pub mask: Option<MaskReport>,
     pub warnings: Vec<String>,
+    /// 阶段 2：AI 修复图层执行明细（去路人/祛纹身/去胡渣/消除穿帮）。
+    #[serde(default)]
+    pub repair: Vec<RepairLayerReport>,
     /// 阶段 E：统一质量报告（结构指标 + 视觉质量代理指标，口径见
     /// `image_engine::qc`）。美肤未执行时为 `None`，表示"未评估"而非"质量好"。
     #[serde(default)]
@@ -117,6 +121,39 @@ pub fn render_with_report(
     cancel.check()?;
 
     let mut output = image.clone();
+
+    // 阶段 2：AI 修复（去路人/祛纹身/去胡渣/消除穿帮）先于任何人物/背景处理，
+    // 后续蒙版与美化都基于修复后的像素计算。
+    if params.has_repair() {
+        progress.report(0.01, "AI 修复");
+        let started = Instant::now();
+        report.repair = apply_repair_layers(&mut output, &params.repair_layers, cancel)?;
+        let filled: u64 = report
+            .repair
+            .iter()
+            .map(|entry| entry.filled_px as u64)
+            .sum();
+        for entry in &report.repair {
+            if let Some(note) = &entry.note {
+                report
+                    .warnings
+                    .push(format!("修复图层 {}：{}", entry.layer_id, note));
+            }
+            if let Some(degraded) = entry.degraded {
+                report.warnings.push(format!(
+                    "修复图层 {} 已降级（{}）",
+                    entry.layer_id, degraded
+                ));
+            }
+        }
+        report.warnings.push(format!(
+            "AI 修复：{} 个图层，填充 {} 像素，耗时 {}ms",
+            report.repair.len(),
+            filled,
+            started.elapsed().as_millis()
+        ));
+        cancel.check()?;
+    }
 
     // 第五轮：手动人物蒙版 → 身材 → 背景。全部都只改变人物蒙版内/外的对应区域，
     // 没有相关参数时不会走到这里，旧像素路径保持不变。

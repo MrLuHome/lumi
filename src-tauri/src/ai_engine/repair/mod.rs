@@ -16,7 +16,9 @@ use crate::ai_engine::mask::MaskBuffer;
 use crate::error::{AppError, AppResult};
 use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
-use crate::image_engine::params::{MaskPoint, MaskStroke, RepairPoint};
+use crate::image_engine::params::{
+    MaskPoint, MaskStroke, RepairFeatureKind, RepairLayer, RepairMethodKind, RepairPoint,
+};
 
 /// 四项修复功能。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -259,6 +261,91 @@ pub fn selection_from_points(points: &[(f32, f32, f32)]) -> RepairSelection {
             .collect(),
         ..RepairSelection::default()
     }
+}
+
+/// 单个修复图层的执行报告（进入 PipelineReport，供 UI 展示真实状态）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairLayerReport {
+    pub layer_id: u64,
+    pub feature: &'static str,
+    pub method_used: Option<&'static str>,
+    pub filled_px: usize,
+    pub region_pixels: u64,
+    pub coverage: f32,
+    /// 降级原因（模型未接入 / 无可用示例纹理）。
+    pub degraded: Option<&'static str>,
+    /// 友好说明，例如降级信息或失败原因。
+    pub note: Option<String>,
+}
+
+/// 把 EditParams 中的修复图层逐个执行。返回每个图层的真实执行报告。
+///
+/// 空选区图层会被跳过（`clamped()` 已剔除）；执行失败的图层不中断整张图，
+/// 而是写入报告供 UI 提示（不让一次点选失败毁掉整张渲染）。
+pub fn apply_repair_layers(
+    image: &mut Image16,
+    layers: &[RepairLayer],
+    cancel: &CancelToken,
+) -> AppResult<Vec<RepairLayerReport>> {
+    let mut reports = Vec::new();
+    let width = image.width().max(1) as f32;
+    for layer in layers.iter().filter(|layer| layer.is_active()) {
+        cancel.check()?;
+        let selection = RepairSelection {
+            strokes: layer.strokes.clone(),
+            points: layer.points.clone(),
+            invert: layer.invert,
+        };
+        let feature = match layer.feature {
+            RepairFeatureKind::Passerby => RepairFeature::Passerby,
+            RepairFeatureKind::Tattoo => RepairFeature::Tattoo,
+            RepairFeatureKind::Beard => RepairFeature::Beard,
+            RepairFeatureKind::Object => RepairFeature::Object,
+        };
+        let method = match layer.method {
+            RepairMethodKind::Auto => InpaintMethod::Auto,
+            RepairMethodKind::Patch => InpaintMethod::Patch,
+            RepairMethodKind::Fill => InpaintMethod::Fill,
+        };
+        // 羽化半径跟随分辨率缩放（图层参数按 1600px 预览口径保存）。
+        let feather_px = if layer.feather_px == 0 {
+            0
+        } else {
+            ((layer.feather_px as f32 * width / 1600.0).round() as u32).max(1)
+        };
+        let request = RepairRequest {
+            feature,
+            selection: &selection,
+            method,
+            strength: layer.strength,
+            feather_px,
+        };
+        match repair(image, &request, cancel) {
+            Ok(outcome) => reports.push(RepairLayerReport {
+                layer_id: layer.id,
+                feature: feature.id(),
+                method_used: Some(outcome.quality.method_used),
+                filled_px: outcome.quality.filled_px,
+                region_pixels: outcome.region_pixels,
+                coverage: outcome.coverage,
+                degraded: outcome.quality.degraded.map(|degrade| degrade.id()),
+                note: None,
+            }),
+            Err(AppError::InvalidInput(message)) => reports.push(RepairLayerReport {
+                layer_id: layer.id,
+                feature: feature.id(),
+                method_used: None,
+                filled_px: 0,
+                region_pixels: 0,
+                coverage: 0.0,
+                degraded: None,
+                note: Some(message),
+            }),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(reports)
 }
 
 /// 便捷方法：单笔涂抹选区。

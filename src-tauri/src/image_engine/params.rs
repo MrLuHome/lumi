@@ -287,6 +287,114 @@ pub struct RepairPoint {
     pub radius: f32,
 }
 
+/// AI 修复功能（阶段 2）：去路人 / 祛纹身 / 去胡渣 / 消除穿帮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum RepairFeatureKind {
+    #[default]
+    Passerby,
+    Tattoo,
+    Beard,
+    Object,
+}
+
+impl RepairFeatureKind {
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Passerby => "passerby",
+            Self::Tattoo => "tattoo",
+            Self::Beard => "beard",
+            Self::Object => "object",
+        }
+    }
+}
+
+/// 修复方法（对应 Inpainting Engine 的真实方法）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum RepairMethodKind {
+    #[default]
+    Auto,
+    Patch,
+    Fill,
+}
+
+impl RepairMethodKind {
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Patch => "patch",
+            Self::Fill => "fill",
+        }
+    }
+}
+
+/// 一个可撤销、可再编辑、可随项目保存的修复图层。
+///
+/// 选区坐标按图像归一化保存，预览与导出在各自分辨率重建蒙版，结果一致。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairLayer {
+    /// 图层 ID（前端生成，用于撤销/重做定位）。
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
+    pub feature: RepairFeatureKind,
+    #[serde(default)]
+    pub method: RepairMethodKind,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 画笔/橡皮笔触。
+    #[serde(default)]
+    pub strokes: Vec<MaskStroke>,
+    /// 点选修复点。
+    #[serde(default)]
+    pub points: Vec<RepairPoint>,
+    /// 反选。
+    #[serde(default)]
+    pub invert: bool,
+    /// 修复强度 0..1。
+    #[serde(default = "default_repair_strength")]
+    pub strength: f32,
+    /// 羽化半径（预览分辨率像素，导出时按分辨率缩放）。
+    #[serde(default = "default_repair_feather")]
+    pub feather_px: u32,
+}
+
+fn default_repair_strength() -> f32 {
+    1.0
+}
+
+fn default_repair_feather() -> u32 {
+    2
+}
+
+impl Default for RepairLayer {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            feature: RepairFeatureKind::default(),
+            method: RepairMethodKind::default(),
+            enabled: true,
+            strokes: Vec::new(),
+            points: Vec::new(),
+            invert: false,
+            strength: default_repair_strength(),
+            feather_px: default_repair_feather(),
+        }
+    }
+}
+
+impl RepairLayer {
+    pub fn is_empty(&self) -> bool {
+        self.strokes.iter().all(|stroke| stroke.points.is_empty()) && self.points.is_empty()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.enabled && !self.is_empty()
+    }
+}
+
 /// 脸型塑形。全部 -100..100，0 表示不变；正值按字段语义放大，负值反向。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -916,6 +1024,9 @@ pub struct EditParams {
     pub manual_mask: ManualMask,
     /// 手动点选的局部修复点（可撤销、可再编辑）。
     pub repair_points: Vec<RepairPoint>,
+    /// 阶段 2：AI 修复图层（去路人/祛纹身/去胡渣/消除穿帮），可撤销、可随项目保存。
+    #[serde(default)]
+    pub repair_layers: Vec<RepairLayer>,
     pub hsl: HslParams,
     pub curves: CurveSet,
     pub lut: Option<LutSettings>,
@@ -949,6 +1060,7 @@ impl Default for EditParams {
             background: BackgroundParams::default(),
             manual_mask: ManualMask::default(),
             repair_points: Vec::new(),
+            repair_layers: Vec::new(),
             hsl: HslParams::default(),
             curves: CurveSet::default(),
             lut: None,
@@ -1025,6 +1137,35 @@ impl EditParams {
         self.manual_mask
             .strokes
             .retain(|stroke| !stroke.points.is_empty());
+        self.repair_layers.truncate(8);
+        for layer in self.repair_layers.iter_mut() {
+            layer.strength = layer.strength.clamp(0.0, 1.0);
+            layer.feather_px = layer.feather_px.min(32);
+            layer.strokes.retain(|stroke| !stroke.points.is_empty());
+            layer.strokes.truncate(64);
+            for stroke in layer.strokes.iter_mut() {
+                stroke.radius = stroke.radius.clamp(0.002, 0.5);
+                stroke.points.truncate(4000);
+                stroke
+                    .points
+                    .retain(|point| point.x.is_finite() && point.y.is_finite());
+                for point in stroke.points.iter_mut() {
+                    point.x = point.x.clamp(0.0, 1.0);
+                    point.y = point.y.clamp(0.0, 1.0);
+                }
+            }
+            layer.strokes.retain(|stroke| !stroke.points.is_empty());
+            layer
+                .points
+                .retain(|point| point.x.is_finite() && point.y.is_finite());
+            layer.points.truncate(200);
+            for point in layer.points.iter_mut() {
+                point.x = point.x.clamp(0.0, 1.0);
+                point.y = point.y.clamp(0.0, 1.0);
+                point.radius = point.radius.clamp(0.004, 0.25);
+            }
+        }
+        self.repair_layers.retain(|layer| !layer.is_empty());
         self.repair_points
             .retain(|point| point.x.is_finite() && point.y.is_finite());
         self.repair_points.truncate(200);
@@ -1099,6 +1240,7 @@ impl EditParams {
                 .iter()
                 .all(|entry| !entry.enabled || !entry.is_active())
             && !clamped.background.is_active()
+            && clamped.repair_layers.iter().all(|layer| !layer.is_active())
             && clamped.hsl.is_neutral()
             && clamped.curves.is_neutral()
             && clamped.lut.is_none()
@@ -1156,6 +1298,11 @@ impl EditParams {
 
     pub fn has_background(&self) -> bool {
         self.background.is_active()
+    }
+
+    /// 是否存在需要执行的 AI 修复图层。
+    pub fn has_repair(&self) -> bool {
+        self.repair_layers.iter().any(|layer| layer.is_active())
     }
 
     pub fn body_match(&self, subject_id: &str) -> Option<&BodyAdjust> {
