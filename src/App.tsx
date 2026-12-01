@@ -14,6 +14,7 @@ import { AiPortraitPanel } from "./components/AiPortraitPanel";
 import { ModelHubPanel } from "./components/ModelHubPanel";
 import { OneClickPanel } from "./components/slim/OneClickPanel";
 import { ManualPanel } from "./components/slim/ManualPanel";
+import { RepairPanel } from "./components/slim/RepairPanel";
 import { StatusBar } from "./components/StatusBar";
 import { Toast } from "./components/ui/Toast";
 import { LEGACY_PANELS_ENABLED } from "./components/slim/featureFlags";
@@ -628,6 +629,8 @@ export default function App() {
             {!showLegacy ? (
               slimEntry === "oneclick" ? (
                 <OneClickPanel photo={photo} />
+              ) : slimEntry === "repair" ? (
+                <RepairPanel photo={photo} />
               ) : (
                 <ManualPanel photo={photo} />
               )

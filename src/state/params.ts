@@ -486,6 +486,38 @@ export interface RepairPoint {
   radius: number;
 }
 
+/** AI 修复功能（阶段 2）：去路人 / 祛纹身 / 去胡渣 / 消除穿帮。 */
+export type RepairFeatureKind = "passerby" | "tattoo" | "beard" | "object";
+
+/** 修复方法（与后端 Inpainting Engine 的真实方法一一对应）。 */
+export type RepairMethodKind = "auto" | "patch" | "fill";
+
+export const REPAIR_FEATURES: { key: RepairFeatureKind; label: string; hint: string }[] = [
+  { key: "passerby", label: "去路人", hint: "涂抹画面里的路人或杂物，用周边纹理补回" },
+  { key: "tattoo", label: "祛纹身", hint: "涂抹皮肤上的纹身图案，按周围皮肤纹理重建" },
+  { key: "beard", label: "去胡渣", hint: "涂抹胡渣区域，按周围皮肤纹理重建" },
+  { key: "object", label: "消除穿帮", hint: "涂抹穿帮物体（电线、垃圾桶、标志牌等）" },
+];
+
+/**
+ * 一个可撤销、可再编辑、可随项目保存的修复图层。
+ * 坐标全部按图像归一化保存，预览与导出在各自分辨率重建同一选区。
+ */
+export interface RepairLayer {
+  /** 图层 ID（前端生成，用于定位与撤销）。 */
+  id: number;
+  feature: RepairFeatureKind;
+  method: RepairMethodKind;
+  enabled: boolean;
+  strokes: MaskStroke[];
+  points: RepairPoint[];
+  invert: boolean;
+  /** 修复强度 0..1。 */
+  strength: number;
+  /** 羽化半径（按 1600px 预览口径保存，导出时随分辨率缩放）。 */
+  featherPx: number;
+}
+
 export interface EditParams {
   exposure: number;
   contrast: number;
@@ -514,6 +546,8 @@ export interface EditParams {
   background: BackgroundParams;
   manualMask: ManualMask;
   repairPoints: RepairPoint[];
+  /** 阶段 2：AI 修复图层（去路人/祛纹身/去胡渣/消除穿帮）。 */
+  repairLayers: RepairLayer[];
   hsl: HslParams;
   curves: CurveSet;
   lut: LutSettings | null;
@@ -702,6 +736,7 @@ export function defaultParams(): EditParams {
     background: defaultBackground(),
     manualMask: defaultManualMask(),
     repairPoints: [],
+    repairLayers: [],
     hsl: neutralHsl(),
     curves: emptyCurves(),
     lut: null,
@@ -1054,6 +1089,52 @@ export function clampParams(input: EditParams): EditParams {
       y: clampValue(point.y, 0, 1),
       radius: clampValue(point.radius, 0.004, 0.25),
     }));
+  const repairFeatures: RepairFeatureKind[] = ["passerby", "tattoo", "beard", "object"];
+  const repairMethods: RepairMethodKind[] = ["auto", "patch", "fill"];
+  const repairLayers = Array.isArray(source.repairLayers) ? source.repairLayers : [];
+  next.repairLayers = repairLayers
+    .slice(0, 8)
+    .map((layer, index) => {
+      const layerStrokes = Array.isArray(layer?.strokes) ? layer.strokes : [];
+      const strokes = layerStrokes
+        .slice(0, 64)
+        .map((stroke) => ({
+          erase: stroke?.erase === true,
+          radius: clampValue(stroke?.radius, 0.002, 0.5),
+          points: (Array.isArray(stroke?.points) ? stroke.points : [])
+            .slice(0, 4000)
+            .filter((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y))
+            .map((point) => ({ x: clampValue(point.x, 0, 1), y: clampValue(point.y, 0, 1) })),
+        }))
+        .filter((stroke) => stroke.points.length > 0);
+      const layerPoints = (Array.isArray(layer?.points) ? layer.points : [])
+        .slice(0, 200)
+        .filter((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y))
+        .map((point) => ({
+          x: clampValue(point.x, 0, 1),
+          y: clampValue(point.y, 0, 1),
+          radius: clampValue(point.radius, 0.004, 0.25),
+        }));
+      const feature = repairFeatures.includes(layer?.feature as RepairFeatureKind)
+        ? (layer?.feature as RepairFeatureKind)
+        : "passerby";
+      const method = repairMethods.includes(layer?.method as RepairMethodKind)
+        ? (layer?.method as RepairMethodKind)
+        : "auto";
+      return {
+        id: Number.isFinite(layer?.id) ? Math.max(0, Math.round(layer.id as number)) : index,
+        feature,
+        method,
+        enabled: layer?.enabled !== false,
+        strokes,
+        points: layerPoints,
+        invert: layer?.invert === true,
+        strength: clampValue(layer?.strength, 0, 1),
+        featherPx: Math.max(0, Math.min(32, Math.round(clampValue(layer?.featherPx, 0, 32)))),
+      };
+    })
+    .filter((layer) => layer.strokes.length > 0 || layer.points.length > 0);
+
   const hsl = source.hsl as Partial<HslParams> | undefined;
   for (const channel of HSL_CHANNELS) {
     const value = hsl?.[channel.key];

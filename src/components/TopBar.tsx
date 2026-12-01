@@ -1,6 +1,7 @@
 import {
   Columns2,
   Download,
+  Eraser,
   FolderOpen,
   Hand,
   Redo2,
@@ -164,6 +165,15 @@ export function TopBar({
         >
           <Hand size={13} />
           手动调整
+        </button>
+        <button
+          type="button"
+          className={`slim-switch-btn ${!legacyWorkspace && entry === "repair" ? "is-active" : ""}`}
+          aria-pressed={!legacyWorkspace && entry === "repair"}
+          onClick={() => onEntry("repair")}
+        >
+          <Eraser size={13} />
+          AI 修复
         </button>
       </nav>
 

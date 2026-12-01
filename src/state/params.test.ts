@@ -37,6 +37,7 @@ describe("参数定义", () => {
         "background",
         "manualMask",
         "repairPoints",
+        "repairLayers",
         "skinSmooth",
       ].includes(key),
   );

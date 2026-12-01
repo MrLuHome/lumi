@@ -114,6 +114,7 @@ pub fn run() {
             commands::render::render_preview,
             commands::render::cancel_render,
             commands::render::export_image,
+            commands::repair::repair_capabilities,
             commands::project::save_project,
             commands::project::set_unsaved_changes,
             commands::project::apply_project_changeset,

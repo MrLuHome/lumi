@@ -46,6 +46,7 @@ import type {
   RawPreviewResult,
   RawInfo,
   RenderProgress,
+  RepairCapability,
   RenderResult,
   ReshapeCapability,
   RetouchMode,
@@ -92,6 +93,12 @@ export async function renderPreview(
     maxEdge: maxEdge ?? null,
     rawParams: rawParams ?? null,
   });
+}
+
+/** AI 修复四项功能的真实能力表（自动检测是否可用、方法、降级原因）。 */
+export async function repairCapabilities(): Promise<RepairCapability[]> {
+  if (!isDesktopRuntime()) return [];
+  return invoke<RepairCapability[]>("repair_capabilities");
 }
 
 export async function cancelRender(requestId: number): Promise<void> {

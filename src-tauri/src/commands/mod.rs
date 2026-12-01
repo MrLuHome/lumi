@@ -13,6 +13,7 @@ pub mod preset;
 pub mod project;
 pub mod raw;
 pub mod render;
+pub mod repair;
 pub mod reshape;
 pub mod segmentation;
 pub mod shape_plan;

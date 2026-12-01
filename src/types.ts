@@ -34,6 +34,9 @@ export type {
   MaskStroke,
   ParamDefinition,
   ParamGroup,
+  RepairFeatureKind,
+  RepairLayer,
+  RepairMethodKind,
   RepairPoint,
   SubjectMaskParams,
   SubjectMaskStroke,
@@ -129,6 +132,32 @@ export interface QcReport {
   knownLimits: string[];
 }
 
+/** 与 Rust `RepairFeatureCapability` 对应：单个修复功能的真实能力声明。 */
+export interface RepairCapability {
+  feature: RepairFeatureKind;
+  label: string;
+  /** 自动检测是否可用（当前后端一律 false，不伪造）。 */
+  autoDetect: boolean;
+  manualSelection: boolean;
+  methods: string[];
+  /** 自动检测不可用时的真实原因。 */
+  autoReason: string | null;
+  notes: string[];
+}
+
+/** 与 Rust `RepairLayerReport` 对应：单个 AI 修复图层的真实执行结果。 */
+export interface RepairLayerReport {
+  layerId: number;
+  feature: string;
+  methodUsed: string | null;
+  filledPx: number;
+  regionPixels: number;
+  coverage: number;
+  /** 降级原因（modelUnavailable / noValidSource）。 */
+  degraded: string | null;
+  note: string | null;
+}
+
 /** 与 Rust `RenderResult` 对应。 */
 export interface RenderResult {
   requestId: number;
@@ -145,6 +174,8 @@ export interface RenderResult {
   background: BackgroundReport | null;
   /** 第五轮手动蒙版报告。 */
   mask: MaskReport | null;
+  /** 阶段 2：AI 修复图层执行明细。 */
+  repair?: RepairLayerReport[];
   /** 阶段 E：统一质量报告（结构指标 + 视觉代理指标）。美肤未执行时为 null（未评估）。 */
   qc?: QcReport | null;
   warnings: string[];
