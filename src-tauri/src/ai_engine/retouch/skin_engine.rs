@@ -5,10 +5,12 @@
 //! 瑕疵修复 / 肤色均匀仍走独立模块（blemish / tone），由 `apply_face_retouch` 调用。
 
 use crate::ai_engine::face_frame::FaceGeometry;
+use crate::ai_engine::retouch::adaptive;
 use crate::ai_engine::retouch::bilateral_grid::{bilateral_grid_smooth, params_from_strength};
 use crate::ai_engine::retouch::frequency::FrequencySplit;
 use crate::ai_engine::retouch::fusion::{self, FusionRequest};
 use crate::ai_engine::retouch::quality::{self, QualityReport};
+use crate::ai_engine::retouch::quality_gate;
 use crate::ai_engine::retouch::texture_protect;
 use crate::ai_engine::skin_segmentation::SkinMask;
 use crate::error::AppResult;
@@ -27,6 +29,10 @@ pub struct SkinRetouchOutput {
     pub seam_risk: bool,
     /// 双边网格阶段是否真正进入（strength>0 且处理权重非空）。
     pub grid_ran: bool,
+    /// 阶段 3：过度平滑检测触发的局部纹理恢复像素数（0 = 未触发降级）。
+    pub texture_recovered: usize,
+    /// 阶段 3：恢复量均值（0..0.5）。
+    pub mean_recovery: f32,
 }
 
 /// 执行皮肤精修（不含 blemish/tone/eyes——由上层串联）。
@@ -49,6 +55,8 @@ pub fn run_skin_retouch(
             fused_pixels: 0,
             seam_risk: false,
             grid_ran: false,
+            texture_recovered: 0,
+            mean_recovery: 0.0,
         });
     }
 
@@ -56,8 +64,9 @@ pub fn run_skin_retouch(
     let n = (mw * mh) as usize;
     cancel.check()?;
 
-    // 1) 提取 ROI 到 0..1 RGB
+    // 1) 提取 ROI 到 0..1 RGB；保留原始副本（自适应衰减 / 质量评估都以它为基准）
     let mut rgb = fusion::extract_roi(image, (mask.x0, mask.y0), mw, mh);
+    let orig_rgb = rgb.clone();
 
     // 2) 纹理保护 + 处理权重
     let protect = texture_protect::build_texture_protection(image, mask, geometry, cancel)?;
@@ -66,7 +75,9 @@ pub fn run_skin_retouch(
     // 3) 频率分离（对当前 ROI）：从原图扩展真实像素 Halo 做引导滤波，
     //    低频均匀（even_low）也在 padded 低频上执行（真实 Halo，S1.2.2 §4.1），
     //    最后裁回 ROI。禁止对裁剪 ROI 直接滤波产生矩形接缝。
-    let radius = ((mw as f32 * 0.02).round() as u32).clamp(3, 20);
+    // 半径上限必须随分辨率放宽：原 clamp(3,20) 使 ROI 宽 >1000px 后半径饱和，
+    // 40MP 导出时相对强度只有 1600px 预览的 56%–64%（预览「刚好」、导出偏锐）。
+    let radius = ((mw as f32 * 0.02).round() as u32).clamp(3, 96);
     let eps = 0.004 + 0.02 * (1.0 - beauty.texture.clamp(0.0, 100.0) / 100.0);
     let tone_even = (beauty.tone_even.clamp(0.0, 100.0) / 100.0) * 0.7;
     let (low, high) =
@@ -79,7 +90,7 @@ pub fn run_skin_retouch(
     let detail01 = beauty.detail.clamp(0.0, 100.0) / 100.0;
     // 强度斜率 -0.42：让自然/精修/高级三档的外部高频保留拉开到 ≈0.70/0.65/0.62，
     // 同时保留 72 强度的阶段 0 场景仍在 0.63–0.65，整体落在 0.55–0.75 目标区间。
-    let high_keep = (0.84 + 0.20 * (texture01 - 0.50) + 0.10 * (detail01 - 0.30)
+    let high_keep = (0.815 + 0.20 * (texture01 - 0.50) + 0.10 * (detail01 - 0.30)
         - 0.42 * (strength - 0.50))
         .clamp(0.10, 0.95);
     // 重组：以平滑低频 + 受控高频为“基础皮肤”
@@ -92,7 +103,8 @@ pub fn run_skin_retouch(
     // 4) 多尺度双边网格（在基础皮肤上继续平滑，带 process mask）
     // 空间尺度按人脸 ROI 宽度等比缩放，保证 1800px 预览 / 3200px 1:1 / 全尺寸导出观感一致。
     let mut grid_params = params_from_strength(strength * 100.0, beauty.texture, beauty.detail);
-    grid_params.sigma_s *= (mw as f32 / 260.0).clamp(0.75, 4.0);
+    // 上界同样随分辨率放宽（原 4.0 在 ROI>1040px 后饱和，导致大图磨皮不足）。
+    grid_params.sigma_s *= (mw as f32 / 260.0).clamp(0.75, 9.0);
     grid_params.strength = strength;
     // 网格只有在处理权重非空时才会真正平滑（全 0 蒙版会在内部提前返回）。
     let grid_ran = process_w.iter().any(|value| *value > 1e-4);
@@ -100,17 +112,58 @@ pub fn run_skin_retouch(
         bilateral_grid_smooth(&mut rgb, mw, mh, Some(&process_w), &grid_params, cancel)?;
     }
 
+    // 4.5) 阶段 2：区域/纹理自适应衰减。
+    //      全脸同一强度会把干净皮肤也磨平。这里按「局部粗糙度相对中位数」+「区域」
+    //      计算每像素因子，把处理差分线性混合回原图：
+    //      out = orig + (processed - orig) * factor。
+    //      粗糙皮肤 factor→1（全量磨皮），已光滑皮肤 factor→floor（基本不动），
+    //      颈部/下颌线再降权；不改变滤波核，因此不引入新的伪影源。
+    let luma_plane: Vec<f32> = (0..n)
+        .map(|i| 0.299 * orig_rgb[i * 3] + 0.587 * orig_rgb[i * 3 + 1] + 0.114 * orig_rgb[i * 3 + 2])
+        .collect();
+    let adapt = adaptive::build_adaptive_attenuation(
+        &luma_plane,
+        &mask.alpha,
+        mw,
+        mh,
+        geometry,
+        mask.x0,
+        mask.y0,
+        strength,
+        cancel,
+    )?;
+    for i in 0..n {
+        let a = adapt[i];
+        if a >= 0.999 {
+            continue;
+        }
+        for c in 0..3 {
+            let idx = i * 3 + c;
+            let base = orig_rgb[idx];
+            rgb[idx] = (base + (rgb[idx] - base) * a).clamp(0.0, 1.0);
+        }
+    }
+
+    // 4.6) 阶段 3：过度平滑检测 + 局部纹理恢复（局部降级）。
+    //      自适应衰减解决「该不该磨」，这里兜底「磨过头了」：把被抹平（局部高频
+    //      保留 <55%）且有纹理的像素，按连续恢复图还原一部分差分回原图。
+    let (recovery, recovery_stats) =
+        quality_gate::build_texture_recovery(&orig_rgb, &rgb, &mask.alpha, mw, mh, cancel)?;
+    if recovery_stats.recovered_pixels > 0 {
+        quality_gate::apply_texture_recovery(&orig_rgb, &mut rgb, &recovery);
+    }
+
     // 5) 质量：before = 原 ROI，after = 处理后 rgb；
     //    skin_w 传原始皮肤蒙版（非 process_w），否则 protect=0 的五官区
     //    会因 process_w=0 被排除在保护区之外，保护泄漏永远测不到。
-    let before = fusion::extract_roi(image, (mask.x0, mask.y0), mw, mh);
+    let before = &orig_rgb;
     let split_stub = FrequencySplit {
         low,
         high,
         width: mw,
         height: mh,
     };
-    let q = quality::evaluate(&before, &rgb, &mask.alpha, &protect, mw, mh);
+    let q = quality::evaluate(before, &rgb, &mask.alpha, &protect, mw, mh);
 
     // 6) 融合回全图
     let report = fusion::fuse(
@@ -133,6 +186,8 @@ pub fn run_skin_retouch(
         fused_pixels: report.fused_pixels,
         seam_risk: report.seam_risk,
         grid_ran,
+        texture_recovered: recovery_stats.recovered_pixels,
+        mean_recovery: recovery_stats.mean_recovery,
     })
 }
 
@@ -246,8 +301,12 @@ pub fn mask_to_image(alpha: &[f32], width: u32, height: u32) -> Image16 {
 }
 
 /// 质量报告是否阻断（过度磨皮 / 保护泄漏严重）。
+///
+/// 阈值必须「可达」：此前 `>= 1.0` 只有 keep≤0.42 才触发；实测三档 keep 落在
+/// 0.55–0.90、risk 最高 0.42–0.64，等于永不阻断。标定后取 0.75（对应 keep≈0.51）
+/// 与 protected_leak 0.25，可把「真的磨平了」与「正常磨皮」区分开。
 pub fn quality_blocks(report: &QualityReport) -> bool {
-    report.over_smooth_risk >= 1.0 || report.protected_leak >= 1.0
+    report.over_smooth_risk >= 0.75 || report.protected_leak >= 0.25
 }
 
 #[cfg(test)]
@@ -332,7 +391,24 @@ mod tests {
             lash_delta < 12_000,
             "强边缘不应被抹平 Δ={lash_delta}"
         );
-        assert!(!quality_blocks(&out.quality) || out.quality.over_smooth_risk < 1.0);
+        // 纯噪声合成图在强度 55 下纹理保留率天然很低（它本来就是“噪声纹理”），
+        // 质量门给出高 risk 是正确行为；这里只校验指标在有效域内。
+        assert!((0.0..=1.0).contains(&out.quality.over_smooth_risk));
+        assert!((0.0..=1.0).contains(&out.quality.protected_leak));
+    }
+
+    /// 质量门阈值必须「可达」：keep≈0.51（risk 0.75）应能报出阻断，
+    /// 否则生产里永远不会触发（旧阈值 1.0 的问题）。
+    #[test]
+    fn quality_gate_threshold_is_reachable() {
+        let mut q = QualityReport::default();
+        q.over_smooth_risk = 0.30;
+        assert!(!quality_blocks(&q), "正常磨皮不应阻断");
+        q.over_smooth_risk = 0.76;
+        assert!(quality_blocks(&q), "risk 0.76 应可阻断");
+        let mut q = QualityReport::default();
+        q.protected_leak = 0.30;
+        assert!(quality_blocks(&q), "保护区泄漏 0.30 应可阻断");
     }
 
     #[test]

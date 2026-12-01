@@ -27,7 +27,8 @@ pub fn smooth_skin(
     let radius = ((width as f32 * 0.012).round() as u32).clamp(2, 18);
     let texture = (beauty.texture / 100.0).clamp(0.0, 1.0);
     let detail_recovery = (beauty.detail / 100.0).clamp(0.0, 1.0);
-    // 引导滤波的正则项：纹理保护越高，eps 越越大，越把皮肤细节当作“边缘”保留。
+    // 引导滤波的正则项：纹理保护越高，eps 越小，越把皮肤细节当作“边缘”保留
+    // （eps→0 时引导滤波退化为保边、几乎不改动原图）；纹理保护低则 eps 大、更趋均值。
     // 0.0015 已明显低于普通皮肤纹理方差，可产生可见平滑；纹理保护拉满时接近恒等。
     let eps = 0.0015 + 0.045 * (1.0 - texture);
 

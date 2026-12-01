@@ -1,6 +1,7 @@
 //! AI 美肤操作集合。每个操作都要求皮肤蒙版或关键点几何，
 //! 没有检测结果时不执行任何“全图美化”。
 
+pub mod adaptive;
 pub mod analyze;
 pub mod blemish;
 pub mod bilateral_grid;
@@ -11,6 +12,7 @@ pub mod fusion;
 pub mod lab;
 pub mod lip_exclusion;
 pub mod quality;
+pub mod quality_gate;
 pub mod report;
 pub mod skin_engine;
 pub mod smoothing;
@@ -47,6 +49,10 @@ pub struct FaceRetouchReport {
     pub skin_mean_delta: f32,
     pub over_smooth_risk: f32,
     pub protected_leak: f32,
+    /// 阶段 3：过度平滑检测触发的局部纹理恢复像素数（0 = 未触发降级）。
+    pub texture_recovered: usize,
+    /// 阶段 3：局部纹理恢复量均值（0..0.5）。
+    pub mean_recovery: f32,
     pub notes: Vec<String>,
 }
 
@@ -112,6 +118,14 @@ pub fn apply_face_retouch(
     report.skin_mean_delta = out.quality.skin.mean_abs_delta;
     report.over_smooth_risk = out.quality.over_smooth_risk;
     report.protected_leak = out.quality.protected_leak;
+    report.texture_recovered = out.texture_recovered;
+    report.mean_recovery = out.mean_recovery;
+    if skin_engine::quality_blocks(&out.quality) {
+        report.notes.push(format!(
+            "磨皮质量门触发：over_smooth_risk={:.2} protected_leak={:.2}（已做局部纹理恢复 {} px）",
+            report.over_smooth_risk, report.protected_leak, report.texture_recovered
+        ));
+    }
     report.notes = out.quality.notes.clone();
     if out.seam_risk {
         report.notes.push("蒙版边缘权重偏高，请检查过渡".into());

@@ -91,7 +91,7 @@ pub fn even_low_frequency_wh(
             "频率分离缓冲尺寸不一致".into(),
         ));
     }
-    let radius = ((width as f32 * 0.04).round() as u32).clamp(6, 40);
+    let radius = ((width as f32 * 0.04).round() as u32).clamp(6, 160);
     // 边缘复制外扩 radius：窗口在 ROI 边界不再被截断。
     let pad = radius as usize;
     let pw = width as usize + pad * 2;
@@ -155,7 +155,7 @@ pub fn even_low_frequency_padded(
             "低频均匀 ROI 越出 padded 平面".into(),
         ));
     }
-    let radius = ((roi_w as f32 * 0.04).round() as u32).clamp(6, 40);
+    let radius = ((roi_w as f32 * 0.04).round() as u32).clamp(6, 160);
     // ROI 距 padded 边界应 ≥ radius（split 的 pad = 2r+4）；不足时也安全：
     // box_mean 在 padded 边界的截断只影响 pad<radius 的极端构造。
     let mut means: [Vec<f32>; 3] = [

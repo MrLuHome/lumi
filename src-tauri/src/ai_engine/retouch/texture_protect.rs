@@ -4,21 +4,27 @@
 //! 输出 w∈[0,1]：1=允许改变，0=完全保护（与 geometry::ProtectionMask 语义一致）。
 
 use crate::ai_engine::face_frame::FaceGeometry;
-use crate::ai_engine::skin_segmentation::{feature_protection, SkinMask};
+use crate::ai_engine::skin_segmentation::SkinMask;
 use crate::error::AppResult;
 use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 
 /// 构建纹理保护权重（与 mask ROI 同尺寸）。
 ///
-/// w = feature_protect × edge_keep × skin_soft_edge
-/// - feature_protect：眼/眉/唇/鼻孔（几何）
-/// - edge_keep：局部梯度过大处（发丝、强边缘）降权
-/// - 蒙版外侧已是 0（由 skin mask 控制），这里补轮廓羽化
+/// w = edge_keep
+/// - edge_keep：局部梯度过大处（发丝、睫毛、强边缘）降权
+///
+/// **不再乘 feature_protection（眼/眉/唇/鼻孔）**：皮肤蒙版本身已经乘过一次
+/// `feature_protection`（`skin_segmentation/mod.rs` 的 `model_alpha = raw*protect`
+/// 与几何路径 `region*protect*chroma`），这里再乘一次会让 `process_w ≈ skin*feature²`，
+/// 五官/羽化过渡带被平方收窄、实际磨皮量只有名义值的 9–25%。五官保护只由蒙版
+/// 一次性承担（V3 阶段 1 修复 P0-2）。
+///
+/// 蒙版外侧已是 0（由 skin mask 控制），这里补 ROI 边界收敛（见下方 0.85 ring）。
 pub fn build_texture_protection(
     image: &Image16,
     mask: &SkinMask,
-    geometry: &FaceGeometry,
+    _geometry: &FaceGeometry,
     cancel: &CancelToken,
 ) -> AppResult<Vec<f32>> {
     let (w, h) = (mask.width, mask.height);
@@ -26,7 +32,6 @@ pub fn build_texture_protection(
     if w < 3 || h < 3 {
         return Ok(vec![1.0; n]);
     }
-    let feature = feature_protection(geometry, w, h, mask.x0, mask.y0);
 
     // 局部亮度梯度（3×3 近似）：高梯度 = 发丝/睫毛/强轮廓 → 保护。
     let mut luma = vec![0f32; n];
@@ -71,33 +76,10 @@ pub fn build_texture_protection(
         }
         out
     };
-    // S1.2.2 §4.3：feature（五官椭圆）先两遍 3×3——小半径椭圆（鼻/眉 rv≈0.12）
-    // 在像素分辨率下1px 跨完整个 smoothstep 区间（max_jump≈0.91）；摊开后
-    // 边界过渡 ~3px，椭圆内部的深度保护不受影响。
-    let mut protect = feature.clone();
-    let ws = w as usize;
-    let hs = h as usize;
-    for _ in 0..2 {
-        let src = protect.clone();
-        for y in 0..hs {
-            for x in 0..ws {
-                let mut sum = 0.0f32;
-                let mut cnt = 0.0f32;
-                for dy in -1i32..=1 {
-                    for dx in -1i32..=1 {
-                        let xx = x as i32 + dx;
-                        let yy = y as i32 + dy;
-                        if xx < 0 || yy < 0 || xx >= ws as i32 || yy >= hs as i32 {
-                            continue;
-                        }
-                        sum += src[(yy as usize) * ws + xx as usize];
-                        cnt += 1.0;
-                    }
-                }
-                protect[y * ws + x] = sum / cnt.max(1.0);
-            }
-        }
-    }
+    // S1.2.2 §4.3：edge_keep 基于模糊亮度，过渡天然摊到 ~3px，
+    // 睫毛中心仍保持深度保护，同时蒙版空间连续（旧实现基于锐利亮度时
+    // 一像素内 1→0.1，max_jump≈0.91，形成光晕/不规则色块边）。
+    let mut protect = vec![1.0f32; n];
     // 再乘 edge_keep（基于模糊亮度，睫毛中心保护深度保留）。
     for y in 1..h.saturating_sub(1) {
         if y % 32 == 0 {
@@ -111,21 +93,21 @@ pub fn build_texture_protection(
             // 只保护**很强**的边缘（发丝、睫毛、轮廓），普通皮肤纹理必须放行，
             // 否则 process 权重被压没，磨皮空转（S1 联调发现 mean_w≈0.03）。
             let edge_keep = 1.0 - 0.9 * crate::image_engine::color::smoothstep(0.08, 0.30, edge);
-            protect[i] = (protect[i] * edge_keep).clamp(0.0, 1.0);
+            protect[i] = edge_keep.clamp(0.0, 1.0);
         }
     }
-    // 边界一圈：跟随 feature，避免未初始化。
+    // 边界一圈：ROI 边缘收敛到 0.85，避免融合边界出现硬接缝。
     for x in 0..w {
         let top = x as usize;
         let bot = (h - 1) as usize * w as usize + x as usize;
-        protect[top] = feature[top] * 0.85;
-        protect[bot] = feature[bot] * 0.85;
+        protect[top] = 0.85;
+        protect[bot] = 0.85;
     }
     for y in 0..h {
         let left = (y * w) as usize;
         let right = (y * w + (w - 1)) as usize;
-        protect[left] = feature[left] * 0.85;
-        protect[right] = feature[right] * 0.85;
+        protect[left] = 0.85;
+        protect[right] = 0.85;
     }
     Ok(protect)
 }
@@ -170,28 +152,44 @@ mod tests {
         }
     }
 
+    /// V3 阶段 1（P0-2）：五官保护只由皮肤蒙版承担一次；
+    /// `texture_protect` 不再重复乘 feature，只负责强边缘保护。
     #[test]
-    fn protection_blocks_eye_region_and_allows_cheek() {
+    fn feature_protection_is_applied_exactly_once_by_skin_mask() {
         let img: Image16 = Image16::from_pixel(80, 80, Rgba([45_000, 32_000, 28_000, 65535]));
         let mask = build_skin_mask(&img, &face(), &ManualMask::default()).unwrap();
         let geometry = FaceGeometry::from_face(&face(), 80, 80).unwrap();
         let protect = build_texture_protection(&img, &mask, &geometry, &CancelToken::default())
             .unwrap();
         assert_eq!(protect.len(), (mask.width * mask.height) as usize);
-        // 眼睛中心应显著低于脸颊（feature protect）
         let eye = geometry.eyes[0];
         let ex = (eye.0 as i32 - mask.x0).clamp(0, mask.width as i32 - 1) as u32;
         let ey = (eye.1 as i32 - mask.y0).clamp(0, mask.height as i32 - 1) as u32;
-        let eye_w = protect[(ey * mask.width + ex) as usize];
+        let eye_idx = (ey * mask.width + ex) as usize;
         let cheek = geometry.from_local(0.55, 0.35);
         let cx = (cheek.0 as i32 - mask.x0).clamp(0, mask.width as i32 - 1) as u32;
         let cy = (cheek.1 as i32 - mask.y0).clamp(0, mask.height as i32 - 1) as u32;
-        let cheek_w = protect[(cy * mask.width + cx) as usize];
+        let cheek_idx = (cy * mask.width + cx) as usize;
+
+        // 蒙版本身：眼睛中心 alpha 显著低于脸颊（feature 保护在这里生效一次）。
+        let eye_alpha = mask.alpha[eye_idx];
+        let cheek_alpha = mask.alpha[cheek_idx];
         assert!(
-            eye_w < cheek_w,
-            "眼保护应更严 eye={eye_w} cheek={cheek_w}"
+            eye_alpha < cheek_alpha * 0.5,
+            "蒙版应保护眼睛 eye={eye_alpha} cheek={cheek_alpha}"
         );
-        assert!(cheek_w > 0.2, "脸颊应允许处理 cheek={cheek_w}");
+        // texture protect：均匀皮肤图（无强边缘）→ 接近 1，不重复压五官。
+        let eye_protect = protect[eye_idx];
+        let cheek_protect = protect[cheek_idx];
+        assert!(
+            eye_protect > 0.9,
+            "texture_protect 不应重复计入五官保护 eye={eye_protect}"
+        );
+        assert!(cheek_protect > 0.2, "脸颊应允许处理 cheek={cheek_protect}");
+
+        // 端到端处理权重 = 蒙版 × 边保护：眼睛处应接近 0。
+        let comb = combine_with_skin(&mask.alpha, &protect);
+        assert!(comb[eye_idx] < 0.1, "眼睛处处理权重应接近 0");
     }
 
     /// S1.2.2 §4.3：保护蒙版必须空间连续（羽化，无硬跳变），且五官处显著低于脸颊。
@@ -221,19 +219,12 @@ mod tests {
             max_jump < 0.35,
             "保护蒙版存在硬跳变（可能形成不规则色块边界）max_jump={max_jump}"
         );
-        // 眼睛中心保护强度（1-allow）显著高于脸颊
-        let eye = geometry.eyes[0];
-        let ex = (eye.0 as i32 - mask.x0).clamp(0, mask.width as i32 - 1) as usize;
-        let ey = (eye.1 as i32 - mask.y0).clamp(0, mask.height as i32 - 1) as usize;
-        let eye_w = protect[ey * w + ex];
+        // 均匀皮肤图上，除 ROI 边界 ring(0.85) 外，保护权重应全为 1（强边缘保护放行纹理）。
         let cheek_pt = geometry.from_local(0.6, 0.3);
         let cx = (cheek_pt.0 as i32 - mask.x0).clamp(0, mask.width as i32 - 1) as usize;
         let cy = (cheek_pt.1 as i32 - mask.y0).clamp(0, mask.height as i32 - 1) as usize;
         let cheek_w = protect[cy * w + cx];
-        assert!(
-            eye_w < cheek_w,
-            "眼睛保护应更严 eye={eye_w} cheek={cheek_w}"
-        );
+        assert!(cheek_w > 0.9, "均匀皮肤应允许处理 cheek={cheek_w}");
     }
 
     #[test]

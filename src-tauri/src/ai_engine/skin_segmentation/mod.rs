@@ -337,6 +337,37 @@ fn finalize_mask(
         }
     }
 
+    // ROI 边界收敛（V3 阶段 1，P2-1）：模型路径的 alpha 在 bbox 边界处可能仍非零
+    // （`Parsing::skin` = face_skin + body_skin，颈部/脸颊向下延伸会顶到 bbox 底边），
+    // 而融合只写 ROI 内 → bbox 底边/侧边可能出现一条直线接缝。
+    // 只在 ROI 不贴图像边（外面还有像素）时，把边界 2px 线性收敛到 0；
+    // 贴图像边的方向不收敛（外面没有像素，收敛反而会切掉可见皮肤）。
+    let ramp = 2u32.min(width.saturating_sub(1) / 2).min(height.saturating_sub(1) / 2).max(1);
+    let interior_left = x0 > 0;
+    let interior_right = (x0 as i64 + width as i64) < image_width as i64;
+    let interior_top = y0 > 0;
+    let interior_bottom = (y0 as i64 + height as i64) < image_height as i64;
+    for y in 0..height {
+        for x in 0..width {
+            let mut factor = 1.0f32;
+            if interior_left && x < ramp {
+                factor = factor.min((x as f32 + 0.5) / ramp as f32);
+            }
+            if interior_right && x >= width - ramp {
+                factor = factor.min((width as f32 - x as f32 - 0.5) / ramp as f32);
+            }
+            if interior_top && y < ramp {
+                factor = factor.min((y as f32 + 0.5) / ramp as f32);
+            }
+            if interior_bottom && y >= height - ramp {
+                factor = factor.min((height as f32 - y as f32 - 0.5) / ramp as f32);
+            }
+            if factor < 1.0 {
+                alpha[(y * width + x) as usize] *= factor.clamp(0.0, 1.0);
+            }
+        }
+    }
+
     SkinMask {
         x0,
         y0,

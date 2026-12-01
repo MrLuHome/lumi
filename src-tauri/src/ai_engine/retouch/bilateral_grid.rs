@@ -51,6 +51,16 @@ impl Default for BilateralGridParams {
     }
 }
 
+/// 双 pass 强度反解：单 pass x' = (1-s)x + s·G(x)，两遍同强度 s 的有效混合为
+/// `1-(1-s)² = 2s-s²`（非线性放大）。要对目标强度 `s_target` 做到端到端 ≈ s_target，
+/// 每遍应传 `s_eff = 1 - sqrt(1 - s_target)`。
+///
+/// 例：s_target=0.32 → s_eff=0.175（两遍后 0.319）；s_target=0.70 → s_eff=0.452（0.700）。
+pub(crate) fn invert_strength_for_two_passes(strength: f32) -> f32 {
+    let s = strength.clamp(0.0, 1.0);
+    (1.0 - (1.0 - s).sqrt()).clamp(0.0, 1.0)
+}
+
 /// 从滑杆推导网格参数（与 S0 研究的映射同型，独立常数）。
 pub fn params_from_strength(smoothing: f32, texture: f32, detail: f32) -> BilateralGridParams {
     let s = smoothing.clamp(0.0, 100.0) / 100.0;
@@ -199,9 +209,15 @@ fn grid_core(
     let mut w_sum = 1.0f32;
 
     // —— level 0：全分辨率 ——
+    //
+    // 单次 grid_pass 是 x' = (1-s)·x + s·G(x)（slice 内按 strength 混合）。
+    // 连续两次**同强度** pass 的有效混合为 1-(1-s)² = 2s-s²，会把强度非线性
+    // 放大（s=0.32→0.53、s=0.70→0.91），破坏「强度与效果线性」的产品契约。
+    // 因此两遍都用反解强度 s_eff = 1-sqrt(1-s)，使端到端有效强度回到 s。
     cancel.check()?;
     let t_level = Instant::now();
     let t0 = Instant::now();
+    let strength_eff = invert_strength_for_two_passes(params.strength);
     grid_pass(
         &mut combined,
         width,
@@ -209,13 +225,13 @@ fn grid_core(
         mask,
         params.sigma_s,
         params.sigma_r,
-        params.strength,
+        strength_eff,
         cancel,
         stats,
         splat,
     )?;
     if params.strength > 0.01 {
-        // 双 pass（与参考管线同型）：第二次仍为满强度。
+        // 双 pass 迭代平滑（质量更好），但每遍用反解强度，端到端仍是 s。
         grid_pass(
             &mut combined,
             width,
@@ -223,7 +239,7 @@ fn grid_core(
             mask,
             params.sigma_s,
             params.sigma_r,
-            params.strength,
+            strength_eff,
             cancel,
             stats,
             splat,
@@ -249,9 +265,11 @@ fn grid_core(
         let down_ms = t_down.elapsed().as_millis();
 
         let sigma_s = (params.sigma_s / scale as f32).max(2.0);
-        // 弱强度起步，避免粗层过糊；第二 pass 满强度。
+        // 粗层第一遍用弱强度（避免粗层过糊），第二遍同样必须用反解强度，
+        // 否则端到端 = 1-(1-s_level)(1-s)，粗层被放大近一倍（s=0.7 时 ≈0.86）。
         let strength_level = (params.strength * 16.0 / (level as f32 + levels as f32 + 15.0))
             .clamp(0.0, 1.0);
+        let strength_level_eff = invert_strength_for_two_passes(strength_level);
         let t_proc = Instant::now();
         grid_pass(
             &mut low,
@@ -260,7 +278,7 @@ fn grid_core(
             low_mask.as_deref(),
             sigma_s,
             params.sigma_r,
-            strength_level,
+            strength_level_eff,
             cancel,
             stats,
             splat,
@@ -273,7 +291,7 @@ fn grid_core(
                 low_mask.as_deref(),
                 sigma_s,
                 params.sigma_r,
-                params.strength,
+                strength_level_eff,
                 cancel,
                 stats,
                 splat,
@@ -313,13 +331,14 @@ fn grid_core(
         c.pyramid = Some(combined.clone());
     }
 
-    // 细节层：original(=rgb 尚未被改写) - combined，soft threshold 后按蒙版回注。
+    // 细节层：original(=rgb 尚未被改写) - combined，soft threshold 后回注。
     // 逐像素先读后写、同址更新，因此无需再复制一份原图。
     //
-    // 采纳系数只用蒙版 m（羽化），**不再乘 strength**：强度已在 grid_pass 内部
-    // 生效一次，这里再乘会让有效强度变成 strength²（自然档 0.32 → 0.10），
-    // 违反「强度与效果线性」的产品契约，表现为一键精修几乎无效果。
-    // 回注地板同样与 strength 解耦（见 detail_keep_floor）。
+    // **蒙版只在这里使用一次（splat 限制皮肤范围），不再作为回注的 blend**：
+    // 调用方 `skin_engine` 之后还会用同一个 process_w 做 fusion 融合；若这里
+    // 再乘 m，网格分量端到端变成 m²（羽化区实际磨皮量只有名义值的 9–25%，
+    // 五官过渡带被平方收窄、出现「磨不到」的窄缝）。这里回注满量，
+    // 蒙版统一由最终融合施加一次。
     let thr = params.detail_threshold;
     let keep_base = params.detail_keep_floor;
     for p in 0..n {
@@ -327,7 +346,6 @@ fn grid_core(
         if m <= 0.01 {
             continue;
         }
-        let blend = m;
         for c in 0..3 {
             let idx = p * 3 + c;
             let src = rgb[idx];
@@ -341,9 +359,7 @@ fn grid_core(
                 1.0
             };
             let keep = (keep_base + (1.0 - keep_base) * gate).clamp(0.0, 1.0);
-            let target = base + detail * keep;
-            let value = src + (target - src) * blend;
-            rgb[idx] = value.clamp(0.0, 1.0);
+            rgb[idx] = (base + detail * keep).clamp(0.0, 1.0);
         }
     }
     Ok(())
