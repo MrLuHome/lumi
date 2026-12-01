@@ -971,6 +971,51 @@ impl BackgroundParams {
     }
 }
 
+/// 阶段 3：补光模式（与 `ai_engine::retouch::relight::RelightMode` 对应）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum RelightModeKind {
+    /// 自然补光：阴影提亮、亮部不动。
+    #[default]
+    Natural,
+    /// 戏剧光：左上提亮、右下压暗的方向性分光。
+    Dramatic,
+    /// 柔光：降低对比、整体轻提。
+    Soft,
+    /// 逆光：背景光晕、主体保护。
+    Backlight,
+}
+
+impl RelightModeKind {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Natural => "natural",
+            Self::Dramatic => "dramatic",
+            Self::Soft => "soft",
+            Self::Backlight => "backlight",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Natural => "自然补光",
+            Self::Dramatic => "戏剧光",
+            Self::Soft => "柔光",
+            Self::Backlight => "逆光",
+        }
+    }
+
+    pub fn from_id(value: &str) -> Option<Self> {
+        match value {
+            "natural" => Some(Self::Natural),
+            "dramatic" => Some(Self::Dramatic),
+            "soft" => Some(Self::Soft),
+            "backlight" => Some(Self::Backlight),
+            _ => None,
+        }
+    }
+}
+
 /// 统一编辑参数。前后端共用同一套字段名（camelCase），
 /// 滑杆、撤销快照、Rust 渲染管线、项目文件都直接使用这个结构。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1027,6 +1072,18 @@ pub struct EditParams {
     /// 阶段 2：AI 修复图层（去路人/祛纹身/去胡渣/消除穿帮），可撤销、可随项目保存。
     #[serde(default)]
     pub repair_layers: Vec<RepairLayer>,
+    /// 阶段 3：中性灰磨皮强度 0..100（低频明暗匀化，纹理保留）。
+    #[serde(default)]
+    pub neutral_gray: f32,
+    /// 阶段 3：牙齿美白强度 0..100（只在可靠识别到牙齿时执行）。
+    #[serde(default)]
+    pub teeth_whiten: f32,
+    /// 阶段 3：补光模式。
+    #[serde(default)]
+    pub relight_mode: RelightModeKind,
+    /// 阶段 3：补光强度 0..100。
+    #[serde(default)]
+    pub relight_amount: f32,
     pub hsl: HslParams,
     pub curves: CurveSet,
     pub lut: Option<LutSettings>,
@@ -1061,6 +1118,10 @@ impl Default for EditParams {
             manual_mask: ManualMask::default(),
             repair_points: Vec::new(),
             repair_layers: Vec::new(),
+            neutral_gray: 0.0,
+            teeth_whiten: 0.0,
+            relight_mode: RelightModeKind::default(),
+            relight_amount: 0.0,
             hsl: HslParams::default(),
             curves: CurveSet::default(),
             lut: None,
@@ -1092,6 +1153,9 @@ impl EditParams {
             &mut self.grain,
             &mut self.vignette,
             &mut self.skin_smooth,
+            &mut self.neutral_gray,
+            &mut self.teeth_whiten,
+            &mut self.relight_amount,
         ] {
             *value = value.clamp(0.0, 100.0);
         }
@@ -1227,6 +1291,9 @@ impl EditParams {
             && clamped.grain == 0.0
             && clamped.vignette == 0.0
             && clamped.skin_smooth == 0.0
+            && clamped.neutral_gray == 0.0
+            && clamped.teeth_whiten == 0.0
+            && clamped.relight_amount == 0.0
             && clamped
                 .faces
                 .iter()

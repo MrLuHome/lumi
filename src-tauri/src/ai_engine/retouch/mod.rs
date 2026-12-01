@@ -11,16 +11,21 @@ pub mod frequency;
 pub mod fusion;
 pub mod lab;
 pub mod lip_exclusion;
+pub mod neutral_gray;
 pub mod quality;
 pub mod quality_gate;
+pub mod relight;
 pub mod report;
 pub mod skin_engine;
 pub mod smoothing;
+pub mod teeth;
 pub mod texture_protect;
 pub mod tone;
 
 use crate::ai_engine::face_frame::FaceGeometry;
 use crate::ai_engine::retouch::blemish::BlemishReport;
+use crate::ai_engine::retouch::neutral_gray::NeutralGrayReport;
+use crate::ai_engine::retouch::teeth::TeethReport;
 use crate::ai_engine::skin_segmentation::SkinMask;
 use crate::error::AppResult;
 use crate::image_engine::buffer::Image16;
@@ -53,6 +58,16 @@ pub struct FaceRetouchReport {
     pub texture_recovered: usize,
     /// 阶段 3：局部纹理恢复量均值（0..0.5）。
     pub mean_recovery: f32,
+    /// 阶段 3：中性灰磨皮是否执行（低频明暗匀化）。
+    pub neutral_gray_executed: bool,
+    /// 阶段 3：中性灰磨皮处理像素数。
+    pub neutral_gray_pixels: usize,
+    /// 阶段 3：是否可靠识别到牙齿。
+    pub teeth_detected: bool,
+    /// 阶段 3：被美白的牙齿像素数。
+    pub teeth_pixels: usize,
+    /// 阶段 3：牙齿未识别/未执行的原因。
+    pub teeth_skipped: Option<String>,
     pub notes: Vec<String>,
 }
 
@@ -67,6 +82,8 @@ pub fn apply_face_retouch(
     beauty: &BeautyParams,
     legacy_strength: f32,
     repair_points: &[RepairPoint],
+    neutral_gray_amount: f32,
+    teeth_whiten_amount: f32,
     cancel: &CancelToken,
 ) -> AppResult<FaceRetouchReport> {
     let mut report = FaceRetouchReport {
@@ -74,7 +91,11 @@ pub fn apply_face_retouch(
         skin_pixels: mask.active_pixels(),
         ..Default::default()
     };
-    if beauty.is_neutral() && legacy_strength <= 0.0 {
+    if beauty.is_neutral()
+        && legacy_strength <= 0.0
+        && neutral_gray_amount <= 0.0
+        && teeth_whiten_amount <= 0.0
+    {
         return Ok(report);
     }
 
@@ -133,5 +154,30 @@ pub fn apply_face_retouch(
 
     tone::even_skin_tone(image, mask, beauty, cancel)?;
     eyes::treat_eye_area(image, mask, geometry, beauty, cancel)?;
+
+    // 阶段 3：中性灰磨皮（低频明暗匀化，纹理保留；与 V3 纹理平滑分工不同）。
+    if neutral_gray_amount > 0.0 {
+        let neutral: NeutralGrayReport =
+            neutral_gray::neutral_gray_retouch(image, mask, neutral_gray_amount, cancel)?;
+        report.neutral_gray_executed = neutral.executed;
+        report.neutral_gray_pixels = neutral.processed_pixels;
+        if !neutral.executed {
+            if let Some(reason) = neutral.skipped_reason {
+                report.notes.push(format!("中性灰磨皮：{reason}"));
+            }
+        }
+    }
+
+    // 阶段 3：牙齿美白（仅在可靠识别到牙齿时执行，未识别写原因，不整嘴美白）。
+    if teeth_whiten_amount > 0.0 {
+        let teeth_report: TeethReport =
+            teeth::whiten_teeth(image, geometry, teeth_whiten_amount, cancel)?;
+        report.teeth_detected = teeth_report.detected;
+        report.teeth_pixels = teeth_report.whitened_pixels;
+        report.teeth_skipped = teeth_report.skipped_reason.clone();
+        if let Some(reason) = teeth_report.skipped_reason {
+            report.notes.push(format!("牙齿美白：{reason}"));
+        }
+    }
     Ok(report)
 }

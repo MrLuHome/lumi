@@ -4,6 +4,7 @@ use crate::ai_engine::background::{apply_background, BackgroundReport};
 use crate::ai_engine::body::{self, BodyReport, SubjectMasks};
 use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};
 use crate::ai_engine::repair::{apply_repair_layers, RepairLayerReport};
+use crate::ai_engine::retouch::relight::{self, RelightReport, RelightSettings};
 use crate::ai_engine::retouch::{apply_face_retouch, FaceRetouchReport};
 use crate::ai_engine::segmentation;
 use crate::ai_engine::skin_segmentation::{apply_ownership, build_skin_mask, SkinMask};
@@ -12,7 +13,7 @@ use crate::face_reshape::{self, FaceReshapeReport};
 use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 use crate::image_engine::operations::{detail, grade};
-use crate::image_engine::params::{BeautyParams, EditParams};
+use crate::image_engine::params::{BeautyParams, EditParams, RelightModeKind};
 use crate::image_engine::qc::QcReport;
 use serde::Serialize;
 
@@ -72,6 +73,9 @@ pub struct PipelineReport {
     /// 阶段 2：AI 修复图层执行明细（去路人/祛纹身/去胡渣/消除穿帮）。
     #[serde(default)]
     pub repair: Vec<RepairLayerReport>,
+    /// 阶段 3：补光执行明细（模式 / 强度 / 高光保护像素数）。
+    #[serde(default)]
+    pub relight: Option<RelightReport>,
     /// 阶段 E：统一质量报告（结构指标 + 视觉质量代理指标，口径见
     /// `image_engine::qc`）。美肤未执行时为 `None`，表示"未评估"而非"质量好"。
     #[serde(default)]
@@ -256,6 +260,8 @@ pub fn render_with_report(
     }
 
     let wants_beauty = params.skin_smooth > 0.0
+        || params.neutral_gray > 0.0
+        || params.teeth_whiten > 0.0
         || params
             .faces
             .iter()
@@ -276,6 +282,11 @@ pub fn render_with_report(
                 );
             } else {
                 for (idx, face_report) in beauty_reports.iter().enumerate() {
+                    if let Some(reason) = &face_report.teeth_skipped {
+                        report
+                            .warnings
+                            .push(format!("人脸 #{}：牙齿美白已跳过（{reason}）", idx + 1));
+                    }
                     if let Some(reason) = &face_report.blemish_skipped {
                         report
                             .warnings
@@ -293,6 +304,44 @@ pub fn render_with_report(
         // 阶段 E：把美肤阶段已算出的结构指标汇总成统一质量报告。
         // 没有有效人脸时也给出空摘要 + 已知局限，表示"未评估"，不伪造分数。
         report.qc = Some(QcReport::assemble(&report.faces));
+    }
+
+    // 阶段 3：四种补光（自然/戏剧/柔光/逆光）。高光与肤色保护在 relight 内部，
+    // 逆光模式额外用第一张可用人脸的皮肤蒙版做主体/背景分离。
+    if params.relight_amount > 0.0 {
+        progress.report(0.51, "补光");
+        let mode = match params.relight_mode {
+            RelightModeKind::Natural => relight::RelightMode::Natural,
+            RelightModeKind::Dramatic => relight::RelightMode::Dramatic,
+            RelightModeKind::Soft => relight::RelightMode::Soft,
+            RelightModeKind::Backlight => relight::RelightMode::Backlight,
+        };
+        let skin_mask = if matches!(params.relight_mode, RelightModeKind::Backlight) {
+            faces.iter().find_map(|face| {
+                if !face.is_usable() {
+                    return None;
+                }
+                build_skin_mask(&output, face, &params.manual_mask).ok()
+            })
+        } else {
+            None
+        };
+        let settings = RelightSettings {
+            mode,
+            amount: params.relight_amount,
+        };
+        let relight_report = relight::relight(&mut output, settings, skin_mask.as_ref(), cancel)?;
+        if relight_report.protected_highlights > 0 {
+            report.warnings.push(format!(
+                "补光：{} 个高光像素受保护未处理",
+                relight_report.protected_highlights
+            ));
+        }
+        for note in &relight_report.notes {
+            report.warnings.push(note.clone());
+        }
+        report.relight = Some(relight_report);
+        cancel.check()?;
     }
 
     if params.has_reshape() {
@@ -378,7 +427,11 @@ fn apply_beauty(
             .filter(|entry| entry.enabled)
             .map(|entry| entry.beauty.clone())
             .unwrap_or_default();
-        if !beauty.is_active() && params.skin_smooth <= 0.0 {
+        if !beauty.is_active()
+            && params.skin_smooth <= 0.0
+            && params.neutral_gray <= 0.0
+            && params.teeth_whiten <= 0.0
+        {
             continue;
         }
         let mask = match build_skin_mask(output, face, &params.manual_mask) {
@@ -429,6 +482,8 @@ fn apply_beauty(
             beauty,
             params.skin_smooth,
             &params.repair_points,
+            params.neutral_gray,
+            params.teeth_whiten,
             cancel,
         )?;
         reports.push(report);

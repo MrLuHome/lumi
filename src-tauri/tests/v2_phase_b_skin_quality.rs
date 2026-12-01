@@ -294,6 +294,8 @@ fn render(
         beauty,
         0.0,
         &[] as &[RepairPoint],
+        0.0,
+        0.0,
         &CancelToken::default(),
     )
     .expect("apply_face_retouch");

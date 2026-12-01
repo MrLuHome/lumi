@@ -181,6 +181,8 @@ fn recovery_is_exposed_in_face_retouch_report() {
         &beauty,
         0.0,
         &[] as &[RepairPoint],
+        0.0,
+        0.0,
         &CancelToken::default(),
     )
     .expect("face retouch");

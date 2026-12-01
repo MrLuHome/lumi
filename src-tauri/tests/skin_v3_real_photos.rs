@@ -149,6 +149,8 @@ fn render(image: &Image16, mask: &SkinMask, geometry: &FaceGeometry, beauty: &Be
         beauty,
         0.0,
         &[] as &[RepairPoint],
+        0.0,
+        0.0,
         &CancelToken::default(),
     )
     .expect("apply_face_retouch");

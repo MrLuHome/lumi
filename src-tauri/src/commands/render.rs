@@ -125,6 +125,9 @@ pub struct RenderResult {
     /// 阶段 2：AI 修复图层执行明细（去路人/祛纹身/去胡渣/消除穿帮）。
     #[serde(default)]
     pub repair: Vec<crate::ai_engine::repair::RepairLayerReport>,
+    /// 阶段 3：补光执行明细（模式/强度/高光保护像素数）。
+    #[serde(default)]
+    pub relight: Option<crate::ai_engine::retouch::relight::RelightReport>,
     /// 阶段 E：统一质量报告（结构指标 + 视觉质量代理指标）。
     /// `basis = structuralOnly`、`visualQualityAvailable = false`，
     /// 表示"只报告结构性度量、不产出视觉质量结论"；美肤未执行时为 `null`（未评估）。
@@ -258,6 +261,7 @@ pub async fn render_preview(
             background: report.background,
             mask: report.mask,
             repair: report.repair,
+            relight: report.relight,
             qc: report.qc,
             warnings: report.warnings,
         });
@@ -399,6 +403,7 @@ mod tests {
             background: None,
             mask: None,
             repair: Vec::new(),
+            relight: None,
             qc: None,
             warnings: Vec::new(),
         })

@@ -144,6 +144,8 @@ fn real_portrait_retouch_changes_skin_but_not_eyes() {
         &preset("natural"),
         0.0,
         &[],
+        0.0,
+        0.0,
         &CancelToken::default(),
     )
     .unwrap();

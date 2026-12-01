@@ -494,6 +494,8 @@ fn phase_localize() {
         &beauty,
         0.0,
         &[],
+        0.0,
+        0.0,
         &cancel,
     )
     .expect("G apply_face_retouch");

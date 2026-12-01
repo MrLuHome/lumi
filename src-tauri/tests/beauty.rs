@@ -141,6 +141,8 @@ fn apply_single_face(
         &beauty,
         0.0,
         repair_points,
+        0.0,
+        0.0,
         &CancelToken::default(),
     )
     .unwrap();
@@ -659,6 +661,8 @@ fn benchmark_beauty() {
         &beauty,
         0.0,
         &[],
+        0.0,
+        0.0,
         &CancelToken::default(),
     )
     .unwrap();
