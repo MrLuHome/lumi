@@ -18,6 +18,7 @@ pub mod pipeline;
 pub mod preset;
 pub mod preview;
 pub mod project;
+pub mod qc;
 pub mod raw;
 
 pub use buffer::Image16;

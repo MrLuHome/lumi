@@ -12,9 +12,35 @@ use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 use crate::image_engine::operations::{detail, grade};
 use crate::image_engine::params::{BeautyParams, EditParams};
+use crate::image_engine::qc::QcReport;
 use serde::Serialize;
 
 pub type ProgressFn<'a> = &'a mut dyn FnMut(f32, &'static str);
+
+/// 进度包装器：保证向 UI 汇报的进度**非递减**。
+///
+/// 管线各阶段的进度常量按执行顺序排列，但"跳过分支"、阶段内部多张人脸的
+/// 循环、以及调用方（预览/导出）插入的进度点都可能让数值原地或小幅回退。
+/// 阶段 E 统一在这里做单调化：任何小于上一次的值都被抬到上一次的值（阶段标签
+/// 仍然更新，进度条只前进不倒退），NaN/越界值被夹回 `[0, 1]`。
+struct MonotonicProgress<'a> {
+    inner: &'a mut dyn FnMut(f32, &'static str),
+    last: f32,
+}
+
+impl<'a> MonotonicProgress<'a> {
+    fn new(inner: ProgressFn<'a>) -> Self {
+        Self { inner, last: 0.0 }
+    }
+
+    fn report(&mut self, value: f32, stage: &'static str) {
+        // 先防住 NaN/Infinity：`clamp` 对 NaN 会返回 NaN，不能依赖它兜底。
+        let value = if value.is_finite() { value } else { self.last };
+        let value = value.clamp(self.last, 1.0);
+        self.last = value;
+        (self.inner)(value, stage);
+    }
+}
 
 /// 手动蒙版报告。`source` 固定为 `manual`，不含任何 AI 模型输出。
 #[derive(Debug, Clone, Serialize, Default)]
@@ -42,6 +68,10 @@ pub struct PipelineReport {
     pub background: Option<BackgroundReport>,
     pub mask: Option<MaskReport>,
     pub warnings: Vec<String>,
+    /// 阶段 E：统一质量报告（结构指标 + 视觉质量代理指标，口径见
+    /// `image_engine::qc`）。美肤未执行时为 `None`，表示"未评估"而非"质量好"。
+    #[serde(default)]
+    pub qc: Option<QcReport>,
 }
 
 /// 完整渲染管线：
@@ -78,9 +108,10 @@ pub fn render_with_report(
     progress: ProgressFn<'_>,
 ) -> AppResult<(Image16, PipelineReport)> {
     let params = params.clone().clamped();
+    let mut progress = MonotonicProgress::new(progress);
     let mut report = PipelineReport::default();
     if params.is_neutral() {
-        progress(1.0, "复用原图");
+        progress.report(1.0, "复用原图");
         return Ok((image.clone(), report));
     }
     cancel.check()?;
@@ -93,7 +124,7 @@ pub fn render_with_report(
         params.has_body() || params.has_background() || params.has_subject_mask();
     let mut subject_masks: Option<SubjectMasks> = None;
     if needs_subject_work {
-        progress(0.02, "人物蒙版");
+        progress.report(0.02, "人物蒙版");
         let started = Instant::now();
         let global = segmentation::build_subject_mask(&output, &params.subject_mask);
         let mut masks = SubjectMasks::new(output.width(), output.height());
@@ -141,7 +172,7 @@ pub fn render_with_report(
             .collect();
         let masks =
             subject_masks.get_or_insert_with(|| SubjectMasks::new(output.width(), output.height()));
-        progress(0.10, "身材调整");
+        progress.report(0.08, "身材调整");
         let body_reports = body::apply_body(&mut output, masks, &active, faces, cancel)?;
         for entry in &body_reports {
             for note in &entry.notes {
@@ -172,14 +203,14 @@ pub fn render_with_report(
             .unwrap_or_default();
         let has_subject = combined.iter().any(|value| *value > 0.5);
         if has_subject {
-            progress(0.18, "背景处理");
+            progress.report(0.16, "背景处理");
             let background = apply_background(&mut output, &combined, &params.background, cancel)?;
             for note in &background.notes {
                 report.warnings.push(note.clone());
             }
             report.background = Some(background);
         } else {
-            progress(0.18, "背景处理已跳过");
+            progress.report(0.16, "背景处理已跳过");
             report
                 .warnings
                 .push("背景处理需要人物蒙版：请先用蒙版画笔标记人物，已跳过背景".into());
@@ -196,12 +227,11 @@ pub fn render_with_report(
     if wants_beauty {
         if faces.is_empty() {
             // 不静默退化成全图磨皮：明确提示需要先检测人脸。
-            progress(0.06, "未检测到人脸，已跳过美肤");
+            progress.report(0.24, "未检测到人脸，已跳过美肤");
             report.warnings.push("未检测到人脸，已跳过美肤".into());
         } else {
-            progress(0.06, "皮肤分割");
-            let beauty_reports =
-                apply_beauty(&mut output, &params, faces, cancel, &mut *progress)?;
+            progress.report(0.24, "皮肤分割");
+            let beauty_reports = apply_beauty(&mut output, &params, faces, cancel, &mut progress)?;
             if beauty_reports.is_empty() {
                 report.warnings.push(
                     "美肤未执行：没有人脸携带生效参数（检查参数条目是否启用）或蒙版构建失败"
@@ -223,14 +253,17 @@ pub fn render_with_report(
             }
             report.faces = beauty_reports;
         }
+        // 阶段 E：把美肤阶段已算出的结构指标汇总成统一质量报告。
+        // 没有有效人脸时也给出空摘要 + 已知局限，表示"未评估"，不伪造分数。
+        report.qc = Some(QcReport::assemble(&report.faces));
     }
 
     if params.has_reshape() {
         if faces.is_empty() {
-            progress(0.38, "未检测到人脸，已跳过塑形");
+            progress.report(0.52, "未检测到人脸，已跳过塑形");
             report.warnings.push("面部塑形需要先检测人脸".into());
         } else {
-            progress(0.38, "面部塑形");
+            progress.report(0.52, "面部塑形");
             let reports =
                 face_reshape::apply_face_reshape(&mut output, faces, &params.reshape, cancel)?;
             for entry in &reports {
@@ -256,32 +289,32 @@ pub fn render_with_report(
         }
     }
 
-    progress(0.42, "调色");
+    progress.report(0.60, "调色");
     let plan = grade::GradePlan::build(&params)?;
     plan.apply(&mut output, cancel)?;
 
     if params.clarity > 0.0 {
-        progress(0.58, "清晰度");
+        progress.report(0.68, "清晰度");
         let radius = (output.width().min(output.height()) / 160).clamp(2, 18);
         output = detail::unsharp_mask(&output, radius, params.clarity / 100.0 * 0.6);
         cancel.check()?;
     }
     if params.sharpness > 0.0 {
-        progress(0.70, "锐化");
+        progress.report(0.76, "锐化");
         output = detail::unsharp_mask(&output, 1, params.sharpness / 100.0 * 1.5);
         cancel.check()?;
     }
     if params.grain > 0.0 {
-        progress(0.82, "颗粒");
+        progress.report(0.84, "颗粒");
         detail::add_grain(&mut output, params.grain / 100.0);
         cancel.check()?;
     }
     if params.vignette > 0.0 {
-        progress(0.9, "暗角");
+        progress.report(0.90, "暗角");
         detail::add_vignette(&mut output, params.vignette / 100.0);
     }
 
-    progress(0.96, "编码");
+    progress.report(0.96, "编码");
     Ok((output, report))
 }
 
@@ -290,7 +323,7 @@ fn apply_beauty(
     params: &EditParams,
     faces: &[FaceFrame],
     cancel: &CancelToken,
-    progress: ProgressFn<'_>,
+    progress: &mut MonotonicProgress<'_>,
 ) -> AppResult<Vec<FaceRetouchReport>> {
     struct Entry {
         mask: SkinMask,
@@ -327,7 +360,7 @@ fn apply_beauty(
     }
 
     if entries.is_empty() {
-        progress(0.40, "无可用人脸");
+        progress.report(0.50, "无可用人脸");
         return Ok(Vec::new());
     }
 
@@ -346,8 +379,9 @@ fn apply_beauty(
     let mut reports = Vec::new();
     for (index, mask) in masks.iter().enumerate() {
         cancel.check()?;
-        progress(
-            0.08 + 0.30 * (index as f32 / masks.len().max(1) as f32),
+        // 美肤阶段内部进度窗口：0.26..0.50（多脸按已完成比例推进）。
+        progress.report(
+            0.26 + 0.24 * (index as f32 / masks.len().max(1) as f32),
             "自然磨皮",
         );
         let (geometry, beauty) = &usable[index];
@@ -549,6 +583,128 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("人物蒙版")));
+    }
+
+    #[test]
+    fn progress_wrapper_clamps_regressions_and_bad_values() {
+        let mut values: Vec<f32> = Vec::new();
+        {
+            let mut raw = |value: f32, _stage: &'static str| values.push(value);
+            let mut progress = MonotonicProgress::new(&mut raw);
+            progress.report(0.5, "第一步");
+            progress.report(0.2, "回退");
+            progress.report(f32::NAN, "NaN");
+            progress.report(2.0, "越界");
+        }
+        assert_eq!(values, vec![0.5, 0.5, 0.5, 1.0]);
+    }
+
+    /// 阶段 E 回归：一次性跑遍"身材/背景/美肤（跳过）/塑形（跳过）/调色/锐化"
+    /// 等分支，断言回调进度非递减。用 64×64 合成图，不依赖真实照片与模型。
+    #[test]
+    fn progress_is_monotonic_across_skipped_and_active_stages() {
+        use crate::image_engine::params::{
+            BackgroundMode, BackgroundParams, BodyAdjust, BodyShape, MaskPoint, SubjectMaskParams,
+            SubjectMaskStroke, SubjectMaskStrokeKind,
+        };
+        let image: Image16 = Image16::from_fn(64, 64, |x, y| {
+            Rgba([
+                (x as u16 * 800).min(60000),
+                (y as u16 * 800).min(60000),
+                20_000,
+                65535,
+            ])
+        });
+        let params = EditParams {
+            exposure: 10.0,
+            contrast: 10.0,
+            clarity: 30.0,
+            sharpness: 30.0,
+            grain: 10.0,
+            vignette: 20.0,
+            skin_smooth: 50.0,
+            faces: vec![],
+            subject_mask: SubjectMaskParams {
+                enabled: true,
+                feather: 0.0,
+                smooth: 0.0,
+                hair_protect: 0.0,
+                strokes: vec![SubjectMaskStroke {
+                    kind: SubjectMaskStrokeKind::Paint,
+                    radius: 0.3,
+                    hardness: 100.0,
+                    strength: 100.0,
+                    points: vec![MaskPoint { x: 0.5, y: 0.5 }],
+                }],
+                ..Default::default()
+            },
+            body: vec![BodyAdjust {
+                subject_id: "subject-1".into(),
+                enabled: true,
+                shape: BodyShape {
+                    waist: -90.0,
+                    ..Default::default()
+                },
+                anchors: Vec::new(),
+                strokes: Vec::new(),
+                mask_strokes: Vec::new(),
+            }],
+            background: BackgroundParams {
+                enabled: true,
+                mode: BackgroundMode::SolidColor,
+                color: "#FF0000".into(),
+                decontaminate: 0.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut values: Vec<f32> = Vec::new();
+        let mut stages: Vec<&'static str> = Vec::new();
+        let (_, report) = render_with_report(
+            &image,
+            &params,
+            &[],
+            &CancelToken::default(),
+            &mut |value, stage| {
+                values.push(value);
+                stages.push(stage);
+            },
+        )
+        .unwrap();
+        for pair in values.windows(2) {
+            assert!(
+                pair[1] >= pair[0],
+                "进度回退：{} -> {}\n完整序列 {:?}\n阶段 {:?}",
+                pair[0],
+                pair[1],
+                values,
+                stages
+            );
+        }
+        assert!(values.iter().all(|value| (0.0..=1.0).contains(value)));
+        for want in [
+            "人物蒙版",
+            "身材调整",
+            "背景处理",
+            "未检测到人脸，已跳过美肤",
+            // 本用例没有请求塑形（FaceReshape 无 Default，构造成本高），
+            // 因此塑形阶段整段跳过、不产生进度回调，这是预期行为。
+            "调色",
+            "清晰度",
+            "锐化",
+            "颗粒",
+            "暗角",
+            "编码",
+        ] {
+            assert!(
+                stages.iter().any(|stage| *stage == want),
+                "缺少阶段 {want}: {stages:?}"
+            );
+        }
+        // 美肤被跳过时仍应产出"未评估"的统一 QC 报告，而不是 None/假分数。
+        let qc = report.qc.expect("美肤阶段应产出 QC 报告");
+        assert_eq!(qc.summary.faces, 0);
+        assert!(!qc.visual_quality_available);
     }
 
     #[test]
