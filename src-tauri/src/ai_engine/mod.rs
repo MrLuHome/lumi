@@ -5,6 +5,7 @@ pub mod background;
 pub mod body;
 pub mod face_frame;
 pub mod inference;
+pub mod mask;
 pub mod model_registry;
 pub mod perception;
 pub mod retouch;
