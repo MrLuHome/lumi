@@ -36,9 +36,13 @@ pub fn treat_eye_area(
     let eye_right = geometry.to_local(geometry.eyes[0].0, geometry.eyes[0].1);
     let eye_left = geometry.to_local(geometry.eyes[1].0, geometry.eyes[1].1);
 
-    // 黑眼圈：先以脸颊亮度为目标做提亮，再轻微降低冷色偏。
+    // 黑眼圈：先以脸颊 L* 为目标做提亮，再轻微降低冷色偏。
+    // 阶段 B 修复：旧实现把 sRGB 亮度 cheek_luma(0..1)*100 当成 Lab L*(0..100) 用，
+    // 中调皮肤 L*≈80 而 luma*100≈60，导致 lift 恒为 0（阶段 0 实测眼周 ΔRGB 仅
+    // 0.001–0.002）。现在参考值与当前值都统一到 L* 空间；参考脸颊同时排除眼下暗区，
+    // 避免“用被黑眼圈污染的脸颊当目标”。
     if beauty.dark_circles > 0.0 {
-        let cheek_luma = cheek_reference_luma(image, mask, geometry, cancel)?;
+        let cheek_lstar = cheek_reference_lstar(image, mask, geometry, cancel)?;
         let amount = beauty.dark_circles / 100.0;
         for y in 0..height {
             if y % 64 == 0 {
@@ -65,12 +69,13 @@ pub fn treat_eye_area(
                 let r = pixel[0] as f32 / CHANNEL_MAX;
                 let g = pixel[1] as f32 / CHANNEL_MAX;
                 let b = pixel[2] as f32 / CHANNEL_MAX;
-                let current = 0.299 * r + 0.587 * g + 0.114 * b;
-                if current >= cheek_luma {
+                let mut lab = srgb_to_lab(r, g, b);
+                if lab[0] >= cheek_lstar {
                     continue;
                 }
-                let mut lab = srgb_to_lab(r, g, b);
-                let lift = (cheek_luma * 100.0 - lab[0]).max(0.0) * 0.45 * amount * weight;
+                // 单像素提亮上限 12 L*（黑眼圈通常 5–10 L*），避免局部过曝；
+                // 系数 0.70 使满强度、权重 0.85 时仍留有余量，观感自然。
+                let lift = (cheek_lstar - lab[0]).max(0.0).min(12.0) * 0.70 * amount * weight;
                 lab[0] += lift;
                 lab[0] = lab[0].min(96.0);
                 // 降低偏紫/偏蓝的色度，避免眼下发青。
@@ -174,12 +179,19 @@ pub(crate) fn nasolabial_weight(u: f32, v: f32) -> f32 {
     (1.0 - smoothstep(0.55, 1.0, distance)) * 0.8
 }
 
-fn cheek_reference_luma(
+/// 脸颊参考亮度（Lab L*，0..100）。
+///
+/// 旧实现返回 sRGB 亮度 0..1（并在调用处误乘 100 当 L* 用），且采样区
+/// v∈(0.20,0.75) 与眼下椭圆 (v≈0.30) 重叠，参考值被黑眼圈自身拉低。
+/// 现在：统一返回 L*，并排除 `under_eye_weight > 0.10` 的眼下像素。
+fn cheek_reference_lstar(
     image: &Image16,
     mask: &SkinMask,
     geometry: &FaceGeometry,
     cancel: &CancelToken,
 ) -> AppResult<f32> {
+    let eye_right = geometry.to_local(geometry.eyes[0].0, geometry.eyes[0].1);
+    let eye_left = geometry.to_local(geometry.eyes[1].0, geometry.eyes[1].1);
     let mut sum = 0f32;
     let mut count = 0f32;
     let step = 3u32;
@@ -198,13 +210,25 @@ fn cheek_reference_luma(
                 continue;
             }
             let (u, v) = geometry.to_local(image_x as f32, image_y as f32);
-            if u.abs() > 0.30 && u.abs() < 0.75 && v > 0.20 && v < 0.75 {
-                sum += luma(image.get_pixel(image_x, image_y).0);
-                count += 1.0;
+            // 采样区域保持与旧实现一致（脸颊/颧部），但避开眼下暗区。
+            if !(u.abs() > 0.30 && u.abs() < 0.75 && v > 0.20 && v < 0.75) {
+                continue;
             }
+            let under = under_eye_weight(u, v, eye_right).max(under_eye_weight(u, v, eye_left));
+            if under > 0.10 {
+                continue;
+            }
+            let l = luma(image.get_pixel(image_x, image_y).0);
+            sum += srgb_to_lab(l, l, l)[0];
+            count += 1.0;
         }
     }
-    Ok(if count > 0.0 { sum / count } else { 0.6 })
+    Ok(if count > 0.0 {
+        sum / count
+    } else {
+        // 回退：拿不到干净脸颊时按中性中间调处理，宁可少提亮也不要过曝。
+        65.0
+    })
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {

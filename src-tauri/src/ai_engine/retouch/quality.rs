@@ -33,6 +33,8 @@
 
 use serde::Serialize;
 
+use crate::ai_engine::retouch::report;
+
 /// 单区域统计（见模块文档的量纲说明）。
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -79,18 +81,15 @@ pub struct QualityReport {
 impl QualityReport {
     pub fn summarize(&mut self) {
         self.notes.clear();
-        // —— 过度磨皮 ——
+        // —— 过度磨皮（结构代理，定义与标定见 retouch/report.rs）——
+        // 旧实现用 <0.25→1.0 / <0.45→0.5 的二值阈值；真实渲染的内部 keep 实测
+        // 0.57–0.86，永远 ≥0.45，因此 18 次渲染全部得到 0.000（阶段 0 审计）。
+        // 现在改为 report::over_smooth_risk 的连续标定：0.86→0、0.42→1。
+        self.over_smooth_risk = report::over_smooth_risk(&self.skin);
         if self.skin.pixels == 0 {
-            self.over_smooth_risk = 0.0;
             self.notes.push("皮肤区无有效像素，未评估纹理保留".into());
-        } else if self.skin.texture_keep_ratio < 0.25 {
-            self.over_smooth_risk = 1.0;
-            self.notes.push("皮肤高频保留率过低，疑似过度磨皮".into());
-        } else if self.skin.texture_keep_ratio < 0.45 {
-            self.over_smooth_risk = 0.5;
-            self.notes.push("皮肤纹理保留偏低".into());
-        } else {
-            self.over_smooth_risk = 0.0;
+        } else if let Some(note) = report::over_smooth_risk_note(self.over_smooth_risk) {
+            self.notes.push(note.into());
         }
         // —— 保护泄漏 ——
         if self.protected.pixels == 0 {

@@ -71,11 +71,17 @@ pub fn run_skin_retouch(
     let tone_even = (beauty.tone_even.clamp(0.0, 100.0) / 100.0) * 0.7;
     let (low, high) =
         split_planes(image, mask, &rgb, radius, eps, tone_even, &process_w, cancel)?;
-    let high_keep = (0.18
-        + 0.42 * beauty.texture.clamp(0.0, 100.0) / 100.0
-        + 0.15 * beauty.detail.clamp(0.0, 100.0) / 100.0
-        - 0.12 * strength)
-        .clamp(0.10, 0.85);
+    // 高频回注比例：按「目标纹理保留率」直接标定，而不是随手常数。
+    // 目标（lap 能量口径，1600px 预览实测）：自然档 ≈0.70、精修 ≈0.62、
+    // 高级 ≈0.55、阶段0 只磨皮 72 强度 ≈0.58，全部落在 0.55–0.75 目标区间；
+    // 强度越高回注越少（保区分度），texture/detail 越高回注越多（护毛孔）。
+    let texture01 = beauty.texture.clamp(0.0, 100.0) / 100.0;
+    let detail01 = beauty.detail.clamp(0.0, 100.0) / 100.0;
+    // 强度斜率 -0.42：让自然/精修/高级三档的外部高频保留拉开到 ≈0.70/0.65/0.62，
+    // 同时保留 72 强度的阶段 0 场景仍在 0.63–0.65，整体落在 0.55–0.75 目标区间。
+    let high_keep = (0.84 + 0.20 * (texture01 - 0.50) + 0.10 * (detail01 - 0.30)
+        - 0.42 * (strength - 0.50))
+        .clamp(0.10, 0.95);
     // 重组：以平滑低频 + 受控高频为“基础皮肤”
     for i in 0..n {
         for c in 0..3 {

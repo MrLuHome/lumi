@@ -9,7 +9,9 @@ pub mod filter;
 pub mod frequency;
 pub mod fusion;
 pub mod lab;
+pub mod lip_exclusion;
 pub mod quality;
+pub mod report;
 pub mod skin_engine;
 pub mod smoothing;
 pub mod texture_protect;
@@ -82,6 +84,12 @@ pub fn apply_face_retouch(
     report.blemish_detected = blemish.detected;
     report.blemish_repaired = blemish.repaired;
     report.blemish_skipped = blemish.skipped_reason;
+
+    // 阶段 B：唇部（嘴/唇带）不属于皮肤，必须在磨皮之前从蒙版剔除。
+    // 祛痘仍使用原始蒙版（blemish.rs 由 lead 维护，本阶段不改其输入语义）；
+    // 磨皮/肤色/眼周都使用剔除唇带后的蒙版。
+    let lip_filtered = lip_exclusion::exclude_lips_from_mask(mask, geometry);
+    let mask = lip_filtered.as_ref().unwrap_or(mask);
 
     // S1 核心：双边网格 + 频率分离 + 纹理保护 + 融合
     let out = skin_engine::run_skin_retouch(
