@@ -12,6 +12,7 @@ pub mod decoder;
 pub mod encoder;
 pub mod export;
 pub mod geometry;
+pub mod history;
 pub mod operations;
 pub mod params;
 pub mod pipeline;
@@ -20,6 +21,7 @@ pub mod preview;
 pub mod project;
 pub mod qc;
 pub mod raw;
+pub mod render_target;
 
 pub use buffer::Image16;
 pub use cancel::CancelToken;
