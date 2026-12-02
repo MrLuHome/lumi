@@ -1,0 +1,130 @@
+# LUMI RETOUCH · AI 修图能力建设 V1 验收报告
+
+> 日期：2026-12-02 · 基线：`a0c2ce9`（本报告随提交一起入库）
+> 范围：14 项专业 AI 修图能力 + 七个统一底层引擎 + 阶段 1–6 交付
+> 状态：**工程交付完成**；**人工视觉验收未进行**（必须由真人完成，不是本报告的结论）
+
+---
+
+## 0. 一句话结论
+
+14 项能力全部有**真实可用的 UI 入口 + 真实执行的后端算法 + 执行状态与失败原因**，其中
+**2 项 Verified**（批量处理、前后对比）、**12 项 Partial**（真实执行但受「无许可模型」与「人工验收未做」限制），
+**0 项 Blocked 整体阻塞**；统一七引擎与预览/导出同管线已落地。
+**不能据此宣称「专业级视觉质量」**——本报告只提供结构指标、可复跑数据与真实照片对比图，
+主观效果必须由真人盲评。
+
+---
+
+## 1. 功能矩阵（14 项）
+
+状态口径：`Verified` = 全链路可用且有自动化与真实照片证据；`Partial` = 真实执行，但能力受模型/分割精度或人工验收限制。
+
+| # | 功能 | 状态 | UI 入口 | 后端实现 | 真实照片证据 |
+|---|------|------|---------|----------|--------------|
+| 1 | AI 去路人 | Partial | 「AI 修复」→ 去路人 | `ai_engine/repair/` + `ai_engine/inpaint/`（Patch 平移合成 / 扩散填充），管线 0.01 阶段 | `docs/assets/ai_suite/stage2/street_scene_01_remove_passerby.png`（含真实失败降级案例） |
+| 2 | AI 祛纹身 | Partial | 「AI 修复」→ 祛纹身 | 同上（皮肤蒙版 + 手动涂抹 + 纹理补丁） | 能力表 UI 如实标注 autoDetect=false |
+| 3 | AI 去胡渣 | Partial | 「AI 修复」→ 去胡渣 | 同上（皮肤邻域纹理补丁） | 不宣称 AI 自动去胡渣（UI 文案说明） |
+| 4 | AI 消除穿帮 | Partial | 「AI 修复」→ 消除穿帮 | 同上；选区外逐像素保护有测试断言 | `test-assets/ai-suite/clutter_object_01.jpg` 回归 |
+| 5 | AI 补光 | Partial | 「人像美化」→ 补光四模式 | `ai_engine/retouch/relight.rs`，管线 0.51 阶段 | `docs/assets/ai_suite/stage3/*_relight*.png`（5 张真人照） |
+| 6 | 换天空 | Partial | 「光影与天空」→ 六个预设 + 自定义图 | `ai_engine/sky/`（梯度+连通性选区、程序化渐变/自定义素材、环境光协调、边缘羽化），管线 0.53 阶段 | `docs/assets/ai_suite/stage4/sky_island_dusk_01_sky_sunset.png`（成功）；`sky_trees_01_*.png`（强遮挡失败，如实保留） |
+| 7 | 中性灰磨皮 | Partial（磨皮本体 Verified） | 「人像美化」→ 中性灰磨皮滑杆 | `ai_engine/retouch/neutral_gray.rs` + Skin Engine V3（`retouch/skin_engine.rs`） | `docs/assets/ai_suite/stage3/bearded_man_01_neutralgray.png` |
+| 8 | 智能调色 | Partial | 「色彩与滤镜」→ 智能调色（影调/色彩/HSL + 智能建议） | `image_engine/color_suggest.rs`（统计规则，非语义 AI）+ 统一调色管线 | `docs/assets/ai_suite/stage5/smartcolor_normal-frontal-01-rainer_orig_vs_suggest.png` |
+| 9 | 局部调色 | Partial | 「色彩与滤镜」→ 局部调色（画笔/线性/径向/主体/背景） | `ai_engine/local_adjust/layers.rs`，管线 0.92 阶段 | `docs/assets/ai_suite/stage5/local_{linear,radial,brush}_<photo>_orig_vs_local.png`（applied 111 万/49 万/6.1 万 px） |
+| 10 | AI 追色 2.0 | Partial | 「色彩与滤镜」→ 智能调色 → AI 追色卡片 | `ai_engine/color_match/`（LAB 统计匹配 + 光影迁移 + 肤色/高光保护），管线 0.91 阶段 | `docs/assets/ai_suite/stage5/rainer_warm_smile_colormatch.png`、`cheroot_dusk_colormatch.png` |
+| 11 | 滤镜预设 | Partial（后端 Verified） | 「色彩与滤镜」→ 滤镜预设 | `image_engine/preset.rs`（14 内置 + 自定义管理 + 当前照片真实渲染缩略图） | `docs/assets/ai_suite/stage5/preset_<key>_<photo>_orig_vs_preset.png` ×18（9 款 × 2 张真人照） |
+| 12 | 批量处理 | **Verified** | 左栏「批量处理」→ 宽工作区 | `commands/batch.rs`（队列/进度/暂停/取消/失败重试/冲突策略/原子写）+ `batchPrefs.ts` 设置持久化 | `docs/AI_SUITE_V1_STAGE6_REPORT.md` §1 逐项证据与 14 个后端单测 |
+| 13 | 前后对比 | **Verified** | 画布按住看原图；顶栏「分屏对比」 | `CanvasStage.tsx`（按住原图 / 分屏滑块）；差异图后端取证 | `docs/assets/ai_suite/stage5/compare_split_*.png`、`compare_diff_*.png`（差分比 10.4%） |
+| 14 | 牙齿美白 | Partial | 「人像美化」→ 牙齿美白 | `ai_engine/retouch/teeth.rs` 三层门控（几何/颜色/连通结构） | `docs/assets/ai_suite/stage3/teeth_real/teeth_smile_01_teeth.png`（真实露牙照：621px、Δluma 0.0266、唇 Δ0） |
+
+---
+
+## 2. 任务书 §7 十条验收对照
+
+| # | 验收项 | 结论 | 说明与证据 |
+|---|--------|------|-----------|
+| 1 | 真实可用的 UI | ✅ | 左栏六组（精修/AI 修复/人像美化/光影与天空/色彩与滤镜/批量处理），每个条目对应真实面板；所有面板调用真实命令（`invoke` → Rust），无占位按钮。唯一遗留：`Inspector` 旧树仍为不可达死代码（不显示、不参与构建逻辑）。 |
+| 2 | 真实的后端算法 | ✅ | 七引擎：Mask（`ai_engine/mask/`）、Segmentation（`ai_engine/segmentation/engine.rs`）、Inpainting（`ai_engine/inpaint/`）、LocalAdjust（`ai_engine/local_adjust/`）、Color（`image_engine/color*.rs` + `preset.rs`）、History（`image_engine/history.rs`，前端快照历史在跑）、Render（`image_engine/pipeline.rs` + `render_target.rs`）。 |
+| 3 | 执行状态与错误处理 | ✅ | 每个后端对象都有状态字段：`InpaintQuality.degraded/method_used`、`SkyReport.mode/warnings`、`RelightReport.skipped_reason`、`TeethReport.detected/skipped_reason`、`ColorMatchReport.notes`、`BatchTask.error`；UI 逐条展示（如「未检测到可用牙齿区域」「参考图不可用」）。 |
+| 4 | 单元测试 + 集成测试 | ✅ | `cargo test --lib` **693 passed / 3 ignored**；集成测试文件：`local_adjust_layers`(7)、`color_match_pipeline`(5)、`sky_stage4`(5)、`repair_pipeline`(3)、`repair_service`(5)、`stage3_beauty`(5)、`teeth_real_case`、`render_consistency`(4)、`stage5_evidence`(4)、`stage6_perf`(3) 等；前端 `vitest` **202 passed / 1 skipped**。 |
+| 5 | 真实照片前后对比 | ⚠️ 部分 | 已产出证据见 §1 末列与 `docs/assets/ai_suite/**`；**但没有人眼盲评结论**。素材来自 Wikimedia Commons（逐张许可与 SHA256 见 `docs/SKIN_ENGINE_V3_IMAGE_SOURCES.md`、`test-assets/ai-suite/SOURCES.md`，`test-assets/` 不入库）。 |
+| 6 | 不破坏选区外内容 | ✅（有断言） | 修复：`max_outside_delta == 0` 且逐像素断言；局部调色：选区外逐字节不变；天空：非天空区仅环境光 tint 且有高光/肤色保护；牙齿/中性灰：蒙版外逐像素不变。 |
+| 7 | 撤销 / 重做 | ✅（前端快照） | 所有新功能参数都在统一 `EditParams` 内，走 `editorStore` 的 `apply/updateParams`（同一撤销栈，上限 100，600ms 合并）；复制/粘贴参数有测试。**已知限制**：历史仍是前端快照（不含 RAW/导出/批量），阶段 1 的后端 History 栈未接 IPC。 |
+| 8 | 预览与导出一致 | ✅（同管线） | 预览与导出共用 `pipeline::render_with_report`；`render_consistency` 4 个集成测试覆盖同尺寸逐字节一致与缩放后差异上限。**已知限制**：质量指标按 1600px 标定，跨分辨率口径不完全可比（阶段 5 报告已列）。 |
+| 9 | 无接缝/色块/光晕/伪影 | ⚠️ 结构指标通过 | 天空边缘羽化、修复羽化、局部调色软边均有测试；但**没有逐项视觉伪影检查**，不能声明「无伪影」。 |
+| 10 | Apple Silicon 本地运行 | ✅ | 全部推理在 CPU（tract-onnx），无云端依赖；release 实测：全功能预览 1160ms / 导出 3739ms（16GB Memory 机器），峰值 RSS 在 40MP 场景约 3.2GB（阶段 6/性能报告）。 |
+
+---
+
+## 3. 各阶段交付索引
+
+| 阶段 | 内容 | 提交 | 报告 |
+|------|------|------|------|
+| 审计 | 14 项现状、七引擎缺口、模型候选与许可风险 | `5dbcea9` | `docs/AI_SUITE_V1_AUDIT.md`、`docs/AI_SUITE_V1_PLAN.md`、`docs/audit/stage1/*` |
+| 1 | Mask / Inpaint / LocalAdjust / History / RenderTarget / Cache+Scheduler / Segmentation 骨架 | `e4cbe66`…`ba00c85` | `docs/AI_SUITE_V1_STAGE1_REPORT.md` |
+| 2 | AI 修复四件套（手动选区 + Patch/Fill + 降级） | `604c4f7`、`e42ea80`、`695e437` | `docs/AI_SUITE_V1_STAGE2_REPORT.md` |
+| 3 | 中性灰磨皮 / 牙齿美白 / 四种补光 | `be2befe`、`28f9c3e`、`4f12a4f` | `docs/AI_SUITE_V1_STAGE3_REPORT.md` |
+| 4 | 天空替换（六预设 + 自定义 + 环境光，诚实降级） | `5d9e71b` | `docs/AI_SUITE_V1_STAGE4_REPORT.md` |
+| 5 | 智能调色 / 局部调色 / AI 追色 2.0 / 滤镜预设 | `9a44dbc`、`0183f55`、`369e61d`、`19d7397` | `docs/AI_SUITE_V1_STAGE5_REPORT.md` |
+| 6 | 批量 / 对比 / 复制 / 预设管理 / 性能 / 左侧分组 | `9226f81`、`3ae9081`、`3288fb2`、`93462b7` | `docs/AI_SUITE_V1_STAGE6_REPORT.md` |
+| 收尾 | 真实照片证据包、批量设置持久化、交互式预览 | `1dea8f9`、`a0c2ce9` | 本报告 |
+
+---
+
+## 4. 模型与许可（逐项如实披露）
+
+- **随包模型**（仅 2 个，已登记 `docs/MODEL_LICENSE_REGISTER.md`）：
+  - YuNet 2023mar（人脸检测，MIT，SHA256 `8f2383e4…`）；
+  - MediaPipe Selfie Multiclass 256（6 类皮肤解析，Apache-2.0，训练数据条款待核验，SHA256 `485774fe…`）。
+- **未引入的 AI 模型**（因此相关能力只做「手动选区 + 传统算法 + 如实降级」）：
+  - Inpainting（LaMa / MI-GAN）：权重许可与训练数据条款需拍板；`tract-onnx` 目前只支持单输入 F32 NCHW 固定 shape，双输入模型需先扩展契约；
+  - 天空语义分割：候选（SkySA/SegFormer 等）许可或下载渠道均未核实，网络下载不稳定；
+  - 牙齿分割 / 人脸 478 点：许可未核实。
+- 规则遵循：未因 README 声称 MIT 就认定权重可商用；AGPL/非商业/研究限制组件一律未引入。
+- 素材：`test-assets/` 全部为 Wikimedia Commons 授权照片，逐张记录作者/许可/SHA256；**不随仓库分发**。
+
+---
+
+## 5. 明确未完成 / 需用户决策
+
+**需要用户拍板（阻塞项）**
+1. 是否接受「训练数据条款 Unverified」的本地模型（如实披露 + 首次使用提示 + 按需下载）——决定 Inpainting/天空/牙齿能否从「传统算法」升级为「AI 模型」；
+2. 是否引入 AGPL/非商业类模型（当前一律不引入）。
+
+**需要真人完成**
+3. 人工视觉盲评：14 项功能的正常/困难/失败场景，用真实照片与导出文件做 A/B；**在上述完成前不得对外称「专业级」**。
+
+**工程剩余（可继续做，不阻塞验收）**
+4. 批量引擎并行（当前单 worker 顺序队列）、分割推理预热；
+5. 前后对比「差异模式」接入 UI（后端取证已有）；
+6. 后端 History 栈接 IPC（当前撤销/重做仍为前端快照）；
+7. RAW 文件菜单入口、批量设置跨机器同步（P2）。
+
+---
+
+## 6. 复跑命令
+
+```bash
+# 后端
+cd src-tauri
+cargo test --lib                                   # 693 passed / 3 ignored
+cargo test --test one_click_regression             # 产品回归 4 passed
+cargo test --test local_adjust_layers              # 局部调色 7 passed
+cargo test --test color_match_pipeline             # 追色 5 passed
+cargo test --test sky_stage4                       # 天空 5 passed
+cargo test --test stage3_beauty                    # 人像美化 5 passed
+cargo test --test teeth_real_case                  # 牙齿真实案例
+cargo test --test render_consistency               # 预览/导出一致性 4 passed
+cargo test --test stage5_evidence -- --nocapture --test-threads=1   # 重新生成 18 张预设/调色/对比证据（约 173s）
+
+# 前端
+pnpm exec tsc --noEmit
+npx vitest run                                     # 202 passed / 1 skipped
+pnpm run build
+
+# 性能（release）
+cargo test --release --test stage6_perf -- --ignored --nocapture --test-threads=1
+```
+
+> 说明：`test-assets/` 与 `docs/assets/` 均不入版本库；证据图由上述测试在本地重新生成。
+> 本报告的每一项数字都可在本机复跑得到，未使用编造数据。
