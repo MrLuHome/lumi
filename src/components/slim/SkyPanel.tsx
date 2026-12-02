@@ -10,6 +10,7 @@ import {
   type SkyPresetKind,
 } from "../../state/params";
 import { Slider } from "../ui/Slider";
+import { AdvancedSection } from "./AdvancedSection";
 import { OriginalViewControls } from "../OriginalViewControls";
 
 const PRESET_KEYS: SkyPresetKind[] = ["sunset", "blue", "overcast", "golden", "night", "storm"];
@@ -36,7 +37,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 /**
  * 光影与天空面板（阶段 4）。
  *
- * 诚实说明：仓库没有可用的天空语义分割模型，当前天空选区是「颜色梯度 + 连通性」
+ * 诚实说明：仓库没有可用的自动天空识别，当前天空选区是「亮部/浅色区域」
  * 的辅助方案，不是 AI 分割。报告与 UI 都会明确标注这一点；复杂边缘（树枝/发丝）
  * 可能不完美。自定义天空素材由后端解码后保存为本地文件，参数里只存路径。
  */
@@ -180,7 +181,7 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
         {showMask && maskPreview ? (
           <span className="sky-mask-caption">
             候选 {Math.round(maskPreview.skyRatio * 100)}% · 地平线 y={maskPreview.horizonY} ·{" "}
-            {maskPreview.mode === "occluded" ? "强遮挡辅助" : "梯度候选"}
+            {maskPreview.mode === "occluded" ? "强遮挡辅助" : "亮部候选"}
           </span>
         ) : null}
       </div>
@@ -194,8 +195,8 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
       <div className="sky-notice is-warning">
         <AlertTriangle size={12} />
         <span>
-          当前没有可用的天空分割模型：选区为「颜色梯度 + 连通性」的辅助方案，不是 AI
-          语义分割。树枝、发丝、建筑边缘可能不完美，替换强度请从低往高试。
+          当前没有可用的自动天空识别：选区按「亮部/浅色区域」辅助判断，不是 AI 识别。
+          树枝、发丝、建筑边缘可能不完美，替换强度请从低往高试。
         </span>
       </div>
 
@@ -263,6 +264,7 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
             set((current) => ({ ...current, sky: { ...current.sky, strength: value } }), "天空替换强度")
           }
         />
+        <AdvancedSection>
         <Slider
           label="地平线偏移"
           value={params.sky.horizonOffset * 100}
@@ -305,9 +307,10 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
             set((current) => ({ ...current, sky: { ...current.sky, lightHarmonize: value } }), "环境光协调")
           }
         />
-        <p className="sky-hint">
-          环境光协调会把非天空区域轻微染上天空色，高光与肤色会被保护；默认 0 表示不改动主体光照。
-        </p>
+          <p className="sky-hint">
+            环境光协调会把非天空区域轻微染上天空色，高光与肤色会被保护；默认 0 表示不改动主体光照。
+          </p>
+        </AdvancedSection>
 
         <div className="sky-actions">
           <button type="button" className="sky-apply" onClick={() => fileInput.current?.click()}>

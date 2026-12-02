@@ -17,6 +17,7 @@ import { isDesktopRuntime } from "../lib/platform";
 import type { SubjectMaskStrokeKind } from "../state/params";
 import { selectActiveParams, useEditorStore } from "../state/editorStore";
 import { Slider } from "./ui/Slider";
+import { AdvancedSection } from "./slim/AdvancedSection";
 
 interface SubjectMaskPanelProps {
   photo: PhotoAsset | null;
@@ -153,88 +154,90 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
         onChange={setStrength}
       />
 
-      <div className="reshape-section-title">边缘处理</div>
-      <Slider
-        label="羽化"
-        value={mask.feather}
-        min={0}
-        max={100}
-        bipolar={false}
-        defaultValue={40}
-        suffix="%"
-        onChange={(value) =>
-          updateSubjectMask(
-            (current) => ({ ...current, feather: value }),
-            "羽化",
-            "subject:feather",
-          )
-        }
-      />
-      <Slider
-        label="扩张 / 收缩"
-        value={mask.expand}
-        min={-100}
-        max={100}
-        defaultValue={0}
-        onChange={(value) =>
-          updateSubjectMask(
-            (current) => ({ ...current, expand: value }),
-            "扩张收缩",
-            "subject:expand",
-          )
-        }
-      />
-      <Slider
-        label="边缘平滑"
-        value={mask.smooth}
-        min={0}
-        max={100}
-        bipolar={false}
-        defaultValue={15}
-        suffix="%"
-        onChange={(value) =>
-          updateSubjectMask(
-            (current) => ({ ...current, smooth: value }),
-            "边缘平滑",
-            "subject:smooth",
-          )
-        }
-      />
-      <Slider
-        label="发丝边缘辅助"
-        value={mask.hairProtect}
-        min={0}
-        max={100}
-        bipolar={false}
-        defaultValue={0}
-        suffix="%"
-        onChange={(value) =>
-          updateSubjectMask(
-            (current) => ({ ...current, hairProtect: value }),
-            "发丝边缘辅助",
-            "subject:hair",
-          )
-        }
-      />
-      <Slider
-        label="边缘去污染"
-        value={mask.decontaminate}
-        min={0}
-        max={100}
-        bipolar={false}
-        defaultValue={40}
-        suffix="%"
-        onChange={(value) =>
-          updateSubjectMask(
-            (current) => ({ ...current, decontaminate: value }),
-            "边缘去污染",
-            "subject:decontaminate",
-          )
-        }
-      />
-      <p className="param-hint">
-        去污染用邻近可信前景颜色估计边缘颜色，不会把边缘涂成固定色。复杂发丝无法可靠恢复时保留手动笔刷入口。
-      </p>
+      <AdvancedSection title="边缘处理（高级）">
+
+        <Slider
+          label="羽化"
+          value={mask.feather}
+          min={0}
+          max={100}
+          bipolar={false}
+          defaultValue={40}
+          suffix="%"
+          onChange={(value) =>
+            updateSubjectMask(
+              (current) => ({ ...current, feather: value }),
+              "羽化",
+              "subject:feather",
+            )
+          }
+        />
+        <Slider
+          label="扩张 / 收缩"
+          value={mask.expand}
+          min={-100}
+          max={100}
+          defaultValue={0}
+          onChange={(value) =>
+            updateSubjectMask(
+              (current) => ({ ...current, expand: value }),
+              "扩张收缩",
+              "subject:expand",
+            )
+          }
+        />
+        <Slider
+          label="边缘平滑"
+          value={mask.smooth}
+          min={0}
+          max={100}
+          bipolar={false}
+          defaultValue={15}
+          suffix="%"
+          onChange={(value) =>
+            updateSubjectMask(
+              (current) => ({ ...current, smooth: value }),
+              "边缘平滑",
+              "subject:smooth",
+            )
+          }
+        />
+        <Slider
+          label="发丝边缘辅助"
+          value={mask.hairProtect}
+          min={0}
+          max={100}
+          bipolar={false}
+          defaultValue={0}
+          suffix="%"
+          onChange={(value) =>
+            updateSubjectMask(
+              (current) => ({ ...current, hairProtect: value }),
+              "发丝边缘辅助",
+              "subject:hair",
+            )
+          }
+        />
+        <Slider
+          label="边缘去污染"
+          value={mask.decontaminate}
+          min={0}
+          max={100}
+          bipolar={false}
+          defaultValue={40}
+          suffix="%"
+          onChange={(value) =>
+            updateSubjectMask(
+              (current) => ({ ...current, decontaminate: value }),
+              "边缘去污染",
+              "subject:decontaminate",
+            )
+          }
+        />
+        <p className="param-hint">
+          去污染用邻近可信前景颜色估计边缘颜色，不会把边缘涂成固定色。复杂发丝无法可靠恢复时保留手动笔刷入口。
+        </p>
+      </AdvancedSection>
 
       <div className="warp-actions">
         <button

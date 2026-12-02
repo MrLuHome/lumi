@@ -3053,6 +3053,47 @@
   color: var(--text-4);
 }
 
+.advanced-section {
+  margin: 10px 0 4px;
+  border-top: 1px solid var(--border-soft, rgba(255, 255, 255, 0.08));
+  padding-top: 8px;
+}
+
+.advanced-section > summary {
+  cursor: pointer;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-3, #9aa4b2);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.advanced-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced-section > summary::before {
+  content: "▸";
+  font-size: 10px;
+  transition: transform 120ms ease;
+}
+
+.advanced-section[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.advanced-section[open] > summary {
+  color: var(--text-2, #c7ced8);
+  margin-bottom: 6px;
+}
+
+.advanced-body {
+  padding-left: 2px;
+}
+
 .task-output.muted {
   opacity: 0.4;
 }

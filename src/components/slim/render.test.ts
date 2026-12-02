@@ -5,6 +5,7 @@ import App from "../../App";
 import { OneClickNotices, OneClickPanel, toNormalizedFace } from "./OneClickPanel";
 import { ManualNotice, ManualPanel } from "./ManualPanel";
 import { SubjectMaskPanel } from "../SubjectMaskPanel";
+import { SkyPanel } from "./SkyPanel";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { useEditorStore } from "../../state/editorStore";
 import { plainMessage } from "./analysis";
@@ -77,6 +78,19 @@ describe("双入口界面冒烟", () => {
     expect(html).toContain("添加前景");
     expect(html).toContain("画笔半径");
     expect(html).toContain("局部调色");
+    expect(html).toContain("边缘处理（高级）");
+    expect(html).toContain("<details");
+    for (const word of BANNED) expect(html).not.toContain(word);
+  });
+
+  it("天空面板把专业参数收进可展开的高级设置", () => {
+    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
+    const html = renderToStaticMarkup(createElement(SkyPanel, { photo: photo() }));
+    expect(html).toContain("天空预设");
+    expect(html).toContain("替换强度");
+    expect(html).toContain("高级设置");
+    expect(html).toContain("地平线偏移");
+    expect(html).toContain("<details");
     for (const word of BANNED) expect(html).not.toContain(word);
   });
 
