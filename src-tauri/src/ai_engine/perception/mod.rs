@@ -6,18 +6,21 @@
 //!
 //! | Provider | 模型 | 状态 |
 //! |---|---|---|
-//! | 人类解析（皮肤/头发/衣服/背景） | MediaPipe Selfie Multiclass 256×256 | ✅ 真实推理 |
+//! | 人类解析（皮肤/头发/衣服/背景，单脸 ROI） | MediaPipe Selfie Multiclass 256×256 | ✅ 真实推理 |
+//! | 整图人像解析（人体/背景/头发/衣服近似） | 同一模型整图输入 | ✅ 真实推理（粗粒度，非整图语义分割） |
 //! | 人脸检测（5 点） | YuNet 2023mar | ✅（`ai::face`，不在本模块） |
 //! | 人脸密集关键点（478 点） | — | ❌ 待接入（见 Phase A 报告） |
 //! | 人脸语义解析（五官分区） | — | ❌ 待接入 |
 //! | 人体姿态 | — | ❌ 待接入 |
-//! | 自动人像/人体分割 | — | ❌ 待接入（人物蒙版仍为手绘） |
+//! | 精确人体/前景分割 | BiRefNet 类 | ❌ 未接入（当前只有上面的粗粒度近邻，人物蒙版仍以手绘为主） |
 
 pub mod cache;
+pub mod full_parsing;
 pub mod human_parsing;
 pub mod mask;
 
 pub use cache::{fingerprint, global as global_cache, PerceptionCache, PerceptionKey};
+pub use full_parsing::{parse_full_image, FullParsing, FULL_PARSE_MAX_EDGE};
 pub use human_parsing::{parse, CoverageReport, Parsing};
 pub use mask::Mask;
 

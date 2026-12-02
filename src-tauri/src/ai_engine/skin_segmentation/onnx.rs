@@ -203,15 +203,31 @@ fn build_crop(
     let center_x = x0 as f32 + width as f32 * 0.5;
     let center_y = y0 as f32 + height as f32 * 0.5;
     // 1.5× 包围盒较长边，覆盖全脸与少量上下文，同时不引入过多背景。
-    let side = ((width.max(height) as f32 * 1.5).round() as u32).max(16);
-    let crop_x = (center_x - side as f32 * 0.5).round();
-    let crop_y = (center_y - side as f32 * 0.5).round();
+    let side = ((width.max(height) as f32 * 1.5).round() as u32).max(16) as f32;
+    build_square_crop(image, center_x, center_y, side)
+}
 
-    let mut raw = RgbImage::new(side, side);
+/// 以任意中心/边长取正方形裁剪并缩放到 256×256 RGB（越界用边缘复制）。
+///
+/// 与 `build_crop` 的差别只有裁剪几何；所有模型输入的预处理必须走这里，
+/// 保证「整图解析」与「单脸解析」在色彩/缩放上是同一套口径。
+/// 返回 (裁剪图, 裁剪左上角 x, 裁剪左上角 y, 裁剪边长)。
+fn build_square_crop(
+    image: &Image16,
+    center_x: f32,
+    center_y: f32,
+    side: f32,
+) -> (RgbImage, f32, f32, f32) {
+    let side = side.max(16.0);
+    let side_px = side.round().max(1.0) as u32;
+    let crop_x = (center_x - side * 0.5).round();
+    let crop_y = (center_y - side * 0.5).round();
+
+    let mut raw = RgbImage::new(side_px, side_px);
     let max_x = image.width().saturating_sub(1) as i32;
     let max_y = image.height().saturating_sub(1) as i32;
-    for local_y in 0..side {
-        for local_x in 0..side {
+    for local_y in 0..side_px {
+        for local_x in 0..side_px {
             let source_x = (crop_x as i32 + local_x as i32).clamp(0, max_x) as u32;
             let source_y = (crop_y as i32 + local_y as i32).clamp(0, max_y) as u32;
             let pixel = image.get_pixel(source_x, source_y).0;
@@ -227,7 +243,40 @@ fn build_crop(
         }
     }
     let resized = image::imageops::resize(&raw, INPUT_SIDE, INPUT_SIDE, FilterType::Triangle);
-    (resized, crop_x, crop_y, side as f32)
+    (resized, crop_x, crop_y, side)
+}
+
+/// 整图解析：以图像中心为中心、边长为图像长边的正方形裁剪，跑同一个人像解析模型。
+///
+/// 用途：把「背景 / 头发 / 衣服 / 皮肤 / 其他」六类语义从单脸 ROI 扩展到整张照片，
+/// 供「人体/背景」近似区域使用（例如背景保护、人物大致区域）。
+///
+/// ## 诚实边界
+///
+/// - 模型是按**单个人像**训练的自拍分割模型，不是整图语义分割；
+///   多人、小人物、复杂场景（建筑/街景）结果只能当粗粒度先验。
+/// - 输入被缩放到 256×256，边缘精度有限；不得声称这是 BiRefNet 级抠图。
+/// - 越界区域用边缘复制填充（与 `build_square_crop` 一致）。
+pub fn infer_full(image: &Image16) -> AppResult<RawParsing> {
+    if image.width() == 0 || image.height() == 0 {
+        return Err(AppError::InvalidInput("空图像无法做整图解析".into()));
+    }
+    let plan = load().ok_or_else(|| {
+        AppError::Unsupported(
+            last_failure().unwrap_or_else(|| "皮肤解析模型不可用".to_string()),
+        )
+    })?;
+    let side = image.width().max(image.height()).max(16) as f32;
+    let center_x = image.width() as f32 * 0.5;
+    let center_y = image.height() as f32 * 0.5;
+    let (crop, crop_x, crop_y, crop_side) = build_square_crop(image, center_x, center_y, side);
+    let probabilities = run_segmentation(&plan, &crop)?;
+    Ok(RawParsing {
+        probabilities,
+        crop_x,
+        crop_y,
+        crop_side,
+    })
 }
 
 /// 预处理 `[1,3,256,256]` F32 RGB [-1,1] → run → axis=1 softmax → 皮肤概率图。
