@@ -29,13 +29,25 @@
 | 批量渲染 | Verified | `BatchWorkspace.tsx` + `src-tauri/src/commands/batch.rs:423-524`（队列/进度/暂停/取消/冲突策略/原子写） | 无 |
 | 失败重试 | Verified | `BatchWorkspace.tsx`「重试失败」+ `batchRetryFailed`（`backend.ts:648`）+ `commands/batch.rs` 单测 14 个 | 无 |
 | 结果清单/进度/取消 | Verified | `BatchSnapshot`（`backend.ts` 类型）+ 任务条 UI | 无 |
-| 批量设置持久化 | **Partial** | 批量面板状态只存在组件 state（`BatchWorkspace.tsx:57-90` 无 localStorage） | 关闭工作区后设置归零（P2，不影响正确性） |
+| 批量设置持久化 | **Verified（本轮补齐）** | 新增 `src/state/batchPrefs.ts`（键 `lumi.batchPrefs.v1`，逐字段校验、损坏回退默认、写失败静默）+ `editorStore` 启动读取、五个 setter 写回；单测 `src/state/batchPrefs.test.ts` 5 passed（含损坏缓存/配额异常） | 输出目录跨机器迁移仍需手动改（本地偏好，符合预期） |
 | 前后对比：按住原图 | Verified | `CanvasStage.tsx:519-523`（`holdOriginal` 渲染原图） | 无 |
 | 前后对比：分屏 | Verified | `CanvasStage.tsx:811-833`（可拖分割线）+ 顶栏「分屏对比」 | 无 |
-| 前后对比：滑块/差异 | **Partial** | 分屏滑块已可拖，但独立「滑块模式/并排/差异」未做 | 任务书要求「滑块、分屏」两项，现为同一套分屏滑块；差异图未做 |
+| 前后对比：滑块/差异 | **Partial** | 分屏滑块已可拖（同分辨率 1:1 对照）；后端差异图取证见 `docs/assets/ai_suite/stage5/compare_diff_*.png`（|成片−原图|×6，实测最大单通道差 6834＝10.4%）；`compare_split_*.png` 为同分辨率分屏样张 | 任务书要求「滑块、分屏」两项已满足；独立「差异模式」仅取证未接入 UI（P2） |
 | 参数复制 | Verified | 编辑菜单「复制参数/粘贴参数」（`TopBar.tsx:114-116`，⌥⌘C/⌥⌘V）+ `editorStore.copyParams/pasteParams`（走撤销栈）+ `editorStore.test.ts:189-197` | 无 |
 | 预设管理 | Verified | 顶栏「滤镜预设」→ `PresetPanel`（保存/重命名/删除/导入/导出/真实缩略图 `preset_previews`） | 无 |
 | 入口分组 | **Verified** | 新增左栏功能分组 `src/components/slim/SlimRail.tsx`：精修 / AI 修复 / 人像美化 / 光影与天空 / 色彩与滤镜 / 批量处理（批量直接进入宽工作区）；顶栏入口收进菜单，避免两套导航 | RAW 仍在「文件」菜单（专业功能，不进主分组） |
+
+### 1.1 阶段 6 视觉证据（本地生成，`docs/assets/ai_suite/stage5/`）
+
+| 证据 | 说明 |
+| --- | --- |
+| `preset_<key>_<photo>_orig_vs_preset.png` × 18 | 9 款内置预设 × 2 张真人照（原图 ⎮ 预设），全部 warnings=0 |
+| `smartcolor_normal-frontal-01-rainer_orig_vs_suggest.png` | 智能建议（曝光−27 / 对比+9 / 高光−5 / 黑场−35 / 色温−36）应用前后 |
+| `local_linear/radial/brush_*_orig_vs_local.png` | 三类局部选区真实执行：applied 1,115,200 / 495,432 / 61,713 px |
+| `compare_split_normal-frontal-01-rainer.png` | 前后对比「分屏」样张（左原图/右成片，同分辨率） |
+| `compare_diff_normal-frontal-01-rainer.png` | 差异图（|成片−原图|×6），用于核对改动范围 |
+
+生成方式：`cargo test --test stage5_evidence -- --nocapture --test-threads=1`（4 passed，173s，素材缺失时自动跳过）。
 
 ## 2. 性能测量（Apple Silicon / 16GB，真实照片，release 构建）
 

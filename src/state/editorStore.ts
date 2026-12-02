@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { loadBatchPrefs, saveBatchPrefs } from "./batchPrefs";
 import type {
   AnalysisReport,
   BackgroundImageInfo,
@@ -962,11 +963,11 @@ export function createEditorStore() {
 
       batchSelection: [],
       batchSnapshot: null,
-      batchOutputDir: "",
-      batchNaming: "{name}-lumi",
-      batchStartIndex: 1,
-      batchConflict: "skip",
-      batchSettings: DEFAULT_EXPORT,
+      batchOutputDir: initialBatchPrefs.outputDir,
+      batchNaming: initialBatchPrefs.naming,
+      batchStartIndex: initialBatchPrefs.startIndex,
+      batchConflict: initialBatchPrefs.conflict,
+      batchSettings: initialBatchPrefs.settings,
       toggleBatchSelection: (photoId) =>
         set((state) => ({
           batchSelection: state.batchSelection.includes(photoId)
@@ -975,12 +976,26 @@ export function createEditorStore() {
         })),
       setBatchSelection: (batchSelection) => set({ batchSelection }),
       setBatchSnapshot: (batchSnapshot) => set({ batchSnapshot }),
-      setBatchOutputDir: (batchOutputDir) => set({ batchOutputDir }),
-      setBatchNaming: (batchNaming) => set({ batchNaming }),
-      setBatchStartIndex: (batchStartIndex) =>
-        set({ batchStartIndex: Math.max(1, Math.round(batchStartIndex || 1)) }),
-      setBatchConflict: (batchConflict) => set({ batchConflict }),
-      setBatchSettings: (batchSettings) => set({ batchSettings }),
+      setBatchOutputDir: (batchOutputDir) => {
+        set({ batchOutputDir });
+        persistBatchPrefs(get());
+      },
+      setBatchNaming: (batchNaming) => {
+        set({ batchNaming });
+        persistBatchPrefs(get());
+      },
+      setBatchStartIndex: (batchStartIndex) => {
+        set({ batchStartIndex: Math.max(1, Math.round(batchStartIndex || 1)) });
+        persistBatchPrefs(get());
+      },
+      setBatchConflict: (batchConflict) => {
+        set({ batchConflict });
+        persistBatchPrefs(get());
+      },
+      setBatchSettings: (batchSettings) => {
+        set({ batchSettings });
+        persistBatchPrefs(get());
+      },
       applyExternalParams: (photoId, next, label) => {
         if (!editable()) return;
         const state = get();
@@ -2337,6 +2352,19 @@ export function createEditorStore() {
         if (get().notice?.id === id) set({ notice: null });
       },
     };
+  });
+}
+
+/** 批量偏好是机器级设置（见 `batchPrefs.ts`），启动时读取一次，修改时写回。 */
+const initialBatchPrefs = loadBatchPrefs();
+
+function persistBatchPrefs(state: EditorState): void {
+  saveBatchPrefs({
+    outputDir: state.batchOutputDir,
+    naming: state.batchNaming,
+    startIndex: state.batchStartIndex,
+    conflict: state.batchConflict,
+    settings: state.batchSettings,
   });
 }
 

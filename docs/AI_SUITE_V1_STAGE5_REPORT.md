@@ -54,6 +54,7 @@
 - 前端：新增「滤镜预设」入口渲染 `PresetPanel`（分类 tab、缩略图、应用、保存当前为预设、导入导出）。
 - 测试：预设模块单测 `>=12 个内置预设且参数互不雷同`、`不含对象数据`；`cargo test --lib` 693 passed。
 - 限制：预设缩略图为当前照片的 240px 真实渲染（不是固定样张库）；UI 未做人工点检（无真人盲评）。
+- **真实照片样张**（任务书「预设必须有真实照片样张」）：`src-tauri/tests/stage5_evidence.rs` 用两张真人照（`normal-frontal-01-rainer`、`normal-frontal-15-beer`）× 9 款内置预设渲染 18 张「原图 | 预设」2 联图，输出到 `docs/assets/ai_suite/stage5/preset_<key>_<photo>_orig_vs_preset.png`；warnings 全为 0（预设中的美肤模板均成功匹配到人脸）。
 
 ## 5. 统一管线与一致性
 
@@ -72,9 +73,9 @@
 ## 7. 测试与回归
 
 - `cargo test --lib`：693 passed / 3 ignored
-- 新增集成测试：`local_adjust_layers` 7、`color_match_pipeline` 5、`color_match_visuals` 1
+- 新增集成测试：`local_adjust_layers` 7、`color_match_pipeline` 5、`color_match_visuals` 1、`stage5_evidence` 4（预设 18 张/智能调色/三类局部/分屏+差异图，173s）
 - 前端 `pnpm exec tsc --noEmit` 通过；`npx vitest run` 191 passed / 1 skipped
-- 未做：人工视觉盲评；阶段 5 尚未测 100% 局部放大对比图。
+- 未做：人工视觉盲评（必须真人完成）；对比图为 440px 裁切、1:1 像素对照，未做 100% 屏幕像素级逐点核验。
 
 ## 8. 未解决与下一步
 
