@@ -18,6 +18,20 @@ use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 use crate::image_engine::params::BeautyParams;
 
+/// 引擎内部各阶段耗时（毫秒，仅诊断；不参与渲染决策）。
+#[derive(Debug, Clone, Default)]
+pub struct SkinStageMs {
+    pub extract: u128,
+    pub texture_protect: u128,
+    pub split: u128,
+    pub grid: u128,
+    pub adaptive: u128,
+    pub recovery: u128,
+    pub quality: u128,
+    pub fuse: u128,
+    pub total: u128,
+}
+
 /// S1 引擎输出。
 pub struct SkinRetouchOutput {
     /// 最终处理蒙版（skin × protect，与 ROI 同尺寸）。
@@ -33,6 +47,8 @@ pub struct SkinRetouchOutput {
     pub texture_recovered: usize,
     /// 阶段 3：恢复量均值（0..0.5）。
     pub mean_recovery: f32,
+    /// 各阶段耗时（诊断用）。
+    pub stage_ms: SkinStageMs,
 }
 
 /// 执行皮肤精修（不含 blemish/tone/eyes——由上层串联）。
@@ -57,20 +73,27 @@ pub fn run_skin_retouch(
             grid_ran: false,
             texture_recovered: 0,
             mean_recovery: 0.0,
+            stage_ms: SkinStageMs::default(),
         });
     }
 
     let (mw, mh) = (mask.width, mask.height);
     let n = (mw * mh) as usize;
     cancel.check()?;
+    let fn_started = std::time::Instant::now();
+    let mut stage_ms = SkinStageMs::default();
 
     // 1) 提取 ROI 到 0..1 RGB；保留原始副本（自适应衰减 / 质量评估都以它为基准）
+    let t = std::time::Instant::now();
     let mut rgb = fusion::extract_roi(image, (mask.x0, mask.y0), mw, mh);
     let orig_rgb = rgb.clone();
+    stage_ms.extract = t.elapsed().as_millis();
 
     // 2) 纹理保护 + 处理权重
+    let t = std::time::Instant::now();
     let protect = texture_protect::build_texture_protection(image, mask, geometry, cancel)?;
     let process_w = texture_protect::combine_with_skin(&mask.alpha, &protect);
+    stage_ms.texture_protect = t.elapsed().as_millis();
 
     // 3) 频率分离（对当前 ROI）：从原图扩展真实像素 Halo 做引导滤波，
     //    低频均匀（even_low）也在 padded 低频上执行（真实 Halo，S1.2.2 §4.1），
@@ -80,8 +103,10 @@ pub fn run_skin_retouch(
     let radius = ((mw as f32 * 0.02).round() as u32).clamp(3, 96);
     let eps = 0.004 + 0.02 * (1.0 - beauty.texture.clamp(0.0, 100.0) / 100.0);
     let tone_even = (beauty.tone_even.clamp(0.0, 100.0) / 100.0) * 0.7;
+    let t = std::time::Instant::now();
     let (low, high) =
         split_planes(image, mask, &rgb, radius, eps, tone_even, &process_w, cancel)?;
+    stage_ms.split = t.elapsed().as_millis();
     // 高频回注比例：按「目标纹理保留率」直接标定，而不是随手常数。
     // 目标（lap 能量口径，1600px 预览实测）：自然档 ≈0.70、精修 ≈0.62、
     // 高级 ≈0.55、阶段0 只磨皮 72 强度 ≈0.58，全部落在 0.55–0.75 目标区间；
@@ -108,9 +133,11 @@ pub fn run_skin_retouch(
     grid_params.strength = strength;
     // 网格只有在处理权重非空时才会真正平滑（全 0 蒙版会在内部提前返回）。
     let grid_ran = process_w.iter().any(|value| *value > 1e-4);
+    let t = std::time::Instant::now();
     if grid_ran {
         bilateral_grid_smooth(&mut rgb, mw, mh, Some(&process_w), &grid_params, cancel)?;
     }
+    stage_ms.grid = t.elapsed().as_millis();
 
     // 4.5) 阶段 2：区域/纹理自适应衰减。
     //      全脸同一强度会把干净皮肤也磨平。这里按「局部粗糙度相对中位数」+「区域」
@@ -121,6 +148,7 @@ pub fn run_skin_retouch(
     let luma_plane: Vec<f32> = (0..n)
         .map(|i| 0.299 * orig_rgb[i * 3] + 0.587 * orig_rgb[i * 3 + 1] + 0.114 * orig_rgb[i * 3 + 2])
         .collect();
+    let t = std::time::Instant::now();
     let adapt = adaptive::build_adaptive_attenuation(
         &luma_plane,
         &mask.alpha,
@@ -143,15 +171,18 @@ pub fn run_skin_retouch(
             rgb[idx] = (base + (rgb[idx] - base) * a).clamp(0.0, 1.0);
         }
     }
+    stage_ms.adaptive = t.elapsed().as_millis();
 
     // 4.6) 阶段 3：过度平滑检测 + 局部纹理恢复（局部降级）。
     //      自适应衰减解决「该不该磨」，这里兜底「磨过头了」：把被抹平（局部高频
     //      保留 <55%）且有纹理的像素，按连续恢复图还原一部分差分回原图。
+    let t = std::time::Instant::now();
     let (recovery, recovery_stats) =
         quality_gate::build_texture_recovery(&orig_rgb, &rgb, &mask.alpha, mw, mh, cancel)?;
     if recovery_stats.recovered_pixels > 0 {
         quality_gate::apply_texture_recovery(&orig_rgb, &mut rgb, &recovery);
     }
+    stage_ms.recovery = t.elapsed().as_millis();
 
     // 5) 质量：before = 原 ROI，after = 处理后 rgb；
     //    skin_w 传原始皮肤蒙版（非 process_w），否则 protect=0 的五官区
@@ -163,9 +194,12 @@ pub fn run_skin_retouch(
         width: mw,
         height: mh,
     };
+    let t = std::time::Instant::now();
     let q = quality::evaluate(before, &rgb, &mask.alpha, &protect, mw, mh);
+    stage_ms.quality = t.elapsed().as_millis();
 
     // 6) 融合回全图
+    let t = std::time::Instant::now();
     let report = fusion::fuse(
         FusionRequest {
             image,
@@ -179,8 +213,12 @@ pub fn run_skin_retouch(
         cancel,
     )?;
 
+    stage_ms.fuse = t.elapsed().as_millis();
+    stage_ms.total = fn_started.elapsed().as_millis();
+
     Ok(SkinRetouchOutput {
         process_mask: process_w,
+        stage_ms,
         quality: q,
         frequency: Some(split_stub),
         fused_pixels: report.fused_pixels,
@@ -230,15 +268,18 @@ fn split_planes(
     let oy = (fh - mh) / 2;
 
     // ① 在带真实像素 Halo 的平面上做引导滤波（保留 padded 低频）。
+    //    三个通道互相独立 → 并行（每个 guided_filter 内部还有行级并行）。
+    use rayon::prelude::*;
+    cancel.check()?;
+    let low_padded_vec: Vec<Vec<f32>> = (0..3)
+        .into_par_iter()
+        .map(|c| guided_filter(&padded.planes[c], fw, fh, radius, eps))
+        .collect();
     let mut low_padded: [Vec<f32>; 3] = [
-        vec![0f32; (fw * fh) as usize],
-        vec![0f32; (fw * fh) as usize],
-        vec![0f32; (fw * fh) as usize],
+        low_padded_vec[0].clone(),
+        low_padded_vec[1].clone(),
+        low_padded_vec[2].clone(),
     ];
-    for c in 0..3 {
-        cancel.check()?;
-        low_padded[c] = guided_filter(&padded.planes[c], fw, fh, radius, eps);
-    }
 
     // ② 低频均匀（even_low）同样在 padded 低频上执行：ROI 边缘窗口不截断。
     even_low_frequency_padded(

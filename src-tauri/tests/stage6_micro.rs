@@ -56,7 +56,21 @@ fn micro_breakdown() {
     let beauty = lumi_retouch_lib::image_engine::params::BeautyParams { skin_smooth: 40.0, ..Default::default() };
     let started = Instant::now();
     let out = skin_engine::run_skin_retouch(&mut image.clone(), &mask, &geometry, &beauty, 0.0, &CancelToken::default()).expect("engine");
-    println!("skin_engine: {}ms grid_ran={} fused={}", started.elapsed().as_millis(), out.grid_ran, out.fused_pixels);
+    let stage = &out.stage_ms;
+    println!(
+        "skin_engine: {}ms grid_ran={} fused={} | extract={} protect={} split={} grid={} adaptive={} recovery={} quality={} fuse={}",
+        started.elapsed().as_millis(),
+        out.grid_ran,
+        out.fused_pixels,
+        stage.extract,
+        stage.texture_protect,
+        stage.split,
+        stage.grid,
+        stage.adaptive,
+        stage.recovery,
+        stage.quality,
+        stage.fuse
+    );
     let started = Instant::now();
     let params = EditParams { skin_smooth: 40.0, ..Default::default() };
     let (_, _report) = pipeline::render_with_report(&image, &params, &faces, &CancelToken::default(), &mut |_, _| {}).expect("render");

@@ -10,6 +10,8 @@ pub fn luma(pixel: [u16; 4]) -> f32 {
 
 /// 单通道滑动窗口均值，O(N)。
 pub fn box_mean(data: &[f32], width: u32, height: u32, radius: u32) -> Vec<f32> {
+    use rayon::prelude::*;
+
     let w = width as usize;
     let h = height as usize;
     if data.len() != w * h || radius == 0 {
@@ -17,19 +19,19 @@ pub fn box_mean(data: &[f32], width: u32, height: u32, radius: u32) -> Vec<f32> 
     }
     let r = radius as usize;
     let mut temp = vec![0f32; data.len()];
-    let mut prefix = vec![0f32; w + 1];
-    for y in 0..h {
+    // 水平前缀和：按行并行（每行独立，读 data 写本行）。
+    temp.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
         let row = y * w;
-        prefix[0] = 0.0;
+        let mut prefix = vec![0f32; w + 1];
         for x in 0..w {
             prefix[x + 1] = prefix[x] + data[row + x];
         }
         for x in 0..w {
             let low = x.saturating_sub(r);
             let high = (x + r).min(w - 1);
-            temp[row + x] = (prefix[high + 1] - prefix[low]) / (high - low + 1) as f32;
+            out[x] = (prefix[high + 1] - prefix[low]) / (high - low + 1) as f32;
         }
-    }
+    });
     let mut prefix = vec![0f32; h + 1];
     for x in 0..w {
         prefix[0] = 0.0;

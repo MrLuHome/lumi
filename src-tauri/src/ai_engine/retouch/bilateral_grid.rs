@@ -15,6 +15,8 @@
 
 use std::time::Instant;
 
+use rayon::prelude::*;
+
 use crate::error::AppResult;
 use crate::image_engine::cancel::CancelToken;
 
@@ -341,15 +343,14 @@ fn grid_core(
     // 蒙版统一由最终融合施加一次。
     let thr = params.detail_threshold;
     let keep_base = params.detail_keep_floor;
-    for p in 0..n {
+    rgb.par_chunks_mut(3).enumerate().for_each(|(p, pixel)| {
         let m = mask.map(|m| m[p].clamp(0.0, 1.0)).unwrap_or(1.0);
         if m <= 0.01 {
-            continue;
+            return;
         }
-        for c in 0..3 {
-            let idx = p * 3 + c;
-            let src = rgb[idx];
-            let base = combined[idx];
+        for (c, out) in pixel.iter_mut().enumerate() {
+            let src = *out;
+            let base = combined[p * 3 + c];
             let detail = src - base;
             // soft threshold：低于 thr 的细节衰减，高于的保留。
             let ad = detail.abs();
@@ -359,9 +360,9 @@ fn grid_core(
                 1.0
             };
             let keep = (keep_base + (1.0 - keep_base) * gate).clamp(0.0, 1.0);
-            rgb[idx] = (base + detail * keep).clamp(0.0, 1.0);
+            *out = (base + detail * keep).clamp(0.0, 1.0);
         }
-    }
+    });
     Ok(())
 }
 
@@ -527,46 +528,48 @@ fn grid_pass(
     blur_grid(&mut acc, nx, ny, nv, stats, cancel)?;
 
     // 归一化：有效节点写出平均颜色；无效节点仅标 0，绝不染成“有效黑色”。
-    for c in 0..cell {
-        let wgt = acc[c * 4 + 3];
+    acc.par_chunks_mut(4).for_each(|cell_rgba| {
+        let wgt = cell_rgba[3];
         if wgt > 1e-6 {
-            acc[c * 4] /= wgt;
-            acc[c * 4 + 1] /= wgt;
-            acc[c * 4 + 2] /= wgt;
-            acc[c * 4 + 3] = 1.0;
+            cell_rgba[0] /= wgt;
+            cell_rgba[1] /= wgt;
+            cell_rgba[2] /= wgt;
+            cell_rgba[3] = 1.0;
         } else {
-            acc[c * 4] = 0.0;
-            acc[c * 4 + 1] = 0.0;
-            acc[c * 4 + 2] = 0.0;
-            acc[c * 4 + 3] = 0.0; // 无效标记
+            cell_rgba[0] = 0.0;
+            cell_rgba[1] = 0.0;
+            cell_rgba[2] = 0.0;
+            cell_rgba[3] = 0.0; // 无效标记
         }
-    }
+    });
     stats.blur_ms += t_blur.elapsed().as_millis();
 
-    // Slice：三线性 + 强度混合（同址：先读后写）。
+    // Slice：三线性 + 强度混合（同址：先读后写）。按 y 行并行，acc 只读。
     let t_slice = Instant::now();
-    for y in 0..h {
-        if y % 64 == 0 {
-            cancel.check()?;
-        }
-        for x in 0..w {
-            let p = y * w + x;
-            let r = rgb[p * 3];
-            let g = rgb[p * 3 + 1];
-            let b = rgb[p * 3 + 2];
-            let i = luma(r, g, b).clamp(0.0, 1.0);
-            // 连续坐标：中心在 (x/ss+1, y/ss+1, i/sr+1)
-            let fx = x as f32 / ss + 1.0;
-            let fy = y as f32 / ss + 1.0;
-            let fv = i / sr + 1.0;
-            if let Some((sr_, sg, sb)) = trilinear(&acc, nx, ny, nv, fx, fy, fv) {
-                rgb[p * 3] = r + (sr_ - r) * strength;
-                rgb[p * 3 + 1] = g + (sg - g) * strength;
-                rgb[p * 3 + 2] = b + (sb - b) * strength;
+    rgb.par_chunks_mut(w * 3)
+        .enumerate()
+        .try_for_each(|(y, row)| -> AppResult<()> {
+            if y % 64 == 0 {
+                cancel.check()?;
             }
-            // 无有效节点：保持输入像素（合法黑色/空蒙版都不会被误判为失败）。
-        }
-    }
+            for x in 0..w {
+                let r = row[x * 3];
+                let g = row[x * 3 + 1];
+                let b = row[x * 3 + 2];
+                let i = luma(r, g, b).clamp(0.0, 1.0);
+                // 连续坐标：中心在 (x/ss+1, y/ss+1, i/sr+1)
+                let fx = x as f32 / ss + 1.0;
+                let fy = y as f32 / ss + 1.0;
+                let fv = i / sr + 1.0;
+                if let Some((sr_, sg, sb)) = trilinear(&acc, nx, ny, nv, fx, fy, fv) {
+                    row[x * 3] = r + (sr_ - r) * strength;
+                    row[x * 3 + 1] = g + (sg - g) * strength;
+                    row[x * 3 + 2] = b + (sb - b) * strength;
+                }
+                // 无有效节点：保持输入像素（合法黑色/空蒙版都不会被误判为失败）。
+            }
+            Ok(())
+        })?;
     stats.slice_ms += t_slice.elapsed().as_millis();
     Ok(())
 }
@@ -583,46 +586,53 @@ fn blur_grid(
     // X 轴
     let mut tmp = vec![0f32; cell * 4];
     stats.max_blur_tmp_bytes = stats.max_blur_tmp_bytes.max((cell * 4 * 4) as u64);
-    for z in 0..nv {
-        for y in 0..ny {
+    // X 轴：按 y 行并行（每行独立写 tmp，读 acc）。
+    let row_len = nx * nv * 4;
+    tmp.par_chunks_mut(row_len).enumerate().for_each(|(y, row)| {
+        for z in 0..nv {
             for x in 0..nx {
                 let i = (y * nx + x) * nv + z;
                 for c in 0..4 {
                     let left = if x == 0 { i } else { (y * nx + (x - 1)) * nv + z };
                     let right = if x + 1 >= nx { i } else { (y * nx + x + 1) * nv + z };
-                    tmp[i * 4 + c] = (2.0 * acc[i * 4 + c] + acc[left * 4 + c] + acc[right * 4 + c]) * 0.25;
+                    row[(x * nv + z) * 4 + c] =
+                        (2.0 * acc[i * 4 + c] + acc[left * 4 + c] + acc[right * 4 + c]) * 0.25;
                 }
             }
         }
-    }
+    });
     // Y 轴
     acc.copy_from_slice(&tmp);
-    for z in 0..nv {
-        for y in 0..ny {
+    // Y 轴：按 y 行并行（读 acc 的上一行/下一行，写本行 tmp）。
+    tmp.par_chunks_mut(row_len).enumerate().for_each(|(y, row)| {
+        for z in 0..nv {
             for x in 0..nx {
                 let i = (y * nx + x) * nv + z;
                 for c in 0..4 {
                     let up = if y == 0 { i } else { ((y - 1) * nx + x) * nv + z };
                     let down = if y + 1 >= ny { i } else { ((y + 1) * nx + x) * nv + z };
-                    tmp[i * 4 + c] = (2.0 * acc[i * 4 + c] + acc[up * 4 + c] + acc[down * 4 + c]) * 0.25;
+                    row[(x * nv + z) * 4 + c] =
+                        (2.0 * acc[i * 4 + c] + acc[up * 4 + c] + acc[down * 4 + c]) * 0.25;
                 }
             }
         }
-    }
+    });
     // V 轴
     acc.copy_from_slice(&tmp);
-    for z in 0..nv {
-        for y in 0..ny {
+    // V 轴：按 y 行并行（z 邻域仍在同一单元内）。
+    tmp.par_chunks_mut(row_len).enumerate().for_each(|(y, row)| {
+        for z in 0..nv {
             for x in 0..nx {
                 let i = (y * nx + x) * nv + z;
                 for c in 0..4 {
                     let lo = if z == 0 { i } else { (y * nx + x) * nv + (z - 1) };
                     let hi = if z + 1 >= nv { i } else { (y * nx + x) * nv + (z + 1) };
-                    tmp[i * 4 + c] = (2.0 * acc[i * 4 + c] + acc[lo * 4 + c] + acc[hi * 4 + c]) * 0.25;
+                    row[(x * nv + z) * 4 + c] =
+                        (2.0 * acc[i * 4 + c] + acc[lo * 4 + c] + acc[hi * 4 + c]) * 0.25;
                 }
             }
         }
-    }
+    });
     acc.copy_from_slice(&tmp);
     cancel.check()?;
     Ok(())
@@ -894,20 +904,22 @@ fn upsample_blend_into(
         return Ok(());
     }
     let inv = 1.0 / w_new;
-    for y in 0..dh {
-        if y % 64 == 0 {
-            cancel.check()?;
-        }
-        for x in 0..dw {
-            let fx = (x as f32 + 0.5) * sw as f32 / dw as f32 - 0.5;
-            let fy = (y as f32 + 0.5) * sh as f32 / dh as f32 - 0.5;
-            let di = ((y * dw + x) as usize) * 3;
-            for c in 0..3 {
-                let up = bicubic_sample(src, sw, sh, fx, fy, c);
-                dst[di + c] = (dst[di + c] * w_dst + up * w_src) * inv;
+    dst.par_chunks_mut(dw as usize * 3)
+        .enumerate()
+        .try_for_each(|(y, row)| -> AppResult<()> {
+            if y % 64 == 0 {
+                cancel.check()?;
             }
-        }
-    }
+            for x in 0..dw as usize {
+                let fx = (x as f32 + 0.5) * sw as f32 / dw as f32 - 0.5;
+                let fy = (y as f32 + 0.5) * sh as f32 / dh as f32 - 0.5;
+                for c in 0..3 {
+                    let up = bicubic_sample(src, sw, sh, fx, fy, c);
+                    row[x * 3 + c] = (row[x * 3 + c] * w_dst + up * w_src) * inv;
+                }
+            }
+            Ok(())
+        })?;
     Ok(())
 }
 

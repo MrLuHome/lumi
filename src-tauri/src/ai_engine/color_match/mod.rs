@@ -250,7 +250,7 @@ pub fn match_colors(
     }
     let strength = (settings.strength / 100.0).clamp(0.0, 1.0);
     let light_weight = strength * (settings.light_transfer / 100.0).clamp(0.0, 1.0);
-    let (width, height) = image.dimensions();
+    let (width, _height) = image.dimensions();
     let row_len = width as usize * 4;
     let applied_pixels = AtomicU64::new(0);
     let protected_skin_pixels = AtomicU64::new(0);
