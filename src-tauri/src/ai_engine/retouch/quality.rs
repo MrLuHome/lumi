@@ -31,6 +31,7 @@
 //! - 某区域 `weight_sum ≈ 0` → `pixels = 0`、比率为 1、差值为 0，并写明 note；
 //!   所有输出字段保持有限值（无 NaN/Infinity）。
 
+use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::ai_engine::retouch::report;
@@ -176,6 +177,21 @@ impl Acc {
         for c in 0..3 {
             self.sum_b[c] += w * cb[c] as f64;
             self.sum_a[c] += w * ca[c] as f64;
+        }
+    }
+
+    /// 合并两个线程的局部累加（f64 累加，合并顺序对 1e-9 量级无影响）。
+    fn merge(&mut self, other: &Acc) {
+        self.weight_sum += other.weight_sum;
+        self.pixels += other.pixels;
+        self.hf_b += other.hf_b;
+        self.hf_a += other.hf_a;
+        self.hf2_b += other.hf2_b;
+        self.hf2_a += other.hf2_a;
+        self.abs_delta += other.abs_delta;
+        for c in 0..3 {
+            self.sum_b[c] += other.sum_b[c];
+            self.sum_a[c] += other.sum_a[c];
         }
     }
 
@@ -343,33 +359,47 @@ pub fn evaluate(
     // —— 预计算：有效标记、尺度1 梯度、2× 降采样与尺度2 梯度 ——
     let w = width as usize;
     let h = height as usize;
-    let mut valid = vec![false; n];
-    for y in 0..h {
-        for x in 0..w {
-            let i = y * w + x;
+    // 逐像素有效标记：像素之间独立 → 并行（只读输入）。
+    let valid: Vec<bool> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let x = i % w;
+            let y = i / w;
             let s = skin_w[i];
             let center_ok = before_rgb[i * 3..i * 3 + 3].iter().all(|v| v.is_finite())
                 && after_rgb[i * 3..i * 3 + 3].iter().all(|v| v.is_finite())
                 && s.is_finite();
-            valid[i] = center_ok
+            center_ok
                 && grad_energy(before_rgb, w, h, x, y).is_some()
-                && grad_energy(after_rgb, w, h, x, y).is_some();
-        }
-    }
+                && grad_energy(after_rgb, w, h, x, y).is_some()
+        })
+        .collect();
 
     let (cb, cw2, ch2) = downsample2_rgb(before_rgb, w, h);
     let (ca, _, _) = downsample2_rgb(after_rgb, w, h);
 
     // 尺度 2 有效性：块内至少一个有效细像素，且块均值有限。
     let mut valid2 = vec![false; cw2 * ch2];
-    let mut count2 = vec![0u32; cw2 * ch2];
-    for y in 0..h {
-        for x in 0..w {
-            if valid[y * w + x] {
-                count2[(y / 2) * cw2 + (x / 2)] += 1;
-            }
-        }
-    }
+    // 块计数：并行 fold 到局部计数再归并。
+    let count2 = (0..n)
+        .into_par_iter()
+        .filter(|i| valid[*i])
+        .fold(
+            || vec![0u32; cw2 * ch2],
+            |mut acc, i| {
+                acc[((i / w) / 2) * cw2 + ((i % w) / 2)] += 1;
+                acc
+            },
+        )
+        .reduce(
+            || vec![0u32; cw2 * ch2],
+            |mut left, right| {
+                for (a, b) in left.iter_mut().zip(right.iter()) {
+                    *a += *b;
+                }
+                left
+            },
+        );
     for j in 0..cw2 * ch2 {
         valid2[j] = count2[j] > 0
             && cb[j * 3..j * 3 + 3].iter().all(|v| v.is_finite())
@@ -380,58 +410,83 @@ pub fn evaluate(
         grad_energy(img, cw2, ch2, x, y)
     };
 
-    let mut skin_acc = Acc::default();
-    let mut prot_acc = Acc::default();
-    let mut edge_acc = Acc::default();
-    let mut full_acc = Acc::default();
-
-    for y in 0..h {
-        for x in 0..w {
-            let i = y * w + x;
-            if !valid[i] {
-                continue;
-            }
-            let s = skin_w[i].clamp(0.0, 1.0);
-            let p = protect[i].clamp(0.0, 1.0);
-            let g1b = grad_energy(before_rgb, w, h, x, y).unwrap_or(0.0);
-            let g1a = grad_energy(after_rgb, w, h, x, y).unwrap_or(0.0);
-            let (g2b, g2a) = match valid2.get((y / 2) * cw2 + (x / 2)).copied() {
-                Some(true) => (
-                    grad2(&cb, x / 2, y / 2).unwrap_or(0.0),
-                    grad2(&ca, x / 2, y / 2).unwrap_or(0.0),
-                ),
-                _ => (0.0, 0.0),
-            };
-            let mut delta = 0.0f32;
-            for c in 0..3 {
-                delta += (after_rgb[i * 3 + c] - before_rgb[i * 3 + c]).abs();
-            }
-            delta /= 3.0;
-            let cb_px = [
-                before_rgb[i * 3],
-                before_rgb[i * 3 + 1],
-                before_rgb[i * 3 + 2],
-            ];
-            let ca_px = [
-                after_rgb[i * 3],
-                after_rgb[i * 3 + 1],
-                after_rgb[i * 3 + 2],
-            ];
-
-            full_acc.push(1.0, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
-            if s > 1e-4 {
-                skin_acc.push(s, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
-                let w_prot = s * (1.0 - p);
-                if w_prot > 1e-4 {
-                    prot_acc.push(w_prot, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
+    // 四区域加权累加：逐像素独立累加到线程局部 Acc，最后归并（f64 精度，
+    // 归并顺序对指标无可见影响）。
+    let (full_acc, skin_acc, prot_acc, edge_acc) = (0..n)
+        .into_par_iter()
+        .fold(
+            || {
+                (
+                    Acc::default(),
+                    Acc::default(),
+                    Acc::default(),
+                    Acc::default(),
+                )
+            },
+            |mut acc, i| {
+                if !valid[i] {
+                    return acc;
                 }
-                let w_edge = 4.0 * s * (1.0 - s);
-                if w_edge > 1e-4 {
-                    edge_acc.push(w_edge, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
+                let x = i % w;
+                let y = i / w;
+                let s = skin_w[i].clamp(0.0, 1.0);
+                let p = protect[i].clamp(0.0, 1.0);
+                let g1b = grad_energy(before_rgb, w, h, x, y).unwrap_or(0.0);
+                let g1a = grad_energy(after_rgb, w, h, x, y).unwrap_or(0.0);
+                let (g2b, g2a) = match valid2.get((y / 2) * cw2 + (x / 2)).copied() {
+                    Some(true) => (
+                        grad2(&cb, x / 2, y / 2).unwrap_or(0.0),
+                        grad2(&ca, x / 2, y / 2).unwrap_or(0.0),
+                    ),
+                    _ => (0.0, 0.0),
+                };
+                let mut delta = 0.0f32;
+                for c in 0..3 {
+                    delta += (after_rgb[i * 3 + c] - before_rgb[i * 3 + c]).abs();
                 }
-            }
-        }
-    }
+                delta /= 3.0;
+                let cb_px = [
+                    before_rgb[i * 3],
+                    before_rgb[i * 3 + 1],
+                    before_rgb[i * 3 + 2],
+                ];
+                let ca_px = [
+                    after_rgb[i * 3],
+                    after_rgb[i * 3 + 1],
+                    after_rgb[i * 3 + 2],
+                ];
+                acc.0.push(1.0, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
+                if s > 1e-4 {
+                    acc.1.push(s, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
+                    let w_prot = s * (1.0 - p);
+                    if w_prot > 1e-4 {
+                        acc.2.push(w_prot, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
+                    }
+                    let w_edge = 4.0 * s * (1.0 - s);
+                    if w_edge > 1e-4 {
+                        acc.3.push(w_edge, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
+                    }
+                }
+                acc
+            },
+        )
+        .reduce(
+            || {
+                (
+                    Acc::default(),
+                    Acc::default(),
+                    Acc::default(),
+                    Acc::default(),
+                )
+            },
+            |mut left, right| {
+                left.0.merge(&right.0);
+                left.1.merge(&right.1);
+                left.2.merge(&right.2);
+                left.3.merge(&right.3);
+                left
+            },
+        );
     report.skin = skin_acc.finish();
     report.protected = prot_acc.finish();
     report.edge = edge_acc.finish();
