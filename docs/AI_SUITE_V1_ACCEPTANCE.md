@@ -118,6 +118,7 @@ cargo test --test teeth_real_case                  # 牙齿真实案例
 cargo test --test render_consistency               # 预览/导出一致性 8 passed
 cargo test --test artifact_pipeline                # 伪影扫描/接缝检测 7 passed
 cargo test --test project_roundtrip_new_features   # 项目保存→重开参数无损 8 passed
+cargo test --test all_features_combined           # 全功能组合端到端（天空+修复+局部调色+中性灰+牙齿+补光+影调）4 passed
 cargo test --test stage5_evidence -- --nocapture --test-threads=1   # 重新生成 18 张预设/调色/对比证据（约 173s）
 
 # 前端
@@ -151,6 +152,7 @@ cargo test --release --test stage6_perf -- --ignored --nocapture --test-threads=
 | `teeth_real_case` | 1 passed | 3.2s |
 | `stage5_evidence` | 5 passed | 140.1s |
 | `npx vitest run` | 213 passed / 1 skipped | — |
+| `all_features_combined` | 4 passed | 69.5s |
 | `pnpm exec tsc --noEmit` | 通过 | — |
 
 > 伪影扫描 `basis` 现为 `structuralOnly@1600`（大图缩放到 1600px 基线扫描；1200px 交互预览只计算指标、不抛用户警告），与导出路径口径一致。
