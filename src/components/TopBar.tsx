@@ -1,6 +1,7 @@
 import { Columns2, Download, FolderOpen, Redo2, Ruler, Save, Undo2 } from "lucide-react";
 import type { PhotoAsset, Workspace } from "../types";
 import { Menu } from "./ui/Menu";
+import { compareActionLabel } from "../lib/compareModes";
 import type { CompareMode } from "../state/editorStore";
 import { isDesktopRuntime } from "../lib/platform";
 import { LEGACY_MENU_ITEMS, LEGACY_PANELS_ENABLED } from "./slim/featureFlags";
@@ -119,7 +120,7 @@ export function TopBar({
             { label: "放大到 200%", shortcut: "2", disabled: !photo, onSelect: onZoom200 },
             "separator",
             {
-              label: compareMode === "split" ? "关闭对比" : "分屏对比",
+              label: compareActionLabel(compareMode),
               shortcut: "⌘\\",
               disabled: !photo,
               onSelect: onToggleCompare,
@@ -136,10 +137,10 @@ export function TopBar({
         <div className="topbar-divider" />
         <button
           type="button"
-          className={`btn ${compareMode === "split" ? "btn-active" : ""}`}
+          className={`btn ${compareMode !== "off" ? "btn-active" : ""}`}
           onClick={onToggleCompare}
           disabled={!photo}
-          title="分屏对比 (⌘\\)"
+          title={`对比：分屏 → 差异 → 关闭（⌘\）· 当前：${compareMode === "off" ? "关闭" : compareMode === "split" ? "分屏" : "差异"}`}
         >
           <Columns2 size={14} />
           对比

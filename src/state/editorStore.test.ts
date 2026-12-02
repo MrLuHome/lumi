@@ -286,8 +286,9 @@ describe("编辑器状态", () => {
     expect(selectEffectUrl(store.getState())).toBe("data:image/jpeg;base64,effect");
   });
 
-  it("对比模式与分割线状态可切换并被夹紧", () => {
+  it("对比模式循环（关闭→分屏→差异→关闭）且分割线被夹紧", () => {
     const store = createEditorStore();
+    expect(store.getState().compareMode).toBe("off");
     store.getState().toggleCompare();
     expect(store.getState().compareMode).toBe("split");
     store.getState().setCompareSplit(1.4);
@@ -295,7 +296,12 @@ describe("编辑器状态", () => {
     store.getState().setCompareSplit(0);
     expect(store.getState().compareSplit).toBe(0.02);
     store.getState().toggleCompare();
+    expect(store.getState().compareMode).toBe("difference");
+    store.getState().toggleCompare();
     expect(store.getState().compareMode).toBe("off");
+    // 直接设置任一新模式也应可用（菜单/快捷键路径）。
+    store.getState().setCompareMode("difference");
+    expect(store.getState().compareMode).toBe("difference");
   });
 });
 

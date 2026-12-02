@@ -514,6 +514,11 @@
   }
 }
 
+/* 差异对比：Canvas 合成的 |原图-效果|（放大显示，仅辅助定位改动）。 */
+.stage-diff {
+  image-rendering: auto;
+}
+
 .split-handle {
   position: absolute;
   top: 0;

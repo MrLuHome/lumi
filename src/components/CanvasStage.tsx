@@ -11,6 +11,7 @@ import {
 import { useOriginalView } from "../hooks/useOriginalView";
 import { isDesktopRuntime } from "../lib/platform";
 import { DEBUG_OVERLAYS_ENABLED } from "./slim/featureFlags";
+import { DIFFERENCE_GAIN } from "../lib/compareModes";
 
 interface CanvasStageProps {
   photo: PhotoAsset | null;
@@ -42,6 +43,63 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
    * `useOriginalView` 内部只订阅基本类型，对象由带缓存的判定函数给出。
    */
   const originalView = useOriginalView();
+
+  /**
+   * 差异对比：|原图 − 效果图| 放大显示，帮助定位「改了哪里」。
+   *
+   * 只用 Canvas 做合成，不参与渲染、不参与导出；它是辅助视图，
+   * 不是质量指标（看不到差异 ≠ 没有伪影，反之亦然）。
+   */
+  useEffect(() => {
+    if (compareMode !== "difference" || !effectUrl || holdOriginal) return;
+    const canvas = diffCanvasRef.current;
+    if (!canvas) return;
+    const width = photo?.previewWidth ?? 0;
+    const height = photo?.previewHeight ?? 0;
+    if (width <= 0 || height <= 0) return;
+
+    let disposed = false;
+    const original = new Image();
+    const effect = new Image();
+    let loaded = 0;
+    const draw = () => {
+      loaded += 1;
+      if (loaded < 2 || disposed) return;
+      const offscreen = document.createElement("canvas");
+      offscreen.width = width;
+      offscreen.height = height;
+      const offscreenContext = offscreen.getContext("2d");
+      const context = canvas.getContext("2d");
+      if (!offscreenContext || !context) return;
+      offscreenContext.drawImage(original, 0, 0, width, height);
+      offscreenContext.globalCompositeOperation = "difference";
+      offscreenContext.drawImage(effect, 0, 0, width, height);
+      context.globalCompositeOperation = "source-over";
+      context.drawImage(offscreen, 0, 0);
+      context.globalCompositeOperation = "lighter";
+      for (let index = 1; index < DIFFERENCE_GAIN; index += 1) {
+        context.drawImage(offscreen, 0, 0);
+      }
+      context.globalCompositeOperation = "source-over";
+    };
+    const fail = () => {
+      // 差异图只是辅助视图：加载失败就保持空白，不影响主画面。
+    };
+    original.onload = draw;
+    effect.onload = draw;
+    original.onerror = fail;
+    effect.onerror = fail;
+    original.src = photo?.previewUrl ?? "";
+    effect.src = effectUrl;
+    return () => {
+      disposed = true;
+      original.onload = null;
+      effect.onload = null;
+      original.onerror = null;
+      effect.onerror = null;
+    };
+  }, [compareMode, effectUrl, holdOriginal, photo?.previewUrl, photo?.previewWidth, photo?.previewHeight]);
+
   const dragActive = useEditorStore((state) => state.dragActive);
   const rendering = useEditorStore((state) => state.renderStatus === "rendering");
   const renderError = useEditorStore((state) => state.renderError);
@@ -86,6 +144,7 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
     panX: number;
     panY: number;
   } | null>(null);
+  const diffCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const splitPointer = useRef<number | null>(null);
   const anchorDrag = useRef<{
     index: number;
@@ -510,7 +569,7 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
               alt={`${photo.fileName} 原图`}
               draggable={false}
             />
-            {effectUrl && !holdOriginal && (
+            {effectUrl && !holdOriginal && compareMode !== "difference" && (
               <img
                 className="stage-image stage-effect"
                 src={effectUrl}
@@ -520,6 +579,16 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
                   clipPath:
                     compareMode === "split" ? `inset(0 0 0 ${compareSplit * 100}%)` : undefined,
                 }}
+              />
+            )}
+
+            {compareMode === "difference" && effectUrl && !holdOriginal && (
+              <canvas
+                ref={diffCanvasRef}
+                className="stage-image stage-diff"
+                width={photo.previewWidth}
+                height={photo.previewHeight}
+                aria-label="差异对比（原图与效果图的绝对差，放大显示）"
               />
             )}
 

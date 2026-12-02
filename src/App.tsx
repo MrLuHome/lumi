@@ -534,7 +534,7 @@ export default function App() {
         void handleExport();
         return;
       }
-      // 菜单与工具栏标注的「分屏对比 ⌘\」必须真的可用。
+      // 菜单与工具栏标注的「对比 ⌘\」必须真的可用（循环：分屏 → 差异 → 关闭）。
       if (mod && event.key === "\\") {
         event.preventDefault();
         state.toggleCompare();

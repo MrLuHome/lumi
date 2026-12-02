@@ -121,7 +121,11 @@ export const DETAIL_ZOOM_THRESHOLD = 0.999;
 export const DEFAULT_ITEM_STRENGTH = 60;
 
 export type RenderStatus = "idle" | "rendering" | "ready" | "error";
-export type CompareMode = "off" | "split";
+import { nextCompareMode } from "../lib/compareModes";
+import type { CompareMode as CompareModeValue } from "../lib/compareModes";
+
+/** 对比模式：关闭 / 分屏 / 差异（差异图只放大显示原图与效果图的绝对差）。 */
+export type CompareMode = CompareModeValue;
 export type FaceStatus = "idle" | "loading" | "ready" | "error";
 export type BeautyStatus = "idle" | "analyzing" | "ready" | "error";
 export type MaskStatus = "idle" | "loading" | "ready" | "error";
@@ -1479,7 +1483,7 @@ export function createEditorStore() {
       },
 
       setCompareMode: (mode) => set({ compareMode: mode }),
-      toggleCompare: () => set({ compareMode: get().compareMode === "split" ? "off" : "split" }),
+      toggleCompare: () => set({ compareMode: nextCompareMode(get().compareMode) }),
       setCompareSplit: (value) => set({ compareSplit: clamp(value, 0.02, 0.98) }),
       setHoldOriginal: (value) => set({ holdOriginal: value }),
 
