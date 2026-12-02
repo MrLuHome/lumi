@@ -167,12 +167,12 @@ cargo test --release --test stage6_perf -- --ignored --nocapture --test-threads=
 | `sky_stage4_visuals` | 2 passed | 49.8s |
 | `teeth_real_case` | 1 passed | 3.2s |
 | `stage5_evidence` | 5 passed | 140.1s |
-| `npx vitest run` | 213 passed / 1 skipped | — |
+| `npx vitest run` | 231 passed / 1 skipped | — |
 | `all_features_combined` | 4 passed | 69.5s |
 | `pnpm exec tsc --noEmit` | 通过 | — |
 
 > 伪影扫描 `basis` 现为 `structuralOnly@1600`（大图缩放到 1600px 基线扫描；1200px 交互预览只计算指标、不抛用户警告），与导出路径口径一致。
 
-**release 模式复跑（同一台 Apple Silicon Mac）**：`cargo test --release --lib` 714 passed / 3 ignored（3.52s）；`one_click_regression` 4 passed（1.96s）、`all_features_combined` 4 passed（1.92s）、`artifact_pipeline` 7 passed（0.86s）、`render_consistency` 9 passed（0.16s）——release 与 debug 结论一致。
+**release 模式复跑（同一台 Apple Silicon Mac，新增 9 个纯 Rust 单测之前的那次复核）**：`cargo test --release --lib` 714 passed / 3 ignored（3.52s；debug 当前为 723，新增用例均为纯 Rust 单测）；`one_click_regression` 4 passed（1.96s）、`all_features_combined` 4 passed（1.92s）、`artifact_pipeline` 7 passed（0.86s）、`render_consistency` 9 passed（0.16s）——release 与 debug 结论一致。
 
 **说明**：上表部分数字为各回合实测值；若与本机当前数字有出入，以「§6 复跑命令」的输出为准（测试数量会随新增用例变化，结论不受影响）。
