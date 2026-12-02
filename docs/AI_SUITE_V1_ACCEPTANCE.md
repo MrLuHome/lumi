@@ -46,7 +46,7 @@
 | 1 | 真实可用的 UI | ✅ | 左栏六组（精修/AI 修复/人像美化/光影与天空/色彩与滤镜/批量处理），每个条目对应真实面板；所有面板调用真实命令（`invoke` → Rust），无占位按钮。面板渲染冒烟覆盖：一键精修/手动调整/人像美化/智能调色/局部调色/主体选区/AI 修复/天空/历史记录/批量工作区（`src/components/slim/render.test.ts`，含「不暴露技术术语」黑名单断言；本轮修掉三处 `蒙版` 术语泄漏与智能调色面板在极端状态下的空渲染）。唯一遗留：`Inspector` 旧树仍为不可达死代码（不显示、不参与构建逻辑）。 |
 | 2 | 真实的后端算法 | ✅ | 七引擎：Mask（`ai_engine/mask/`）、Segmentation（`ai_engine/segmentation/engine.rs`）、Inpainting（`ai_engine/inpaint/`）、LocalAdjust（`ai_engine/local_adjust/`）、Color（`image_engine/color*.rs` + `preset.rs`）、History（`image_engine/history.rs`，前端快照历史在跑）、Render（`image_engine/pipeline.rs` + `render_target.rs`）。 |
 | 3 | 执行状态与错误处理 | ✅ | 美肤新增**覆盖率置信度降级**：蒙版皮肤占比 <30% 时按比例降低处理量并在报告 `skin_coverage/coverage_scale/notes` 中如实说明（`tests/coverage_degradation.rs` 3 项）；每个后端对象都有状态字段：`InpaintQuality.degraded/method_used`、`SkyReport.mode/warnings`、`RelightReport.skipped_reason`、`TeethReport.detected/skipped_reason`、`ColorMatchReport.notes`、`BatchTask.error`；UI 逐条展示（如「未检测到可用牙齿区域」「参考图不可用」）。 |
-| 4 | 单元测试 + 集成测试 | ✅ | `cargo test --lib` **714 passed / 3 ignored**；集成测试文件：`local_adjust_layers`(7)、`local_adjust_subject`(5)、`color_match_pipeline`(5)、`sky_stage4`(5)、`repair_pipeline`(3)、`repair_service`(5)、`stage3_beauty`(5)、`stage3_failure_scenarios`(3)、`teeth_real_case`、`render_consistency`(**9**：同尺寸逐字节、缩放容差、蒙版型阶段、**默认参数恒等护栏**)、`stage5_evidence`(4)、`stage6_perf`(3) 等；前端 `vitest` **223 passed / 1 skipped**。 |
+| 4 | 单元测试 + 集成测试 | ✅ | `cargo test --lib` **714 passed / 3 ignored**；集成测试文件：`local_adjust_layers`(7)、`local_adjust_subject`(5)、`color_match_pipeline`(5)、`sky_stage4`(5)、`repair_pipeline`(3)、`repair_service`(5)、`stage3_beauty`(5)、`stage3_failure_scenarios`(3)、`teeth_real_case`、`render_consistency`(**9**：同尺寸逐字节、缩放容差、蒙版型阶段、**默认参数恒等护栏**)、`stage5_evidence`(4)、`stage6_perf`(3)、`model_license_guard`(4)、`all_features_combined`(4)、`artifact_pipeline`(7)、`inpaint_engine`(8) 等；前端 `vitest` **223 passed / 1 skipped**。 |
 | 5 | 真实照片前后对比 | ⚠️ 部分 | 已产出证据见 §1 末列与 `docs/assets/ai_suite/**`（含阶段 3 困难/失败场景取证 `stage3_failure_scenarios`：戴眼镜×2、强光、暗光侧脸，结构扫描 introduced=0、低覆盖率如实降级）；**但没有人眼盲评结论**。人工验收流程、素材索引与逐项记录表见 `docs/AI_SUITE_V1_REVIEW_KIT.md`（含 14 项 × 正常/困难/失败场景对照图与填写方式）。素材来自 Wikimedia Commons（逐张许可与 SHA256 见 `docs/SKIN_ENGINE_V3_IMAGE_SOURCES.md`、`test-assets/ai-suite/SOURCES.md`，`test-assets/` 不入库）。 |
 | 6 | 不破坏选区外内容 | ✅（有断言） | 修复：`max_outside_delta == 0` 且逐像素断言；局部调色：选区外逐字节不变；天空：非天空区仅环境光 tint 且有高光/肤色保护；牙齿/中性灰：蒙版外逐像素不变。 |
 | 7 | 撤销 / 重做 | ✅（前端快照） | 所有新功能参数都在统一 `EditParams` 内，走 `editorStore` 的 `apply/updateParams`（同一撤销栈，上限 100，600ms 合并）；新增 `editorStore.test.ts` **6** 个往返测试覆盖天空/局部调色/追色/人像美化/修复图层/**主体选区笔触**（改→撤销→重做），另有复制/粘贴测试。；新增「批量处理 → 历史记录」面板（`src/components/slim/HistoryPanel.tsx`）：列出参数快照步骤、点击任意一步跳回（`editorStore.jumpHistory` + `history.jumpHistory`，跳转后仍可重做）、撤销/重做按钮与步数统计；`history.test.ts` 3 个跳转语义用例 + `editorStore.test.ts` 3 个跳转用例 + 渲染冒烟（SSR 下 zustand 只取初始快照，动态历史由真实 store 用例验证）。**已知限制**：历史仍是前端快照（不含 RAW/导出/批量），阶段 1 的后端 History 栈未接 IPC。 |
@@ -85,6 +85,7 @@
   - 牙齿分割 / 人脸 478 点：许可未核实。
 - 规则遵循：未因 README 声称 MIT 就认定权重可商用；AGPL/非商业/研究限制组件一律未引入。
 - 素材：`test-assets/` 全部为 Wikimedia Commons 授权照片，逐张记录作者/许可/SHA256；**不随仓库分发**。
+- **许可/打包守卫测试**（`src-tauri/tests/model_license_guard.rs`，4 passed）：① 每条 `model_registry::builtin::ALL` 记录必须对应 `resources/` 下真实文件且体积与 SHA256 一致；② `resources/models/` 下任何权重文件都必须在登记表里（新增模型必须登记许可与 SHA256，防绕过闸门）；③ SPDX、许可证据（URL+原文摘句+访问日期）、随包 LICENSE、官方发布页 URL、核验时间/人 必须齐备；④ `tauri.conf.json` 的 `bundle.resources` 必须包含这些文件（否则打包后定位不到）。已用「临时放入未登记文件→测试失败→清理」的方式验证守卫非空转。
 
 ---
 
@@ -122,6 +123,7 @@ cargo test --test artifact_pipeline                # 伪影扫描/接缝检测 7
 cargo test --test project_roundtrip_new_features   # 项目保存→重开参数无损 8 passed
 cargo test --test all_features_combined           # 全功能组合端到端（天空+修复+局部调色+中性灰+牙齿+补光+影调）4 passed
 cargo test --test coverage_degradation             # 皮肤覆盖率降级 3 passed
+cargo test --test model_license_guard              # 模型许可/打包守卫 4 passed
 cargo test --test stage3_failure_scenarios         # 戴眼镜/强光/暗光侧脸 3 passed
 cargo test --test quality_metric_resolution -- --ignored --nocapture  # 质量指标跨分辨率取证（慢速约 4 分钟）
 cargo test --test stage5_evidence -- --nocapture --test-threads=1   # 重新生成 18 张预设/调色/对比证据（约 173s）
