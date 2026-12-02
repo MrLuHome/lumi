@@ -86,7 +86,7 @@
 
 ## 6. 模型与许可（详见 models.md）
 
-- 现有随包**只有 2 个模型**：YuNet 232,589 B（MIT；训练数据 WIDER FACE 待核验）、MediaPipe Selfie Multiclass 16,453,400 B（Apache-2.0；训练数据未披露，待核验）。四字段许可闸门 + SHA256 校验见 `model_registry/builtin.rs:23-60,143-246`、`license.rs:3-6,175-196`、`verify.rs:37,146`；dmg 59MB / app 33MB / 模型 15.9MiB。
+- 现有随包**只有 2 个模型**：YuNet 232,589 B（MIT；训练数据 WIDER FACE 待核验）、MediaPipe Selfie Multiclass 16,453,400 B（Apache-2.0；训练数据未披露，待核验）。四字段许可闸门 + SHA256 校验见 `model_registry/builtin.rs:23-60,143-246`、`license.rs:3-6,175-196`、`verify.rs:37,146`；模型 15.9MiB；Apple Silicon 打包实测（2026-12-02 本轮复测）：`npx tauri build --bundles dmg` 产物 **23.24 MiB**（arm64、ad-hoc 签名、app 内二进制 arm64）。此前记录的「dmg 59MB / app 33MB」来自一次被中断的打包临时产物，不作为体积口径。
 - 运行环境：**只有 CPU**（tract-onnx 0.23.10，无 ort/onnxruntime）；GPU 仅 stub（`gpu_stub.rs:44` available=false），不承诺 GPU。模型契约**只接受单输入 + F32 + NCHW + 固定 shape**（`cpu_tract.rs:67-73`、`tensor.rs:20-26`），`ModelTask` 无 Inpaint/Matting/Sky（`spec.rs:18-25`），**无模型下载器**。
 - 候选（许可已尽量经代理核实，仍未核验的标注待核验）：
   * **MI-GAN 26MB**：代码 MIT + **权重 LICENSE-WEIGHTS 明示 MIT**（目前唯一权重许可明确者），官方 ONNX 导出脚本；训练数据 Places2（学术限定）→ **推荐作为 inpainting 首版 PoC**（双输入）。
