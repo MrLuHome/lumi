@@ -249,6 +249,7 @@ fn inject(image: &Image16, blots: &[Blot]) -> (Image16, Vec<Vec<u32>>) {
     (out, truth)
 }
 
+#[allow(dead_code)] // 保留：修复路径的独立入口，供后续对照实验复用
 fn run_repair(image: &Image16, mask: &SkinMask) -> BlemishReport {
     let mut working = image.clone();
     // 与前端一致：ITEM_PROFILE.blemish = {blemish:90, spots:60, blackheads:35}

@@ -61,7 +61,7 @@ fn assert_outside_untouched(before: &Image16, after: &Image16, mask: &MaskBuffer
 
 #[test]
 fn auto_fill_protects_outside_pixels() {
-    let mut image = image_from(96, 96, |x, y| {
+    let mut image = image_from(96, 96, |x, _y| {
         let base = 0.35 + 0.3 * (x as f32 / 96.0);
         [base, base * 0.92, base * 0.85]
     });

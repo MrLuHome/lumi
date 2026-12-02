@@ -78,6 +78,7 @@ fn roughen_skin(image: &mut Image16, mask: &SkinMask, amplitude: f32) {
     }
 }
 
+#[allow(dead_code)]
 fn luma_of(pixel: [u16; 4]) -> f32 {
     0.299 * (pixel[0] as f32 / 65535.0)
         + 0.587 * (pixel[1] as f32 / 65535.0)

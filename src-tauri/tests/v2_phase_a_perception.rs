@@ -14,7 +14,7 @@ use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::ai::FaceEngine;
 use lumi_retouch_lib::ai_engine::face_frame::{FaceFrame, FaceGeometry};
 use lumi_retouch_lib::ai_engine::perception::{self, Mask};
-use lumi_retouch_lib::ai_engine::skin_segmentation::{self, build_skin_mask, onnx};
+use lumi_retouch_lib::ai_engine::skin_segmentation::{build_skin_mask, onnx};
 use lumi_retouch_lib::image_engine::buffer::fit_within;
 use lumi_retouch_lib::image_engine::decoder;
 use lumi_retouch_lib::image_engine::params::ManualMask;

@@ -58,7 +58,7 @@ fn params(reference: &str, strength: f32) -> EditParams {
 
 #[test]
 fn real_photo_reference_applies_and_reports() {
-    let (Some(source), Some(reference)) = (
+    let (Some(source), Some(_reference)) = (
         load_fixture("01-acne_DSCF0030.jpg"),
         load_fixture("03-good-skin_DSCF0055.jpg"),
     ) else {

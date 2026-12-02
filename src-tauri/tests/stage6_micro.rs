@@ -1,6 +1,6 @@
 //! 阶段 6：单功能微基准，定位真实瓶颈。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use lumi_retouch_lib::ai::face::FaceDetectionResult;

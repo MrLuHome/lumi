@@ -46,6 +46,7 @@ fn out_dir() -> PathBuf {
         .join("../docs/assets/skin_v3_audit")
 }
 
+#[allow(dead_code)] // 保留：证据生成脚本仍会用到素材清单
 fn samples() -> Vec<(&'static str, PathBuf)> {
     let root = fixtures();
     vec![
@@ -57,6 +58,7 @@ fn samples() -> Vec<(&'static str, PathBuf)> {
     ]
 }
 
+#[allow(dead_code)] // 保留：name 仅用于调试打印
 struct Prepared {
     name: &'static str,
     image: Image16,
@@ -87,6 +89,7 @@ fn prepare(name: &'static str, path: &PathBuf) -> Prepared {
     }
 }
 
+#[allow(dead_code)]
 fn rgb01(pixel: [u16; 4]) -> [f32; 3] {
     [
         pixel[0] as f32 / 65535.0,
@@ -95,6 +98,7 @@ fn rgb01(pixel: [u16; 4]) -> [f32; 3] {
     ]
 }
 
+#[allow(dead_code)]
 fn luma(pixel: [u16; 4]) -> f32 {
     let [r, g, b] = rgb01(pixel);
     0.299 * r + 0.587 * g + 0.114 * b
@@ -421,7 +425,7 @@ fn audit_visual_crops() {
             for (index, (_, img)) in renders.iter().enumerate() {
                 for y in 0..CROP as u32 {
                     for x in 0..CROP as u32 {
-                        let p = img.get_pixel((x0 as u32 + x), (y0 as u32 + y));
+                        let p = img.get_pixel(x0 as u32 + x, y0 as u32 + y);
                         strip.put_pixel(index as u32 * CROP as u32 + x, y, *p);
                     }
                 }
