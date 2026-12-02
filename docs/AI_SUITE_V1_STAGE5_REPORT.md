@@ -30,6 +30,12 @@
 - 参数 `EditParams.localAdjustLayers`（serde 默认，旧项目文件兼容）；管线在暗角之后、编码之前插入 0.92「局部调整」阶段；`RenderResult.localAdjust` 返回每层执行明细。
 - 前端 `LocalAdjustPanel`：五类选区 tab、七项滑杆、图层列表（启停/删除）、画笔画布。
 - 测试 `tests/local_adjust_layers.rs` 7 passed（线性只改一侧、径向只改中心、画笔只改涂抹区、主体缺失跳过、透明度线性、camelCase）。
+- 取证（本轮补）：`tests/stage5_evidence.rs` 新增 `subject_background_local_adjust_on_real_photo` —— 真实人像上围绕人脸手绘头肩选区，主体 +11 曝光 / 背景 −20 曝光，逐像素断言主体区平均亮度上升、背景区下降（主体区 +0.1、背景区 −0.1，归一化亮度），并输出
+  - `local_subject_background_<photo>_orig_vs_local.png`（440px 裁切 2 联）
+  - `local_subject_background_<photo>_overview.png`（整图 2 联）
+  - `local_subject_background_<photo>_diff_x6.png`（差异图 ×6，核对「只改了选区」）
+  - `local_subject_background_<photo>_mask.png`（羽化后的选区形状）
+- **修复羽化不足**：`segmentation/refinement.rs` 的手动蒙版羽化上限原为短边 2%（1600px 图上最多约 21px），主体/背景做不同曝光时交界出现肉眼可见的硬边；改为短边 6%，并新增单测 `feather_widens_soft_edge_band`（羽化 0 无软边带、羽化 80 软边带显著变宽）。
 - 限制：主体/背景依赖用户手动涂抹的主体选区；渐变方向/形态由参数决定，没有「自动识别天空/人物」的语义选区。
 
 ## 3. AI 追色 2.0（第 10 项 → Partial）
@@ -75,7 +81,7 @@
 ## 7. 测试与回归
 
 - `cargo test --lib`：693 passed / 3 ignored
-- 新增集成测试：`local_adjust_layers` 7、`color_match_pipeline` 5、`color_match_visuals` 1、`stage5_evidence` 4（预设 18 张/智能调色/三类局部/分屏+差异图，173s）
+- 新增集成测试：`local_adjust_layers` 7、`local_adjust_subject` 5、`color_match_pipeline` 5、`color_match_visuals` 1、`stage5_evidence` 5（预设 18 张/智能调色/三类局部/主体+背景局部/分屏+差异图，约 220s）
 - 前端 `pnpm exec tsc --noEmit` 通过；`npx vitest run` 191 passed / 1 skipped
 - 未做：人工视觉盲评（必须真人完成）；对比图为 440px 裁切、1:1 像素对照，未做 100% 屏幕像素级逐点核验。
 

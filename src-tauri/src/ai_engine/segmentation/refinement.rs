@@ -32,7 +32,9 @@ pub fn refine_alpha(
         current = alpha::remap(&blurred, threshold, softness);
     }
 
-    let feather_radius = ((params.feather / 100.0) * short * 0.02).round() as u32;
+    // 羽化上限 = 短边的 6%：旧实现是 2%，在 1600px 宽的图上最多只有约 21px，
+    // 主体/背景做不同曝光时交界会出现肉眼可见的硬边（阶段 5 真实照片取证发现）。
+    let feather_radius = ((params.feather / 100.0) * short * 0.06).round() as u32;
     if feather_radius > 0 {
         current = alpha::box_blur(&current, width, height, feather_radius, 2);
     }
@@ -121,6 +123,59 @@ mod tests {
         let shrunk = refine_alpha(&alpha, width, height, &shrink);
         assert!(alpha::coverage(&grown) > alpha::coverage(&alpha));
         assert!(alpha::coverage(&shrunk) < alpha::coverage(&alpha));
+    }
+
+    #[test]
+    fn feather_widens_soft_edge_band() {
+        let (width, height) = (200u32, 200u32);
+        let mut alpha = vec![0.0f32; (width * height) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                if x >= 100 {
+                    alpha[(y * width + x) as usize] = 1.0;
+                }
+            }
+        }
+        let soft_band = |values: &[f32]| -> u32 {
+            let mut band = 0u32;
+            for y in 0..height {
+                for x in 0..width {
+                    let value = values[(y * width + x) as usize];
+                    if value > 0.02 && value < 0.98 {
+                        band += 1;
+                    }
+                }
+            }
+            band
+        };
+        let hard = refine_alpha(
+            &alpha,
+            width,
+            height,
+            &SubjectMaskParams {
+                feather: 0.0,
+                smooth: 0.0,
+                expand: 0.0,
+                ..Default::default()
+            },
+        );
+        let soft = refine_alpha(
+            &alpha,
+            width,
+            height,
+            &SubjectMaskParams {
+                feather: 80.0,
+                smooth: 0.0,
+                expand: 0.0,
+                ..Default::default()
+            },
+        );
+        assert_eq!(soft_band(&hard), 0, "羽化 0 时不应有软边带");
+        assert!(
+            soft_band(&soft) >= height * 4,
+            "羽化 80 时软边带应明显变宽，实际 {} 像素",
+            soft_band(&soft)
+        );
     }
 
     #[test]
