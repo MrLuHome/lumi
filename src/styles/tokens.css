@@ -44,11 +44,13 @@
   --status-h: 30px;
   --rail-w: 252px;
   --inspector-w: 318px;
+  --func-rail-w: 148px;
 }
 
 @media (max-width: 1320px) {
   :root {
     --rail-w: 222px;
     --inspector-w: 296px;
+    --func-rail-w: 132px;
   }
 }

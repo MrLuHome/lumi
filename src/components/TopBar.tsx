@@ -1,7 +1,7 @@
-import { Cloud, Columns2, Download, Eraser, FolderOpen, Hand, Palette, Redo2, Ruler, Save, SlidersHorizontal, Sparkles, Undo2 } from "lucide-react";
+import { Columns2, Download, FolderOpen, Redo2, Ruler, Save, Undo2 } from "lucide-react";
 import type { PhotoAsset, Workspace } from "../types";
 import { Menu } from "./ui/Menu";
-import type { CompareMode, SlimEntry } from "../state/editorStore";
+import type { CompareMode } from "../state/editorStore";
 import { isDesktopRuntime } from "../lib/platform";
 import { LEGACY_MENU_ITEMS, LEGACY_PANELS_ENABLED } from "./slim/featureFlags";
 
@@ -17,11 +17,6 @@ interface TopBarProps {
   canRedo: boolean;
   canPaste: boolean;
   compareMode: CompareMode;
-  /** 当前右栏入口（只在 workspace === "edit" 时有效）。 */
-  entry: SlimEntry;
-  /** 是否身处旧面板（批量 / RAW），此时两个入口都不高亮。 */
-  legacyWorkspace: boolean;
-  onEntry: (entry: SlimEntry) => void;
   onLegacyWorkspace: (workspace: Workspace) => void;
   importing: boolean;
   exporting: boolean;
@@ -50,9 +45,6 @@ export function TopBar({
   canRedo,
   canPaste,
   compareMode,
-  entry,
-  legacyWorkspace,
-  onEntry,
   onLegacyWorkspace,
   importing,
   exporting,
@@ -134,81 +126,6 @@ export function TopBar({
             },
           ]}
         />
-      </nav>
-
-      <nav className="slim-switch" aria-label="功能入口">
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "oneclick" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "oneclick"}
-          onClick={() => onEntry("oneclick")}
-        >
-          <Sparkles size={13} />
-          一键精修
-        </button>
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "manual" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "manual"}
-          onClick={() => onEntry("manual")}
-        >
-          <Hand size={13} />
-          手动调整
-        </button>
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "repair" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "repair"}
-          onClick={() => onEntry("repair")}
-        >
-          <Eraser size={13} />
-          AI 修复
-        </button>
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "beauty" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "beauty"}
-          onClick={() => onEntry("beauty")}
-        >
-          <Sparkles size={13} />
-          人像美化
-        </button>
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "sky" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "sky"}
-          onClick={() => onEntry("sky")}
-        >
-          <Cloud size={13} />
-          光影与天空
-        </button>
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "local" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "local"}
-          onClick={() => onEntry("local")}
-        >
-          <SlidersHorizontal size={13} />
-          局部调色
-        </button>
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "color" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "color"}
-          onClick={() => onEntry("color")}
-        >
-          <Palette size={13} />
-          色彩与滤镜
-        </button>
-        <button
-          type="button"
-          className={`slim-switch-btn ${!legacyWorkspace && entry === "presets" ? "is-active" : ""}`}
-          aria-pressed={!legacyWorkspace && entry === "presets"}
-          onClick={() => onEntry("presets")}
-        >
-          <Sparkles size={13} />
-          滤镜预设
-        </button>
       </nav>
 
       <div className="topbar-actions">

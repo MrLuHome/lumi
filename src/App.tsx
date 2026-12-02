@@ -7,6 +7,7 @@ import { CanvasStage } from "./components/CanvasStage";
 import { SmartPanel } from "./components/SmartPanel";
 import { PresetPanel } from "./components/PresetPanel";
 import { BatchWorkspace } from "./components/BatchWorkspace";
+import { SlimRail } from "./components/slim/SlimRail";
 import { RawPanel } from "./components/RawPanel";
 import { ColorPanel } from "./components/ColorPanel";
 import { PerformancePanel } from "./components/PerformancePanel";
@@ -600,9 +601,6 @@ export default function App() {
         canRedo={canRedo}
         canPaste={canPaste}
         compareMode={compareMode}
-        entry={slimEntry}
-        legacyWorkspace={showLegacy}
-        onEntry={setSlimEntry}
         onLegacyWorkspace={setWorkspace}
         importing={importing}
         exporting={exporting}
@@ -622,6 +620,12 @@ export default function App() {
       />
 
       <div className="workspace">
+        <SlimRail
+          entry={slimEntry}
+          workspace={workspace}
+          onEntry={setSlimEntry}
+          onLegacyWorkspace={setWorkspace}
+        />
         {showLegacy && workspace === "batch" ? (
           <LegacyHost label="批量处理" wide onBack={() => setSlimEntry(slimEntry)}>
             <BatchWorkspace />
