@@ -8,6 +8,7 @@ import { SubjectMaskPanel } from "../SubjectMaskPanel";
 import { SkyPanel } from "./SkyPanel";
 import { RepairPanel } from "./RepairPanel";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { HistoryPanel } from "./HistoryPanel";
 import { useEditorStore } from "../../state/editorStore";
 import { plainMessage } from "./analysis";
 import { DEFAULT_PARAMS } from "../../state/params";
@@ -285,4 +286,17 @@ describe("双入口界面冒烟", () => {
     expect(norm.landmarks[0]!.x).toBeCloseTo(0.6);
     expect(norm.landmarks[0]!.y).toBeCloseTo(0.3);
   });
+
+  it("历史记录面板可渲染，且不暴露技术术语", () => {
+    // 说明：SSR（renderToStaticMarkup）里 zustand 的 getServerSnapshot 返回创建时的
+    // 初始快照，动态历史栈无法通过这条冒烟测试验证——跳转行为由
+    // history.test.ts / editorStore.test.ts 的真实 store 用例覆盖。
+    const html = renderToStaticMarkup(createElement(HistoryPanel, { photo: photo() }));
+    expect(html).toContain("历史记录");
+    expect(html).toContain("撤销");
+    expect(html).toContain("重做");
+    expect(html).toContain("还没有可回退的修改");
+    for (const word of BANNED) expect(html).not.toContain(word);
+  });
+
 });

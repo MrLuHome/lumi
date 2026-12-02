@@ -1,4 +1,4 @@
-import { Cloud, Eraser, Hand, Layers, Palette, ScanFace, SlidersHorizontal, Sparkles, Wand2 } from "lucide-react";
+import { Cloud, Eraser, Hand, History, Layers, Palette, ScanFace, SlidersHorizontal, Sparkles, Wand2 } from "lucide-react";
 import type { SlimEntry } from "../../state/editorStore";
 import type { Workspace } from "../../types";
 
@@ -122,6 +122,13 @@ export function SlimRail({ entry, workspace, onEntry, onLegacyWorkspace }: SlimR
     {
       title: "批量处理",
       items: [
+        {
+          key: "history",
+          label: "历史记录",
+          icon: <History size={14} />,
+          active: isEdit && entry === "history",
+          onSelect: () => onEntry("history"),
+        },
         {
           key: "batch",
           label: "批量处理",

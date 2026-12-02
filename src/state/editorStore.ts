@@ -81,6 +81,7 @@ import {
 } from "./params";
 import {
   createHistory,
+  jumpHistory as jumpToHistoryStep,
   pushHistory,
   redoHistory,
   undoHistory,
@@ -141,7 +142,8 @@ export type SlimEntry =
   | "sky"
   | "local"
   | "color"
-  | "presets";
+  | "presets"
+  | "history";
 
 /** 单张照片的整图分析缓存（⑤⑥ 的方向与幅度来源）。 */
 export interface SlimReport {
@@ -463,6 +465,8 @@ export interface EditorState {
   pasteParams: () => void;
   undo: () => void;
   redo: () => void;
+  /** 跳到历史中的某一步（0 = 第一次修改前的初始参数）。 */
+  jumpHistory: (photoId: string, index: number) => void;
 
   setCompareMode: (mode: CompareMode) => void;
   toggleCompare: () => void;
@@ -1482,6 +1486,21 @@ export function createEditorStore() {
         if (!photoId) return;
         const current = state.params[photoId] ?? DEFAULT_PARAMS;
         const step = redoHistory(state.history[photoId], current);
+        if (!step) return;
+        set({
+          params: { ...state.params, [photoId]: step.state },
+          history: { ...state.history, [photoId]: step.history },
+          lastEdit: null,
+          originalPinned: isNeutral(step.state) ? false : state.originalPinned,
+        });
+      },
+
+
+      jumpHistory: (photoId, index) => {
+        if (!editable()) return;
+        const state = get();
+        const current = state.params[photoId] ?? DEFAULT_PARAMS;
+        const step = jumpToHistoryStep(state.history[photoId], current, index);
         if (!step) return;
         set({
           params: { ...state.params, [photoId]: step.state },

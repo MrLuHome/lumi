@@ -539,6 +539,57 @@ describe("Provider 切换后的本地人脸数据", () => {  it("清空稠密关
   });
 });
 
+describe("历史记录跳转", () => {
+  it("跳回初始状态后参数归零，且可以逐步重做回最新状态", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    store.getState().updateParams((params) => ({ ...params, exposure: 10 }), "曝光");
+    store.getState().updateParams((params) => ({ ...params, contrast: 20 }), "对比度");
+    store.getState().updateParams((params) => ({ ...params, saturation: 30 }), "饱和");
+
+    expect(store.getState().history.a?.past).toHaveLength(3);
+    expect(paramsOf(store).exposure).toBe(10);
+    expect(paramsOf(store).saturation).toBe(30);
+
+    store.getState().jumpHistory("a", 0);
+    expect(paramsOf(store)).toEqual(DEFAULT_PARAMS);
+    expect(selectCanUndo(store.getState())).toBe(false);
+    expect(selectCanRedo(store.getState())).toBe(true);
+
+    store.getState().redo();
+    expect(paramsOf(store).exposure).toBe(10);
+    expect(paramsOf(store).contrast).toBe(0);
+    store.getState().redo();
+    expect(paramsOf(store).contrast).toBe(20);
+    store.getState().redo();
+    expect(paramsOf(store).saturation).toBe(30);
+    expect(selectCanRedo(store.getState())).toBe(false);
+  });
+
+  it("跳到中间步骤后新修改会清空可重做步骤", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    store.getState().updateParams((params) => ({ ...params, exposure: 10 }), "曝光");
+    store.getState().updateParams((params) => ({ ...params, contrast: 20 }), "对比度");
+
+    store.getState().jumpHistory("a", 0);
+    store.getState().updateParams((params) => ({ ...params, saturation: 15 }), "饱和");
+    expect(paramsOf(store).exposure).toBe(0);
+    expect(paramsOf(store).saturation).toBe(15);
+    expect(selectCanRedo(store.getState())).toBe(false);
+    expect(store.getState().history.a?.past).toHaveLength(1);
+  });
+
+  it("越界索引是安全 no-op", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    store.getState().updateParams((params) => ({ ...params, exposure: 10 }), "曝光");
+    store.getState().jumpHistory("a", 5);
+    expect(paramsOf(store).exposure).toBe(10);
+    expect(store.getState().history.a?.past).toHaveLength(1);
+  });
+});
+
 describe("新功能参数的撤销/重做（任务书 §7-7）", () => {
   function roundTrip(
     mutate: (params: EditParams) => EditParams,

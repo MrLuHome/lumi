@@ -21,6 +21,7 @@ import { SkyPanel } from "./components/slim/SkyPanel";
 import { SubjectMaskPanel } from "./components/SubjectMaskPanel";
 import { LocalAdjustPanel } from "./components/slim/LocalAdjustPanel";
 import { SmartColorPanel } from "./components/slim/SmartColorPanel";
+import { HistoryPanel } from "./components/slim/HistoryPanel";
 import { StatusBar } from "./components/StatusBar";
 import { Toast } from "./components/ui/Toast";
 import { LEGACY_PANELS_ENABLED } from "./components/slim/featureFlags";
@@ -659,6 +660,8 @@ export default function App() {
                 <LocalAdjustPanel photo={photo} />
               ) : slimEntry === "color" ? (
                 <SmartColorPanel photo={photo} />
+              ) : slimEntry === "history" ? (
+                <HistoryPanel photo={photo} />
               ) : slimEntry === "presets" ? (
                 <PresetPanel />
               ) : (
