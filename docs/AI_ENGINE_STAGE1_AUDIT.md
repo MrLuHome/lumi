@@ -109,3 +109,19 @@ cargo test --test perception_full_parsing -- --nocapture   # 约 3 分钟（debu
 ```
 
 产物（gitignore，不入库）：`docs/assets/ai_engine/stage1/`。
+
+## 6. 可选增强模型（本地使用，不随版本库分发）
+
+> 2026-12-02 产品决定：**模型许可不再作为「本地可用」的前置门槛**（用户明确：本地能用就行）。
+> 引入的模型仍需在文档里如实记录来源与许可限制；随包内置的模型仍走 `model_license_guard` 校验，
+> 可选模型不入版本库、缺失时引擎自动降级，不改变默认行为。
+
+| 模型 | 文件 | 体积 | SHA256 | 契约（tract 实测） | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| BiSeNet 人脸分区解析（CelebAMask-HQ 19 类） | `resources/models/face_parser/faceparser.onnx` | 53,201,152 B | `345f7ced4e64f7fe68a913ad717e23d971b37cb68b41f6b9a0b7124bac0740ee` | 单输入 `[1,3,512,512]` F32；3 个输出 `[1,19,512,512]`（out/out16/out32） | 已下载、契约校验通过；**尚未接入感知层**（下一轮接入并做真实照片验收） |
+| MODNet 抠图（Apache-2.0） | `onnx/model.onnx`（Xenova/modnet，25.9MB） | — | — | tract 类型推导失败（`Resize_228`），当前运行时无法加载 | 暂不采用 |
+
+下载：`./scripts/download_optional_models.sh`（可通过 `HTTPS_PROXY` 走代理）。
+来源：<https://huggingface.co/bluefoxcreation/Face_parsing_onnx>（BiSeNet face parsing 的 ONNX 导出）。
+接入计划：`perception::face_parsing` 输出人脸内 skin / hair / lips / mouth / eyes / brows / neck / cloth 分区，
+优先用于磨皮蒙版（替换当前「6 类整图 + 几何五官椭圆」的近似蒙版）、唇部排除与牙齿定位。

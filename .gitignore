@@ -36,3 +36,6 @@ docs/assets/
 
 # Skin Engine V3 测试素材（第三方真实人像大图不进版本库，许可与来源见 test-assets/skin-v3/SOURCES.md）
 test-assets/
+
+# 可选增强模型（本地下载，不入版本库；缺失时引擎自动降级）
+/resources/models/face_parser/
