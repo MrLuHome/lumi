@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { renderPreview, cancelRender, subscribeRenderProgress } from "../lib/backend";
 import { isDesktopRuntime } from "../lib/platform";
 import { isNeutral, paramsKey } from "../state/params";
 import { isRawPath } from "../state/project";
+import { decidePreviewQuality } from "../lib/interactivePreview";
 import { DEFAULT_RAW_PARAMS } from "../types";
 import {
   DETAIL_ZOOM_THRESHOLD,
@@ -12,6 +13,12 @@ import {
 
 /** 高清预览请求的最大边：屏幕放大到 100% 以上时使用。 */
 const DETAIL_MAX_EDGE = 3200;
+
+/** 拖动滑杆时的交互预览最大边：比全质量小，优先保证反馈速度。 */
+const INTERACTIVE_MAX_EDGE = 1200;
+
+/** 交互图渲染完成后，延迟多久补一次全质量渲染（避免松手瞬间还在抖）。 */
+const INTERACTIVE_SETTLE_MS = 280;
 
 /**
  * 参数变化 → 防抖调用 Rust 管线 → 写回渲染结果。
@@ -33,6 +40,12 @@ export function usePreviewRenderer(): void {
   const desktop = isDesktopRuntime();
   const requestSeq = useRef(0);
   const activeRequest = useRef(0);
+  /** 在途渲染数：>0 说明用户还在连续调整，本次用低分辨率交互图。 */
+  const inflightCount = useRef(0);
+  /** 下一次渲染强制走全质量（交互图之后的补渲染）。 */
+  const settleFull = useRef(false);
+  const settleTimer = useRef<number | null>(null);
+  const [settleTick, setSettleTick] = useState(0);
 
   useEffect(() => {
     if (!desktop) return;
@@ -58,7 +71,17 @@ export function usePreviewRenderer(): void {
     }
 
     const detail = zoom >= DETAIL_ZOOM_THRESHOLD;
-    const maxEdge = detail ? DETAIL_MAX_EDGE : undefined;
+    const decision = decidePreviewQuality({
+      inFlight: inflightCount.current > 0,
+      settleFull: settleFull.current,
+    });
+    settleFull.current = false;
+    const interactive = !detail && decision.quality === "interactive";
+    const maxEdge = detail
+      ? DETAIL_MAX_EDGE
+      : interactive
+        ? INTERACTIVE_MAX_EDGE
+        : undefined;
     const raw = isRawPath(photo.path);
     const rawKey = raw ? JSON.stringify(rawParams) : "";
     const cacheKey = `${key}|${maxEdge ?? "fit"}|${rawKey}`;
@@ -79,6 +102,7 @@ export function usePreviewRenderer(): void {
     store.setRenderProgress({ requestId, stage: "排队", progress: 0 });
 
     const timer = window.setTimeout(async () => {
+      inflightCount.current += 1;
       try {
         const result = await renderPreview(
           photo.path,
@@ -103,19 +127,33 @@ export function usePreviewRenderer(): void {
           background: result.background,
           mask: result.mask,
         });
+        if (decision.scheduleSettleAfterRender && !disposed) {
+          // 松手后补一张全质量图：只安排一次，参数再变则由新的 effect 接管。
+          settleTimer.current = window.setTimeout(() => {
+            settleTimer.current = null;
+            settleFull.current = true;
+            setSettleTick((tick) => tick + 1);
+          }, INTERACTIVE_SETTLE_MS);
+        }
       } catch (error) {
         if (disposed || requestId !== activeRequest.current) return;
         const current = useEditorStore.getState();
         if (current.activeId !== photo.id) return;
         current.setRenderError(error instanceof Error ? error.message : String(error));
+      } finally {
+        inflightCount.current = Math.max(0, inflightCount.current - 1);
       }
     }, 70);
 
     return () => {
       disposed = true;
       window.clearTimeout(timer);
+      if (settleTimer.current !== null) {
+        window.clearTimeout(settleTimer.current);
+        settleTimer.current = null;
+      }
       // 后端只会保留最新任务，这里显式取消可避免排队中的旧任务浪费 CPU。
       void cancelRender(requestId);
     };
-  }, [photo, params, zoom, desktop, rawParams]);
+  }, [photo, params, zoom, desktop, rawParams, settleTick]);
 }
