@@ -925,8 +925,8 @@ describe("store 契约（手动六项）", () => {
   });
 
   it("老项目里的核心瘦脸/瘦身参数在加载和清理旧调整后仍然保留", () => {
-    // 用项目层真实往返一次：写盘 → 读盘 → 审计。clampParams 若丢了这些字段，
-    // 「旧调整清理」就会失效，用户再也关不掉看不到的改动。
+    // 用项目层真实往返一次：写盘 → 读盘 → 清理。
+    // 隐藏旧调整应可清除，但核心瘦脸 / 瘦身参数必须完整保留。
     const source = createEditorStore();
     source.getState().addPhotos([makePhoto("a")]);
     source.getState().updateParams((current) => {
