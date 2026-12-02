@@ -112,7 +112,7 @@ cargo test --lib                                   # 693 passed / 3 ignored
 cargo test --test one_click_regression             # 产品回归 4 passed
 cargo test --test local_adjust_layers              # 局部调色 7 passed
 cargo test --test color_match_pipeline             # 追色 5 passed
-cargo test --test sky_stage4                       # 天空 5 passed
+cargo test --test sky_stage4                       # 天空 9 passed
 cargo test --test stage3_beauty                    # 人像美化 5 passed
 cargo test --test teeth_real_case                  # 牙齿真实案例
 cargo test --test render_consistency               # 预览/导出一致性 8 passed
@@ -122,7 +122,7 @@ cargo test --test stage5_evidence -- --nocapture --test-threads=1   # 重新生�
 
 # 前端
 pnpm exec tsc --noEmit
-npx vitest run                                     # 202 passed / 1 skipped
+npx vitest run                                     # 213 passed / 1 skipped
 pnpm run build
 
 # 性能（release）
@@ -131,3 +131,26 @@ cargo test --release --test stage6_perf -- --ignored --nocapture --test-threads=
 
 > 说明：`test-assets/` 与 `docs/assets/` 均不入版本库；证据图由上述测试在本地重新生成。
 > 本报告的每一项数字都可在本机复跑得到，未使用编造数据。
+
+---
+
+## 7. 回归快照（回合 16，2026-12-02）
+
+本回合新增两个改动后（伪影扫描统一 1600px 基线、羽化随分辨率归一化），以下套件全部重跑通过：
+
+| 套件 | 结果 | 耗时 |
+|---|---|---|
+| `cargo test --lib` | 709 passed / 3 ignored | 35.6s |
+| `artifact_pipeline` | 7 passed | 31.9s |
+| `render_consistency` | 8 passed | 5.0s |
+| `local_adjust_layers` | 9 passed | — |
+| `sky_stage4` | 9 passed | 31s |
+| `one_click_regression` | 4 passed | 56.1s |
+| `stage2_visuals` | 2 passed | 89.3s |
+| `sky_stage4_visuals` | 2 passed | 49.8s |
+| `teeth_real_case` | 1 passed | 3.2s |
+| `stage5_evidence` | 5 passed | 140.1s |
+| `npx vitest run` | 213 passed / 1 skipped | — |
+| `pnpm exec tsc --noEmit` | 通过 | — |
+
+> 伪影扫描 `basis` 现为 `structuralOnly@1600`（大图缩放到 1600px 基线扫描；1200px 交互预览只计算指标、不抛用户警告），与导出路径口径一致。
