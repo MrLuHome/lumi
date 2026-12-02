@@ -15,7 +15,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { useEditorStore } from "../../state/editorStore";
 import { plainMessage } from "./analysis";
 import { DEFAULT_PARAMS } from "../../state/params";
-import { ITEM_META, SIX_ITEM_ORDER } from "../../state/slim";
+import { ITEM_META } from "../../state/slim";
 import type { PhotoAsset } from "../../types";
 
 /**
@@ -144,22 +144,20 @@ describe("双入口界面冒烟", () => {
     for (const word of BANNED) expect(html).not.toContain(word);
   });
 
-  it("有照片时手动面板渲染六项，每项都有开关与滑块", () => {
+  it("有照片时手动面板只展示核心人像与基础调整", () => {
     const html = renderToStaticMarkup(createElement(ManualPanel, { photo: photo() }));
-    for (const id of SIX_ITEM_ORDER) {
-      // 每项都有开关（role=switch）与滑块（range），且都用中文名做无障碍标签。
+    // 核心手动入口：磨皮 + 瘦脸 + 瘦身 + 基础曝光/色彩。
+    for (const id of ["skin", "light", "color"] as const) {
       expect(html).toContain(`role="switch" aria-checked="false" aria-label="${ITEM_META[id].label}"`);
-      expect(html).toContain(`type="range"`);
     }
-    // 没有检测结果时六项必须是禁用的，不能是可点的假按钮。
-    expect(html).toContain("is-disabled");
+    for (const hidden of ["祛痘祛斑", "眼睛美化", "肤色提亮"]) {
+      expect(html).not.toContain(hidden);
+    }
     expect(html).toContain("磨皮美肤");
-    expect(html).toContain("祛痘祛斑");
-    expect(html).toContain("眼睛美化");
-    expect(html).toContain("肤色提亮");
     expect(html).toContain("光影调整");
     expect(html).toContain("照片色调");
-    expect(html).toContain("恢复默认");
+    expect(html).toContain("瘦脸");
+    expect(html).toContain("瘦身");
     expect(html).toContain("高级设置");
     for (const word of BANNED) expect(html).not.toContain(word);
   });
