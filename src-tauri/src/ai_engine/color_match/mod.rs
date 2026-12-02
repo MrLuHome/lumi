@@ -10,9 +10,11 @@
 //! 这是「色彩统计匹配」，不是生成式 AI；报告里明确写出采样点与保护像素数。
 
 use std::collections::hash_map::DefaultHasher;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::ai_engine::cache::SharedCache;
@@ -167,10 +169,6 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn luma(pixel: &image::Rgba<u16>) -> f32 {
-    (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32) / CHANNEL_MAX
-}
-
 #[derive(Default, Clone, Copy)]
 struct Stats {
     mean: [f32; 3],
@@ -253,75 +251,98 @@ pub fn match_colors(
     let strength = (settings.strength / 100.0).clamp(0.0, 1.0);
     let light_weight = strength * (settings.light_transfer / 100.0).clamp(0.0, 1.0);
     let (width, height) = image.dimensions();
-    let mut applied_pixels = 0u64;
-    let mut protected_skin_pixels = 0u64;
-    let mut protected_highlight_pixels = 0u64;
-    let mut clamped_pixels = 0u64;
-    for y in 0..height {
-        if y % 64 == 0 {
-            cancel.check()?;
-        }
-        for x in 0..width {
-            let pixel = image.get_pixel(x, y);
-            let rgb = [
-                pixel[0] as f32 / CHANNEL_MAX,
-                pixel[1] as f32 / CHANNEL_MAX,
-                pixel[2] as f32 / CHANNEL_MAX,
-            ];
-            let source_lab = rgb_to_lab(rgb[0], rgb[1], rgb[2]);
-            let mut delta = [0.0f32; 3];
-            for index in 0..3 {
-                let denom = source.std[index].max(0.004);
-                let normalized = (source_lab[index] - source.mean[index]) / denom;
-                let target_value = target.mean[index] + normalized * target.std[index];
-                delta[index] = target_value - source_lab[index];
+    let row_len = width as usize * 4;
+    let applied_pixels = AtomicU64::new(0);
+    let protected_skin_pixels = AtomicU64::new(0);
+    let protected_highlight_pixels = AtomicU64::new(0);
+    let clamped_pixels = AtomicU64::new(0);
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let mean = source.mean;
+    let std_dev = source.std;
+    let target_mean = target.mean;
+    let target_std = target.std;
+    image
+        .as_mut()
+        .par_chunks_mut(row_len)
+        .enumerate()
+        .for_each(|(y, row)| {
+            if y % 32 == 0 && cancel.is_cancelled() {
+                cancelled.store(true, Ordering::Relaxed);
+                return;
             }
-            // 限幅：L ±0.16，a/b ±0.14（防止极端参考图把整张图拉爆）。
-            let clamp_l = delta[0].clamp(-0.16, 0.16);
-            let clamp_a = delta[1].clamp(-0.14, 0.14);
-            let clamp_b = delta[2].clamp(-0.14, 0.14);
-            if clamp_l != delta[0] || clamp_a != delta[1] || clamp_b != delta[2] {
-                clamped_pixels += 1;
+            if cancelled.load(Ordering::Relaxed) {
+                return;
             }
-            let mut weight_l = light_weight;
-            let mut weight_chroma = strength;
-            let pixel_luma = luma(&pixel);
-            if settings.protect_highlights {
-                let protection = smoothstep(0.90, 0.995, pixel_luma);
-                if protection > 0.0 {
-                    protected_highlight_pixels += 1;
-                    weight_l *= 1.0 - 0.92 * protection;
-                    weight_chroma *= 1.0 - 0.85 * protection;
+            for x in 0..width as usize {
+                let offset = x * 4;
+                let rgb = [
+                    row[offset] as f32 / CHANNEL_MAX,
+                    row[offset + 1] as f32 / CHANNEL_MAX,
+                    row[offset + 2] as f32 / CHANNEL_MAX,
+                ];
+                let source_lab = rgb_to_lab(rgb[0], rgb[1], rgb[2]);
+                let mut delta = [0.0f32; 3];
+                for index in 0..3 {
+                    let denom = std_dev[index].max(0.004);
+                    let normalized = (source_lab[index] - mean[index]) / denom;
+                    let target_value = target_mean[index] + normalized * target_std[index];
+                    delta[index] = target_value - source_lab[index];
                 }
-            }
-            if settings.protect_skin {
-                if let Some(mask) = skin {
-                    let alpha = mask.at(x as i32, y as i32);
-                    if alpha > 0.25 {
-                        protected_skin_pixels += 1;
-                        weight_chroma *= 1.0 - 0.55 * alpha;
-                        weight_l *= 1.0 - 0.25 * alpha;
+                // 限幅：L ±0.16，a/b ±0.14（防止极端参考图把整张图拉爆）。
+                let clamp_l = delta[0].clamp(-0.16, 0.16);
+                let clamp_a = delta[1].clamp(-0.14, 0.14);
+                let clamp_b = delta[2].clamp(-0.14, 0.14);
+                if clamp_l != delta[0] || clamp_a != delta[1] || clamp_b != delta[2] {
+                    clamped_pixels.fetch_add(1, Ordering::Relaxed);
+                }
+                let mut weight_l = light_weight;
+                let mut weight_chroma = strength;
+                let pixel_luma =
+                    (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]).clamp(0.0, 1.0);
+                if settings.protect_highlights {
+                    let protection = smoothstep(0.90, 0.995, pixel_luma);
+                    if protection > 0.0 {
+                        protected_highlight_pixels.fetch_add(1, Ordering::Relaxed);
+                        weight_l *= 1.0 - 0.92 * protection;
+                        weight_chroma *= 1.0 - 0.85 * protection;
                     }
                 }
+                if settings.protect_skin {
+                    if let Some(mask) = skin {
+                        let alpha = mask.at(x as i32, y as i32);
+                        if alpha > 0.25 {
+                            protected_skin_pixels.fetch_add(1, Ordering::Relaxed);
+                            weight_chroma *= 1.0 - 0.55 * alpha;
+                            weight_l *= 1.0 - 0.25 * alpha;
+                        }
+                    }
+                }
+                let next_lab = [
+                    (source_lab[0] + clamp_l * weight_l).clamp(0.0, 1.0),
+                    (source_lab[1] + clamp_a * weight_chroma).clamp(-0.6, 0.6),
+                    (source_lab[2] + clamp_b * weight_chroma).clamp(-0.6, 0.6),
+                ];
+                let next_rgb = lab_to_rgb(next_lab);
+                let changed = (next_rgb[0] - rgb[0]).abs() > 1.0 / CHANNEL_MAX
+                    || (next_rgb[1] - rgb[1]).abs() > 1.0 / CHANNEL_MAX
+                    || (next_rgb[2] - rgb[2]).abs() > 1.0 / CHANNEL_MAX;
+                if changed {
+                    applied_pixels.fetch_add(1, Ordering::Relaxed);
+                }
+                row[offset] = (next_rgb[0] * CHANNEL_MAX).round().clamp(0.0, CHANNEL_MAX) as u16;
+                row[offset + 1] =
+                    (next_rgb[1] * CHANNEL_MAX).round().clamp(0.0, CHANNEL_MAX) as u16;
+                row[offset + 2] =
+                    (next_rgb[2] * CHANNEL_MAX).round().clamp(0.0, CHANNEL_MAX) as u16;
             }
-            let next_lab = [
-                (source_lab[0] + clamp_l * weight_l).clamp(0.0, 1.0),
-                (source_lab[1] + clamp_a * weight_chroma).clamp(-0.6, 0.6),
-                (source_lab[2] + clamp_b * weight_chroma).clamp(-0.6, 0.6),
-            ];
-            let next_rgb = lab_to_rgb(next_lab);
-            let changed = (next_rgb[0] - rgb[0]).abs() > 1.0 / CHANNEL_MAX
-                || (next_rgb[1] - rgb[1]).abs() > 1.0 / CHANNEL_MAX
-                || (next_rgb[2] - rgb[2]).abs() > 1.0 / CHANNEL_MAX;
-            if changed {
-                applied_pixels += 1;
-            }
-            let pixel_mut = image.get_pixel_mut(x, y);
-            pixel_mut[0] = (next_rgb[0] * CHANNEL_MAX).round().clamp(0.0, CHANNEL_MAX) as u16;
-            pixel_mut[1] = (next_rgb[1] * CHANNEL_MAX).round().clamp(0.0, CHANNEL_MAX) as u16;
-            pixel_mut[2] = (next_rgb[2] * CHANNEL_MAX).round().clamp(0.0, CHANNEL_MAX) as u16;
-        }
+        });
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(AppError::Cancelled);
     }
+    let applied_pixels = applied_pixels.load(Ordering::Relaxed);
+    let protected_skin_pixels = protected_skin_pixels.load(Ordering::Relaxed);
+    let protected_highlight_pixels = protected_highlight_pixels.load(Ordering::Relaxed);
+    let clamped_pixels = clamped_pixels.load(Ordering::Relaxed);
     let mut notes = Vec::new();
     notes.push(format!(
         "LAB 统计匹配：采样 {} 点，色彩强度 {:.0}%，光影迁移 {:.0}%",
