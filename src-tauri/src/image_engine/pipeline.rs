@@ -326,16 +326,15 @@ pub fn render_with_report(
             RelightModeKind::Soft => relight::RelightMode::Soft,
             RelightModeKind::Backlight => relight::RelightMode::Backlight,
         };
-        let skin_mask = if matches!(params.relight_mode, RelightModeKind::Backlight) {
-            faces.iter().find_map(|face| {
-                if !face.is_usable() {
-                    return None;
-                }
-                build_skin_mask(&output, face, &params.manual_mask).ok()
-            })
-        } else {
-            None
-        };
+        // 四种模式都尽量提供皮肤蒙版：任务书要求补光保护肤色，
+        // 没有蒙版时 `relight` 内部会退化为全图 ±0.14 限幅并如实写进 notes。
+        // 蒙版构建走感知缓存：若美肤阶段已经算过同一张脸，这里命中的是缓存。
+        let skin_mask = faces.iter().find_map(|face| {
+            if !face.is_usable() {
+                return None;
+            }
+            build_skin_mask(&output, face, &params.manual_mask).ok()
+        });
         let settings = RelightSettings {
             mode,
             amount: params.relight_amount,

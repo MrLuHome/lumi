@@ -105,6 +105,37 @@ describe("编辑器状态", () => {
     expect(historyOf(store).past).toHaveLength(2);
   });
 
+  it("主体选区笔触可撤销/重做，撤销后选区笔触完全消失", () => {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    const stroke = {
+      kind: "paint" as const,
+      radius: 0.12,
+      hardness: 80,
+      strength: 100,
+      points: [
+        { x: 0.3, y: 0.4 },
+        { x: 0.6, y: 0.5 },
+      ],
+    };
+
+    store.getState().updateSubjectMask(
+      (current) => ({ ...current, enabled: true, strokes: [...current.strokes, stroke] }),
+      "主体选区笔触",
+      "subject:brush",
+    );
+    expect(paramsOf(store).subjectMask.strokes).toHaveLength(1);
+    expect(historyOf(store).past).toHaveLength(1);
+
+    store.getState().undo();
+    expect(paramsOf(store).subjectMask.strokes).toHaveLength(0);
+    expect(selectCanRedo(store.getState())).toBe(true);
+
+    store.getState().redo();
+    expect(paramsOf(store).subjectMask.strokes).toHaveLength(1);
+    expect(paramsOf(store).subjectMask.strokes[0]).toEqual(stroke);
+  });
+
   it("切换滑杆会分别记录历史", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-20T08:00:00Z"));

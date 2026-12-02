@@ -165,6 +165,17 @@ fn relight_patterns_change_tonality_and_protect_highlights() {
         report.protected_highlights > 0,
         "真实照片上应有高光保护命中"
     );
+    // 检测到人脸时管线必须提供皮肤蒙版：自然补光也要保护肤色（任务书 §4 阶段 3）。
+    assert!(
+        report.skin_mean_delta > 0.0 && report.skin_mean_delta <= 0.06,
+        "自然补光的皮肤修正应在肤色保护限幅内，实际 {}",
+        report.skin_mean_delta
+    );
+    assert!(
+        !report.notes.iter().any(|note| note.contains("未提供皮肤蒙版")),
+        "检测到人脸时不应退化为无蒙版全图限幅：{:?}",
+        report.notes
+    );
 
     let dramatic = EditParams {
         relight_mode: RelightModeKind::Dramatic,

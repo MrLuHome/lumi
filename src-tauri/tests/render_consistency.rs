@@ -10,7 +10,9 @@ use lumi_retouch_lib::image_engine::buffer::{resize, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::image_engine::params::{
-    EditParams, LocalAdjustLayer, LocalMaskKind, RelightModeKind, SkyParams, SkyPresetKind,
+    EditParams, LocalAdjustLayer, LocalMaskKind, MaskPoint, MaskStroke, RelightModeKind,
+    RepairFeatureKind, RepairLayer, RepairMethodKind, SkyParams, SkyPresetKind, SubjectMaskParams,
+    SubjectMaskStroke, SubjectMaskStrokeKind,
 };
 use lumi_retouch_lib::image_engine::render_target::{render_for_target, RenderTarget};
 
@@ -236,5 +238,151 @@ fn new_feature_preview_matches_downscaled_export_within_tolerance() {
     assert!(
         delta < 0.03,
         "新增能力（天空/局部调色/补光）预览与导出差异过大：mean_abs_delta={delta}"
+    );
+}
+
+/// 蒙版型新能力的参数：主体选区 + 主体/背景局部调色 + 修复图层。
+/// 这些能力都依赖「按图像尺寸换算的笔触/羽化」，重点验证预览与导出没有结构错位。
+fn masked_feature_params() -> EditParams {
+    EditParams {
+        subject_mask: SubjectMaskParams {
+            enabled: true,
+            strokes: vec![SubjectMaskStroke {
+                kind: SubjectMaskStrokeKind::Paint,
+                radius: 0.16,
+                hardness: 100.0,
+                strength: 100.0,
+                points: vec![
+                    MaskPoint { x: 0.10, y: 0.40 },
+                    MaskPoint { x: 0.90, y: 0.40 },
+                    MaskPoint { x: 0.90, y: 0.70 },
+                    MaskPoint { x: 0.10, y: 0.70 },
+                ],
+            }],
+            ..SubjectMaskParams::default()
+        },
+        local_adjust_layers: vec![
+            LocalAdjustLayer {
+                id: 1,
+                kind: LocalMaskKind::Background,
+                enabled: true,
+                adjustments: LocalAdjustments {
+                    exposure: 25.0,
+                    ..LocalAdjustments::default()
+                },
+                ..LocalAdjustLayer::default()
+            },
+            LocalAdjustLayer {
+                id: 2,
+                kind: LocalMaskKind::Subject,
+                enabled: true,
+                adjustments: LocalAdjustments {
+                    exposure: -20.0,
+                    ..LocalAdjustments::default()
+                },
+                ..LocalAdjustLayer::default()
+            },
+        ],
+        repair_layers: vec![RepairLayer {
+            id: 1,
+            feature: RepairFeatureKind::Object,
+            method: RepairMethodKind::Fill,
+            enabled: true,
+            strokes: vec![MaskStroke {
+                erase: false,
+                radius: 0.05,
+                points: vec![
+                    MaskPoint { x: 0.35, y: 0.22 },
+                    MaskPoint { x: 0.62, y: 0.22 },
+                ],
+            }],
+            strength: 1.0,
+            feather_px: 2,
+            ..RepairLayer::default()
+        }],
+        ..EditParams::default()
+    }
+}
+
+#[test]
+fn masked_feature_stages_are_identical_at_same_resolution() {
+    let image = gradient_image(480, 320);
+    let params = masked_feature_params();
+    let cancel = CancelToken::default();
+    let preview = render_for_target(
+        &image,
+        &params,
+        &[],
+        RenderTarget::preview(640),
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("preview render");
+    let export = render_for_target(
+        &image,
+        &params,
+        &[],
+        RenderTarget::Export,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("export render");
+
+    // 三个阶段都必须真实执行，否则一致性测试没有覆盖到它们。
+    assert!(
+        !preview.report.repair.is_empty() && preview.report.repair[0].filled_px > 0,
+        "修复图层未执行：{:?}",
+        preview.report.repair
+    );
+    let applied: Vec<_> = preview
+        .report
+        .local_adjust
+        .iter()
+        .map(|layer| (layer.kind, layer.applied_pixels))
+        .collect();
+    assert!(
+        applied.iter().any(|(kind, pixels)| *kind == "subject" && *pixels > 0),
+        "主体图层未生效：{applied:?}"
+    );
+    assert!(
+        applied.iter().any(|(kind, pixels)| *kind == "background" && *pixels > 0),
+        "背景图层未生效：{applied:?}"
+    );
+    assert_eq!(
+        preview.image.as_raw(),
+        export.image.as_raw(),
+        "分辨率相同时预览与导出必须逐像素一致（含主体/背景局部调色与修复图层）"
+    );
+}
+
+#[test]
+fn masked_feature_preview_matches_downscaled_export_within_tolerance() {
+    let image = gradient_image(800, 600);
+    let params = masked_feature_params();
+    let cancel = CancelToken::default();
+    let preview = render_for_target(
+        &image,
+        &params,
+        &[],
+        RenderTarget::preview(400),
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("preview render");
+    let export = render_for_target(
+        &image,
+        &params,
+        &[],
+        RenderTarget::Export,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("export render");
+    assert_eq!(preview.image.dimensions(), (400, 300));
+    let preview_upscaled = resize(&preview.image, 800, 600);
+    let delta = mean_abs_delta(&preview_upscaled, &export.image);
+    assert!(
+        delta < 0.04,
+        "蒙版型能力（主体/背景调色、修复图层）预览与导出差异过大：mean_abs_delta={delta}"
     );
 }
