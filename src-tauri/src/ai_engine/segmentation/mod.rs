@@ -156,6 +156,44 @@ pub fn build_subject_mask(image: &Image16, params: &SubjectMaskParams) -> Subjec
     mask
 }
 
+/// 自动人物蒙版：用整图人像解析（自拍分割模型在整图上的近似）代替手绘蒙版。
+///
+/// ## 为什么需要
+///
+/// 瘦身/背景替换此前都要求用户手动涂抹人物蒙版，否则「未检测到可用的身材蒙版」。
+/// 阶段 1 已把六类语义扩展到整图（[`super::perception::full_parsing`]），
+/// 其中 `person = 1 - p(background)` 可以给出粗粒度人物先验。
+///
+/// ## 诚实边界
+///
+/// - 这是**自拍分割模型的整图近似**，不是整图语义分割；多人、小人物、街景、
+///   浅色背景/阴影可能误判，调用方必须把 `source` 如实展示给用户。
+/// - 候选人像覆盖率不在 `0.01..=0.85` 时返回空蒙版（避免把整幅图当人物），
+///   由调用方回退到「请手绘主体选区」的提示。
+/// - 蒙版由 256×256 模型输入上采样而来，边缘粗，需要羽化后再用于形变。
+pub fn build_auto_subject_mask(image: &Image16) -> SubjectMask {
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return SubjectMask::empty(width, height);
+    }
+    let Ok(parsing) = crate::ai_engine::perception::full_parsing::parse_full_image(image) else {
+        return SubjectMask::empty(width, height);
+    };
+    let person = parsing.resampled_to(width, height).person();
+    let coverage = person.coverage();
+    if !(0.01..=0.85).contains(&coverage) {
+        return SubjectMask::empty(width, height);
+    }
+    SubjectMask {
+        width,
+        height,
+        alpha: person.alpha,
+        source: "ai-person-approx".into(),
+        model_version: "mediapipe-selfie-multiclass-full".into(),
+        confidence: parsing.confidence,
+    }
+}
+
 /// 由给定笔触构建独立人物蒙版（多人照片中每个人一条）。
 pub fn build_mask_from_strokes(
     image: &Image16,

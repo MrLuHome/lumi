@@ -181,7 +181,22 @@ pub fn render_with_report(
     if needs_subject_work {
         progress.report(0.02, "人物蒙版");
         let started = Instant::now();
-        let global = segmentation::build_subject_mask(&output, &params.subject_mask);
+        // 有手绘蒙版就用用户的；只做瘦身时尝试用整图人像解析自动生成，
+        // 避免「必须手绘整个人」才能用瘦身。自动结果会如实写进 warnings。
+        let global = if params.subject_mask.has_content() {
+            segmentation::build_subject_mask(&output, &params.subject_mask)
+        } else if params.has_body() && !faces.is_empty() {
+            let auto = segmentation::build_auto_subject_mask(&output);
+            if auto.alpha.iter().any(|value| *value > 0.5) {
+                report.warnings.push(
+                    "人物蒙版来自整图人像近似解析（自动，非手绘）；多人、小人物或复杂背景请改用手绘主体选区"
+                        .into(),
+                );
+            }
+            auto
+        } else {
+            segmentation::build_subject_mask(&output, &params.subject_mask)
+        };
         let mut masks = SubjectMasks::new(output.width(), output.height());
         masks.global = global.alpha.clone();
         for entry in params.body.iter().filter(|entry| entry.enabled) {
