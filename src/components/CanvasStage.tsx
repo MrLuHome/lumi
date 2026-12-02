@@ -759,13 +759,14 @@ export function CanvasStage({ photo, effectUrl, onImport }: CanvasStageProps) {
                     />
                   )
                 ) : null}
-                {cursor && !draft ? (
+                {cursor ? (
                   <circle
                     cx={cursor.x}
                     cy={cursor.y}
                     r={
                       (subjectBrush !== "off" ? subjectBrushRadius : bodyRadius) * photo.width
                     }
+                    vectorEffect="non-scaling-stroke"
                     className={
                       subjectBrush === "erase" || subjectBrush === "background"
                         ? "brush-cursor is-erase"

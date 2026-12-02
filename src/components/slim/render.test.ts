@@ -6,6 +6,7 @@ import { OneClickNotices, OneClickPanel, toNormalizedFace } from "./OneClickPane
 import { ManualNotice, ManualPanel } from "./ManualPanel";
 import { SubjectMaskPanel } from "../SubjectMaskPanel";
 import { SkyPanel } from "./SkyPanel";
+import { RepairPanel } from "./RepairPanel";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { useEditorStore } from "../../state/editorStore";
 import { plainMessage } from "./analysis";
@@ -80,6 +81,15 @@ describe("双入口界面冒烟", () => {
     expect(html).toContain("局部调色");
     expect(html).toContain("边缘处理（高级）");
     expect(html).toContain("<details");
+    for (const word of BANNED) expect(html).not.toContain(word);
+  });
+
+  it("AI 修复面板显示笔刷范围提示，涂抹时能看到落点与大小", () => {
+    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
+    const html = renderToStaticMarkup(createElement(RepairPanel, { photo: photo() }));
+    expect(html).toContain("画面中的白色圆圈就是笔刷作用范围");
+    expect(html).toContain("画笔大小");
+    expect(html).toContain("repair-canvas");
     for (const word of BANNED) expect(html).not.toContain(word);
   });
 

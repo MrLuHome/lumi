@@ -4215,6 +4215,14 @@
   cursor: crosshair;
 }
 
+/* 笔刷范围提示：说明画面中的圆圈就是实际作用范围。 */
+.repair-brush-hint {
+  margin: 6px 14px 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 .repair-badge {
   position: absolute;
   left: 8px;

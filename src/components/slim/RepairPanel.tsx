@@ -61,6 +61,8 @@ export function RepairPanel({ photo }: { photo: PhotoAsset | null }) {
   const [erasing, setErasing] = useState(false);
   const [draft, setDraft] = useState<MaskStrokeDraft[]>([]);
   const [painting, setPainting] = useState(false);
+  /** 悬停点（归一化）：用于画「笔刷范围圈」，让用户随时看到笔刷大小与落点。 */
+  const [cursor, setCursor] = useState<MaskPoint | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
@@ -130,7 +132,39 @@ export function RepairPanel({ photo }: { photo: PhotoAsset | null }) {
       }
     }
     context.globalCompositeOperation = "source-over";
-  }, [draft]);
+    // 笔刷范围圈：外圈深色描边 + 内圈浅色描边 + 十字落点，任何背景下都看得清。
+    if (cursor) {
+      const cx = cursor.x * width;
+      const cy = cursor.y * height;
+      const radius = Math.max(2, brushPx);
+      context.beginPath();
+      context.arc(cx, cy, radius, 0, Math.PI * 2);
+      context.strokeStyle = "rgba(0, 0, 0, 0.72)";
+      context.lineWidth = 3;
+      context.stroke();
+      context.beginPath();
+      context.arc(cx, cy, radius, 0, Math.PI * 2);
+      context.strokeStyle = erasing ? "rgba(255, 138, 128, 0.95)" : "rgba(255, 255, 255, 0.95)";
+      context.lineWidth = 1.4;
+      context.stroke();
+      context.beginPath();
+      context.moveTo(cx - 4, cy);
+      context.lineTo(cx + 4, cy);
+      context.moveTo(cx, cy - 4);
+      context.lineTo(cx, cy + 4);
+      context.strokeStyle = "rgba(0, 0, 0, 0.7)";
+      context.lineWidth = 2.6;
+      context.stroke();
+      context.beginPath();
+      context.moveTo(cx - 4, cy);
+      context.lineTo(cx + 4, cy);
+      context.moveTo(cx, cy - 4);
+      context.lineTo(cx, cy + 4);
+      context.strokeStyle = "rgba(255, 255, 255, 0.92)";
+      context.lineWidth = 1;
+      context.stroke();
+    }
+  }, [draft, cursor, brushPx, erasing]);
 
   useEffect(() => {
     paintOverlay();
@@ -167,9 +201,10 @@ export function RepairPanel({ photo }: { photo: PhotoAsset | null }) {
   };
 
   const moveStroke = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const point = normalizedPoint(event);
+    setCursor(point);
     const stroke = activeStroke.current;
     if (!stroke) return;
-    const point = normalizedPoint(event);
     const last = stroke.points[stroke.points.length - 1];
     if (last && Math.hypot(point.x - last.x, point.y - last.y) < 0.002) return;
     stroke.points.push(point);
@@ -316,12 +351,17 @@ export function RepairPanel({ photo }: { photo: PhotoAsset | null }) {
           onPointerMove={moveStroke}
           onPointerUp={endStroke}
           onPointerCancel={endStroke}
+          onPointerLeave={() => setCursor(null)}
         />
         <div className="repair-badge">
           <Brush size={12} />
           涂抹要修复的区域（红色为选区）
         </div>
       </div>
+
+      <p className="repair-brush-hint">
+        画面中的白色圆圈就是笔刷作用范围（屏幕半径约 {brushPx}px），移动鼠标即可看到落点。
+      </p>
 
       <div className="repair-tools">
         <button
