@@ -8,15 +8,13 @@ use std::path::Path;
 use serde::Serialize;
 use tauri::State;
 
-use crate::ai_engine::body::ai_slim::{plan_body_slim, precheck_body_plan};
-use crate::ai_engine::body::analysis::analyze_body;
 use crate::ai_engine::face_frame::FaceFrame;
-use crate::ai_engine::segmentation;
 use crate::error::{AppError, AppResult};
 use crate::face_reshape::ai_slim::{plan_face_slim, SlimStyle};
 use crate::face_reshape::contour::analyze_face_contour;
 use crate::image_engine::buffer::fit_within;
-use crate::image_engine::params::{BodyShape, FaceShape, SubjectMaskParams};
+use crate::image_engine::params::{FaceShape, SubjectMaskParams};
+use crate::ai_engine::body::one_click::BodyShapePlan;
 use crate::image_engine::PREVIEW_MAX_EDGE;
 use crate::state::ImageCache;
 
@@ -36,16 +34,6 @@ pub struct FaceShapePlan {
     pub face: FaceShape,
     pub confidence: f32,
     pub allow_aggressive: bool,
-    pub notes: Vec<String>,
-    pub skipped: bool,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct BodyShapePlan {
-    pub subject_id: String,
-    pub shape: BodyShape,
-    pub confidence: f32,
     pub notes: Vec<String>,
     pub skipped: bool,
 }
@@ -119,49 +107,18 @@ pub async fn plan_body_shape(
     style: String,
     strength: f32,
 ) -> AppResult<BodyShapePlan> {
-    if !mask.has_content() {
-        return Ok(BodyShapePlan {
-            subject_id,
-            shape: BodyShape::default(),
-            confidence: 0.0,
-            notes: vec!["未绘制人物蒙版，已跳过自动瘦身".into()],
-            skipped: true,
-        });
-    }
     let style = parse_style(&style);
     let cache = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let cached = cache.load(Path::new(&path))?;
         let working = fit_within(&cached.preview, PREVIEW_MAX_EDGE);
-        let subject = segmentation::build_subject_mask(&working, &mask);
-        let alpha = subject.alpha.clone();
-        let analysis = analyze_body(
+        Ok(crate::ai_engine::body::one_click::plan_body_shape_with_auto_mask(
+            &working,
+            &mask,
             &subject_id,
-            &alpha,
-            working.width(),
-            working.height(),
-            &[],
-        );
-        if precheck_body_plan(&analysis, &BodyShape::default()).is_err() && !analysis.detected {
-            return Ok(BodyShapePlan {
-                subject_id,
-                shape: BodyShape::default(),
-                confidence: analysis.confidence,
-                notes: analysis.notes,
-                skipped: true,
-            });
-        }
-        let (shape, mut notes) = plan_body_slim(&analysis, style, strength);
-        if shape.is_neutral() {
-            notes.extend(analysis.notes.iter().cloned());
-        }
-        Ok(BodyShapePlan {
-            subject_id: analysis.subject_id.clone(),
-            shape,
-            confidence: analysis.confidence,
-            notes,
-            skipped: shape.is_neutral(),
-        })
+            style,
+            strength,
+        ))
     })
     .await
     .map_err(|error| AppError::Unsupported(error.to_string()))?

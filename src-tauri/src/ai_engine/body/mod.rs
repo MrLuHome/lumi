@@ -6,6 +6,7 @@
 
 pub mod ai_slim;
 pub mod analysis;
+pub mod one_click;
 pub mod constraints;
 pub mod deformation;
 pub mod landmarks;

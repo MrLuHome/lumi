@@ -258,8 +258,10 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
         }
         let bodyWrites: NonNullable<typeof plan.body> = [];
         const subjectMask = current.subjectMask;
-        if (subjectMask?.enabled && subjectMask.strokes.length > 0) {
+        if (strength > 0) {
           try {
+            // 没有手绘人物选区时，后端会回退到自动人物近似解析；
+            // 是否真的能瘦由后端按画面判断，不再在前端一律拦下。
             const bodyPlan = await planBodyShape(
               photo.path,
               subjectMask,
@@ -269,15 +271,15 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
             );
             if (!bodyPlan.skipped) {
               bodyWrites = [{ subjectId: bodyPlan.subjectId, shape: bodyPlan.shape }];
-            } else if (strength > 0 && bodyPlan.notes.length > 0) {
+            } else if (bodyPlan.notes.length > 0) {
               notices.push(`瘦身未执行：${bodyPlan.notes.join("；")}`);
+              if (bodyPlan.notes.some((note) => /蒙版|选区|人像/.test(note))) {
+                setMissingSubjectMask(true);
+              }
             }
           } catch (err) {
             notices.push(`瘦身计划失败：${plainMessage(err)}`);
           }
-        } else if (strength > 0) {
-          setMissingSubjectMask(true);
-          notices.push("未绘制人物选区，本次未执行瘦身（可在「手动调整 → 高级设置 → 人物选区」涂抹身体后重修）");
         }
         setSkipNotices(notices);
 
