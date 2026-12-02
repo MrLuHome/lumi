@@ -15,6 +15,7 @@ pub mod encoder;
 pub mod export;
 pub mod geometry;
 pub mod history;
+pub mod memory;
 pub mod operations;
 pub mod params;
 pub mod pipeline;

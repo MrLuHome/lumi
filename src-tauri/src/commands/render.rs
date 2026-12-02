@@ -310,6 +310,24 @@ pub struct ExportResult {
     pub warnings: Vec<String>,
 }
 
+/// 汇总导出结果里给用户看的提示：大图内存估算 + 结构伪影警告。
+///
+/// 抽成纯函数是为了能在无 Tauri 运行时的情况下单测「提示确实会出现在导出结果里」。
+fn collect_export_warnings(
+    width: u32,
+    height: u32,
+    artifacts: Option<&crate::image_engine::artifact::ArtifactReport>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if let Some(warning) = crate::image_engine::memory::memory_warning(width, height) {
+        warnings.push(warning);
+    }
+    if let Some(report) = artifacts {
+        warnings.extend(report.warnings.iter().cloned());
+    }
+    warnings
+}
+
 #[tauri::command]
 pub async fn export_image(
     app: AppHandle,
@@ -399,10 +417,11 @@ pub async fn export_image(
             &cancel,
         )
         .ok();
-        let export_warnings = artifacts
-            .as_ref()
-            .map(|report| report.warnings.clone())
-            .unwrap_or_default();
+        let export_warnings = collect_export_warnings(
+            working.width(),
+            working.height(),
+            artifacts.as_ref(),
+        );
         emit_progress(&app, request_id, "写出文件", 0.96);
         let outcome = export::write(&target, &original, &rendered, settings, depth, Some(&color))?;
         emit_progress(&app, request_id, "完成", 1.0);
@@ -425,6 +444,47 @@ pub async fn export_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn artifact_report(warnings: Vec<String>) -> crate::image_engine::artifact::ArtifactReport {
+        crate::image_engine::artifact::ArtifactReport {
+            basis: "structuralOnly".to_string(),
+            changed_pixels: 0,
+            changed_ratio: 0.0,
+            introduced_edge_pixels: 0,
+            max_introduced_gradient: 0.0,
+            blockiness_ratio: 1.0,
+            flattened_ratio: 0.0,
+            warnings,
+            elapsed_ms: 0,
+        }
+    }
+
+    #[test]
+    fn export_warnings_include_artifact_warnings_for_normal_size() {
+        let warnings = collect_export_warnings(
+            1600,
+            1067,
+            Some(&artifact_report(vec!["检测到疑似接缝".to_string()])),
+        );
+        assert_eq!(warnings, vec!["检测到疑似接缝".to_string()]);
+    }
+
+    #[test]
+    fn export_warnings_put_memory_hint_first_for_large_images() {
+        let warnings = collect_export_warnings(
+            7300,
+            5480,
+            Some(&artifact_report(vec!["块状差异".to_string()])),
+        );
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("峰值内存"));
+        assert_eq!(warnings[1], "块状差异");
+    }
+
+    #[test]
+    fn export_warnings_without_artifact_report_are_empty_for_normal_size() {
+        assert!(collect_export_warnings(1600, 1067, None).is_empty());
+    }
 
     fn result(id: u64, url: &str) -> Arc<RenderResult> {
         Arc::new(RenderResult {
