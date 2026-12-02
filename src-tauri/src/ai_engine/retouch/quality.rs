@@ -332,6 +332,82 @@ fn downsample2_rgb(src: &[f32], w: usize, h: usize) -> (Vec<f32>, usize, usize) 
 /// 计算处理前后质量（`skin_w` = 皮肤蒙版置信度；`protect_w` = 允许变化权重 1=允许，0=完全保护）。
 ///
 /// 输入尺寸不一致、含非法长度时返回带 note 的默认报告。
+/// 质量指标的评估基准长边（像素）。
+///
+/// `texture_keep_ratio` / `over_smooth_risk` 的阈值（0.86 / 0.42）与 0.75/0.25
+/// 权重都是在 **1600px 预览** 上标定的（见 `retouch/report.rs` 文档）。高分辨率
+/// 导出时 ROI 可能远大于 1600px，同一套磨皮参数下高频保留率会随分辨率漂移，
+/// 导致风险值不可比。`evaluate_canonical` 在评估前把输入归一化到该基准。
+pub const QUALITY_CANONICAL_EDGE: u32 = 1600;
+
+/// 按 1600px 基准评估质量指标：ROI 长边超过 [`QUALITY_CANONICAL_EDGE`] 时，
+/// 先把 before/after/skin/protect 等比例面积平均降采样到基准再评估，
+/// 保证预览与导出的风险值口径一致（不改变实际处理结果，只影响评估口径）。
+pub fn evaluate_canonical(
+    before_rgb: &[f32],
+    after_rgb: &[f32],
+    skin_w: &[f32],
+    protect_w: &[f32],
+    width: u32,
+    height: u32,
+) -> QualityReport {
+    let long = width.max(height);
+    if long <= QUALITY_CANONICAL_EDGE {
+        return evaluate(before_rgb, after_rgb, skin_w, protect_w, width, height);
+    }
+    let factor = width.div_ceil(QUALITY_CANONICAL_EDGE).max(height.div_ceil(QUALITY_CANONICAL_EDGE));
+    let dw = width.div_ceil(factor).max(2);
+    let dh = height.div_ceil(factor).max(2);
+    let down_before = downsample_planes(before_rgb, width, height, dw, dh, 3);
+    let down_after = downsample_planes(after_rgb, width, height, dw, dh, 3);
+    let down_skin = downsample_planes(skin_w, width, height, dw, dh, 1);
+    let down_protect = downsample_planes(protect_w, width, height, dw, dh, 1);
+    let mut report = evaluate(&down_before, &down_after, &down_skin, &down_protect, dw, dh);
+    report.notes.push(format!(
+        "质量评估基准：{dw}x{dh}（{QUALITY_CANONICAL_EDGE}px 归一化）"
+    ));
+    report
+}
+
+/// 面积平均降采样（`channels` 为每像素通道数；`src.len() == w*h*channels`）。
+fn downsample_planes(
+    src: &[f32],
+    width: u32,
+    height: u32,
+    dw: u32,
+    dh: u32,
+    channels: usize,
+) -> Vec<f32> {
+    if width == dw && height == dh {
+        return src.to_vec();
+    }
+    let mut out = vec![0.0f32; dw as usize * dh as usize * channels];
+    for dy in 0..dh {
+        for dx in 0..dw {
+            let x0 = dx * width / dw;
+            let x1 = ((dx + 1) * width / dw).max(x0 + 1).min(width);
+            let y0 = dy * height / dh;
+            let y1 = ((dy + 1) * height / dh).max(y0 + 1).min(height);
+            let mut sums = vec![0.0f32; channels];
+            let mut count = 0.0f32;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let base = (y as usize * width as usize + x as usize) * channels;
+                    for c in 0..channels {
+                        sums[c] += src[base + c];
+                    }
+                    count += 1.0;
+                }
+            }
+            let dst = (dy as usize * dw as usize + dx as usize) * channels;
+            for c in 0..channels {
+                out[dst + c] = sums[c] / count.max(1.0);
+            }
+        }
+    }
+    out
+}
+
 pub fn evaluate(
     before_rgb: &[f32],
     after_rgb: &[f32],
@@ -755,6 +831,70 @@ mod tests {
         let q2 = evaluate(&before, &after, &[1.0; 3], &protect, w, h);
         assert!(q2.notes.iter().any(|n| n.contains("尺寸不匹配")));
         assert_eq!(q2.over_smooth_risk, 0.0);
+    }
+
+    #[test]
+    fn canonical_evaluation_is_resolution_stable() {
+        // 同一内容分别以 1600 与 3200 像素宽渲染（2× 复制），
+        // canonical 评估应归一到同一 1600px 基准并给出相同指标。
+        let (bw, bh) = (1600u32, 1200u32);
+        let mut seed = 0x9e3779b9u32;
+        let mut noise = |len: usize| {
+            let mut v = Vec::with_capacity(len);
+            for _ in 0..len {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                v.push((seed >> 8) as f32 / 16777216.0);
+            }
+            v
+        };
+        let base = noise((bw * bh * 3) as usize);
+        let after = base
+            .iter()
+            .enumerate()
+            .map(|(i, v)| v * 0.6 + 0.2 + (i % 7) as f32 * 0.0001)
+            .collect::<Vec<f32>>();
+        let skin = vec![1.0f32; (bw * bh) as usize];
+        let protect = vec![1.0f32; (bw * bh) as usize];
+
+        // 2× 复制出 3200×2400 的同内容图。
+        let up = |src: &[f32], channels: usize| {
+            let mut out = vec![0.0f32; (bw as usize * 2) * (bh as usize * 2) * channels];
+            for y in 0..(bh as usize * 2) {
+                for x in 0..(bw as usize * 2) {
+                    let src_base = ((y / 2) * bw as usize + (x / 2)) * channels;
+                    let dst = (y * bw as usize * 2 + x) * channels;
+                    out[dst..dst + channels].copy_from_slice(&src[src_base..src_base + channels]);
+                }
+            }
+            out
+        };
+        let up_before = up(&base, 3);
+        let up_after = up(&after, 3);
+        let up_skin = up(&skin, 1);
+        let up_protect = up(&protect, 1);
+
+        let q1600 = evaluate_canonical(&base, &after, &skin, &protect, bw, bh);
+        let q3200 = evaluate_canonical(
+            &up_before,
+            &up_after,
+            &up_skin,
+            &up_protect,
+            bw * 2,
+            bh * 2,
+        );
+        assert!(
+            (q1600.skin.texture_keep_ratio - q3200.skin.texture_keep_ratio).abs() < 1e-4,
+            "keep {} vs {}",
+            q1600.skin.texture_keep_ratio,
+            q3200.skin.texture_keep_ratio
+        );
+        assert!(
+            (q1600.over_smooth_risk - q3200.over_smooth_risk).abs() < 1e-4,
+            "risk {} vs {}",
+            q1600.over_smooth_risk,
+            q3200.over_smooth_risk
+        );
+        assert!(q3200.notes.iter().any(|note| note.contains("1600")));
     }
 
     #[test]

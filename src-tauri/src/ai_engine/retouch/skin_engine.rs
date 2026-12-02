@@ -195,7 +195,7 @@ pub fn run_skin_retouch(
         height: mh,
     };
     let t = std::time::Instant::now();
-    let q = quality::evaluate(before, &rgb, &mask.alpha, &protect, mw, mh);
+    let q = quality::evaluate_canonical(before, &rgb, &mask.alpha, &protect, mw, mh);
     stage_ms.quality = t.elapsed().as_millis();
 
     // 6) 融合回全图
