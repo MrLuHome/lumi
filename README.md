@@ -287,7 +287,8 @@ pnpm typecheck
 pnpm test                             # vitest
 
 # 打包（Apple Silicon）
-npx tauri build --bundles dmg         # 产物：src-tauri/target/release/bundle/dmg/*.dmg
+npx tauri build --bundles dmg         # 完整包（含 RAW feature）
+pnpm app:build:beta                   # 1.0 Beta 包（不含 LibRaw，约 22.4 MB）
 ```
 
 - 功能矩阵与逐项证据：`docs/AI_SUITE_V1_ACCEPTANCE.md`
