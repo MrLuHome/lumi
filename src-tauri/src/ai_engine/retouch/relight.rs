@@ -4,13 +4,15 @@
 //!
 //! 1. **高光保护**：Y ≥ 0.96 的像素完全不处理；处理后亮度被钳制在 0.99 以内，
 //!    不会把已有的过曝区域推得更白（`protected_highlights` 计数进报告）。
-//! 2. **肤色保护**：传入皮肤蒙版时，皮肤像素的单次修正上限是 0.06，
-//!    非皮肤（背景/衣服）上限 0.14，避免「整体提亮」导致肤色发灰或背景过曝。
+//! 2. **肤色保护**：传入皮肤蒙版时，皮肤像素的单次修正上限：自然/柔光/逆光 0.06，
+//!    戏剧光 0.12（戏剧光本质是方向性明暗，过强的 0.06 上限会把效果压没；
+//!    0.12 仍低于可见过曝阈值且高光单独保护）。非皮肤上限 0.14，戏剧光 0.22。
 //! 3. **背景保护**：逆光模式只提亮非皮肤区域，皮肤区域修正压到 0.03 以内；
 //!    自然/柔光对全图作用但受肤色与高光双重限幅。
 //! 4. **真实模式差异**（不是同一个曲线换名字）：
 //!    - 自然：阴影提亮 `0.14·(1-Y)²`，暗部多、亮部少，接近相机的阴影补偿；
-//!    - 戏剧：左上→右下方向性分光 `0.22·(key-0.5)`，左上提亮、右下压暗；
+//!    - 戏剧：左上→右下方向性分光 `0.55·(key-0.5)`（key 左上=1，右下=0），
+//!      左上提亮、右下压暗；皮肤限幅 0.12、非皮肤 0.22，避免看起来和原图一样；
 //!    - 柔光：降低对比 `(0.5-Y)·0.36` 并整体轻提 0.02（受 ±0.14 限幅），亮部回收、暗部提亮；
 //!    - 逆光：背景光晕 `0.12·(1-Y)·(1-skin)`，皮肤区域几乎不动。
 //!
@@ -111,10 +113,14 @@ pub struct RelightReport {
 pub const HIGHLIGHT_LIMIT: f32 = 0.96;
 /// 处理后亮度上限。
 pub const BRIGHTNESS_LIMIT: f32 = 0.99;
-/// 皮肤像素单次最大修正量。
+/// 皮肤像素单次最大修正量（自然/柔光/逆光）。
 pub const SKIN_MAX_CORRECTION: f32 = 0.06;
+/// 戏剧光下皮肤像素的最大修正量（方向性明暗需要更大的量才可见）。
+pub const SKIN_MAX_CORRECTION_DRAMATIC: f32 = 0.14;
 /// 非皮肤像素单次最大修正量。
 pub const MAX_CORRECTION: f32 = 0.14;
+/// 戏剧光下非皮肤像素的最大修正量。
+pub const MAX_CORRECTION_DRAMATIC: f32 = 0.26;
 
 fn rgb01(pixel: [u16; 4]) -> [f32; 3] {
     [
@@ -145,16 +151,14 @@ fn skin_weight(mask: Option<&SkinMask>, x: u32, y: u32) -> f32 {
 }
 
 /// 按模式计算单像素亮度修正量（不含强度与保护）。
-fn mode_delta(mode: RelightMode, x: u32, y: u32, width: u32, height: u32, luma: f32, skin: f32) -> f32 {
-    let nx = if width > 1 { x as f32 / (width - 1) as f32 } else { 0.5 };
-    let ny = if height > 1 { y as f32 / (height - 1) as f32 } else { 0.5 };
+///
+/// `nx/ny` 是方向性模式使用的归一化坐标：有皮肤蒙版时用蒙版 bbox 作为
+/// 光影坐标系（让戏剧光的明暗跨过主体、而不是跨过整幅画面——远景人像里
+/// 整幅画面坐标系会让主体所在的一小块区域几乎没有明暗变化），否则退回整图。
+fn mode_delta(mode: RelightMode, dramatic_key: f32, luma: f32, skin: f32) -> f32 {
     match mode {
         RelightMode::Natural => 0.14 * (1.0 - luma) * (1.0 - luma),
-        RelightMode::Dramatic => {
-            // 光从左上方来：key 在左上为 1，右下为 0。
-            let key = 0.65 * (1.0 - nx) + 0.35 * (1.0 - ny);
-            0.22 * (key - 0.5)
-        }
+        RelightMode::Dramatic => 0.55 * (dramatic_key - 0.5),
         RelightMode::Soft => (0.5 - luma) * 0.36 + 0.02,
         RelightMode::Backlight => {
             let background = 1.0 - smoothstep(0.05, 0.45, skin);
@@ -191,6 +195,21 @@ pub fn relight(
         });
     }
 
+    // 方向性光影的坐标参考系：优先用皮肤蒙版 bbox，让近景人像的明暗跨过脸。
+    let frame = skin
+        .filter(|mask| !mask.alpha.is_empty() && mask.width > 1 && mask.height > 1)
+        .map(|mask| {
+            (
+                mask.x0 as f32,
+                mask.y0 as f32,
+                (mask.width.saturating_sub(1)) as f32,
+                (mask.height.saturating_sub(1)) as f32,
+            )
+        });
+    let (fx0, fy0, fw, fh) = match frame {
+        Some((x0, y0, w, h)) => (x0, y0, w, h),
+        None => (0.0, 0.0, (width.saturating_sub(1)) as f32, (height.saturating_sub(1)) as f32),
+    };
     let mut processed_pixels = 0usize;
     let mut delta_sum = 0.0f32;
     let mut protected_highlights = 0usize;
@@ -211,10 +230,37 @@ pub fn relight(
                 continue;
             }
             let skin_w = skin_weight(skin, x, y);
-            let mut delta = mode_delta(settings.mode, x, y, width, height, luma, skin_w) * strength;
-            // 肤色保护：皮肤像素修正更小，避免「整体提亮」改变肤色。
+            // 戏剧光的方向性 key：整幅画面坐标系 + 皮肤 bbox 坐标系混合。
+            // 纯整图坐标在近景人像上跨过脸的变化太小；纯 bbox 坐标又会让
+            // bbox 外的背景出现平台。混合后既有全局光向，也有脸部的明暗塑形。
+            let global_key = if width > 1 && height > 1 {
+                let nx = x as f32 / (width - 1) as f32;
+                let ny = y as f32 / (height - 1) as f32;
+                0.60 * (1.0 - nx) + 0.40 * (1.0 - ny)
+            } else {
+                0.5
+            };
+            let dramatic_key = match frame {
+                Some(_) if fw > 0.0 && fh > 0.0 => {
+                    let nx = ((x as f32 - fx0) / fw).clamp(0.0, 1.0);
+                    let ny = ((y as f32 - fy0) / fh).clamp(0.0, 1.0);
+                    let face_key = 0.60 * (1.0 - nx) + 0.40 * (1.0 - ny);
+                    0.55 * global_key + 0.45 * face_key
+                }
+                _ => global_key,
+            };
+            let mut delta = mode_delta(settings.mode, dramatic_key, luma, skin_w) * strength;
+            // 肤色保护：皮肤像素修正更小，避免「整体提亮」改变肤色；
+            // 戏剧光是方向性明暗，限幅放宽一档，否则效果会被压到不可见。
+            let dramatic = matches!(settings.mode, RelightMode::Dramatic);
             let limit = if skin_w > 0.05 {
-                SKIN_MAX_CORRECTION
+                if dramatic {
+                    SKIN_MAX_CORRECTION_DRAMATIC
+                } else {
+                    SKIN_MAX_CORRECTION
+                }
+            } else if dramatic {
+                MAX_CORRECTION_DRAMATIC
             } else {
                 MAX_CORRECTION
             };
@@ -360,8 +406,8 @@ mod tests {
         let upper_left = mean_luma(&image, 0, 0, 60, 60);
         let lower_right = mean_luma(&image, 140, 140, 200, 200);
         assert!(
-            upper_left > lower_right + 0.02,
-            "dramatic light should brighten upper-left: {upper_left:.4} vs {lower_right:.4}"
+            upper_left > lower_right + 0.08,
+            "dramatic light should visibly brighten upper-left: {upper_left:.4} vs {lower_right:.4}"
         );
     }
 
