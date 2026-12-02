@@ -12,6 +12,7 @@ use crate::image_engine::artifact;
 use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 use crate::image_engine::export::{self, ExportFormat, ExportSettings};
+use crate::image_engine::memory;
 use crate::image_engine::params::EditParams;
 use crate::image_engine::pipeline;
 use crate::state::{FaceRepository, ImageCache};
@@ -578,7 +579,12 @@ impl BatchEngine {
         *last_emit = Instant::now();
         token.check()?;
         // 与导出/预览同一 1600px 基准做结构提示；失败不阻断导出，只是没有提示。
-        let structural_warnings = structural_artifact_warnings(&working, &rendered, token);
+        // 结构提示 + 大图内存估算提示（只提示不阻拦）。
+        let structural_warnings = export_warnings_with_memory(
+            &working,
+            &rendered,
+            token,
+        );
 
         let (settings, naming, conflict, overwrite_confirmed, output_dir, color) = {
             let state = self.inner.lock().map_err(|_| lock_error())?;
@@ -660,6 +666,28 @@ struct ExportInfo {
     width: u32,
     height: u32,
     warnings: Vec<String>,
+}
+
+/// 批量导出结果的提示汇总：大图内存估算（按输出尺寸）+ 结构伪影警告。
+///
+/// 纯函数便于单测：大图内存提示必须排在最前，结构警告原样保留。
+fn export_warnings_with_memory(
+    working: &Image16,
+    rendered: &Image16,
+    token: &CancelToken,
+) -> Vec<String> {
+    let structural = structural_artifact_warnings(working, rendered, token);
+    memory_warning_for_dims(rendered.width(), rendered.height(), structural)
+}
+
+/// 供单测使用的纯函数版本（不接触图像数据）。
+fn memory_warning_for_dims(width: u32, height: u32, structural: Vec<String>) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if let Some(warning) = memory::memory_warning(width, height) {
+        warnings.push(warning);
+    }
+    warnings.extend(structural);
+    warnings
 }
 
 /// 批量导出前的结构伪影扫描：与单张导出口径一致（1600px 基线）。
@@ -1509,6 +1537,21 @@ mod tests {
     }
     fn solid(width: u32, height: u32, value: [u16; 4]) -> Image16 {
         Image16::from_pixel(width, height, image::Rgba(value))
+    }
+
+    #[test]
+    fn batch_warnings_keep_structural_only_for_normal_sizes() {
+        let warnings = memory_warning_for_dims(1600, 1200, vec!["检测到疑似接缝".to_string()]);
+        assert_eq!(warnings, vec!["检测到疑似接缝".to_string()]);
+        assert!(memory_warning_for_dims(1600, 1200, Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn batch_warnings_put_memory_hint_first_for_large_images() {
+        let warnings = memory_warning_for_dims(7300, 5480, vec!["块状差异".to_string()]);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("峰值内存"), "{warnings:?}");
+        assert_eq!(warnings[1], "块状差异");
     }
 
     #[test]
