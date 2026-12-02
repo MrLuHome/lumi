@@ -453,6 +453,12 @@ fn detect_sky_occluded(
     if (end_row as f32) < h as f32 * 0.35 {
         return Ok(None);
     }
+    // 遮挡证据门控：只有在候选带中确实存在「大量非候选结构」时才启用遮挡兜底。
+    // 否则典型的失败场景是「浅色墙面/雾/白墙室内」——整幅几乎都是候选，硬用这个
+    // 兜底会把建筑一起替换掉（此前真实照片里出现过白色楼体被天空色覆盖）。
+    if !occlusion_evidence(&row_coverage, end_row) {
+        return Ok(None);
+    }
 
     let mut mask = MaskBuffer::new(0, 0, width, height);
     let mut count = 0usize;
@@ -470,6 +476,37 @@ fn detect_sky_occluded(
     }
     // 枝条边缘往往亮度介于天空与枝条之间，膨胀 1px 让它们也进入替换范围，减少「亮边」。
     Ok(Some((mask.dilate(1), count)))
+}
+
+/// 遮挡兜底「是否值得信」的证据检查：顶部仍有天空 + 中间带存在明显非候选结构。
+///
+/// 仰拍树冠/电线/建筑切碎天空时，候选带里会夹着大量枝干像素（中间带覆盖明显低于 1）；
+/// 而「浅色墙面/雾/室内白墙」几乎整幅都是候选（中间带覆盖率接近 1），应放弃而不是整幅替换。
+fn occlusion_evidence(row_coverage: &[f32], end_row: usize) -> bool {
+    let top_rows = row_coverage.len().min(2);
+    if top_rows == 0 {
+        return false;
+    }
+    let top_mean = row_coverage[..top_rows].iter().sum::<f32>() / top_rows as f32;
+    if top_mean < 0.02 {
+        return false;
+    }
+    let start = end_row * 3 / 10;
+    let stop = (end_row * 8 / 10).max(start + 1);
+    if stop <= start {
+        return false;
+    }
+    let mut sum = 0.0f32;
+    for row in &row_coverage[start..stop.min(row_coverage.len())] {
+        sum += *row;
+    }
+    let count = stop.min(row_coverage.len()) - start;
+    if count == 0 {
+        return false;
+    }
+    let mid_coverage = sum / count as f32;
+    let obstruction = 1.0 - mid_coverage;
+    obstruction >= 0.02
 }
 
 /// 生成/渲染新天空：预设渐变或自定义图片（cover 缩放）。
@@ -849,6 +886,54 @@ mod tests {
         assert!(detection.mask.at(10, 5) > 0.5, "顶部应为天空");
         assert!(detection.mask.at(10, 60) < 0.2, "底部不应是天空");
         assert!(detection.horizon_y >= 26 && detection.horizon_y <= 38);
+    }
+
+    #[test]
+    fn occlusion_evidence_rejects_uniform_pale_scene_and_accepts_broken_canopy() {
+        // 整幅浅色无明显结构：中间带覆盖率≈1 → 不是遮挡天空，应拒绝兜底。
+        let uniform = vec![1.0f32; 100];
+        assert!(!occlusion_evidence(&uniform, 90));
+
+        // 仰拍树冠：中间带覆盖率≈0.5（枝干占一半）→ 有遮挡结构，接受兜底。
+        let mut canopy = vec![0.5f32; 100];
+        canopy[0] = 0.2;
+        canopy[1] = 0.2;
+        assert!(occlusion_evidence(&canopy, 90));
+
+        // 顶部没有天空（黑边/遮挡物）：拒绝。
+        let mut no_top = vec![0.5f32; 100];
+        no_top[0] = 0.0;
+        no_top[1] = 0.0;
+        assert!(!occlusion_evidence(&no_top, 90));
+    }
+
+    #[test]
+    fn detect_sky_refuses_uniform_pale_interior_instead_of_replacing_walls() {
+        // 深色顶边（天花板/遮挡）+ 整幅浅色墙面：主检测无天空，遮挡兜底若盲信
+        // 浅色候选会把整面墙替换成天空；门控后应返回空蒙版并如实说明未检测到天空。
+        let mut image = Image16::new(96, 96);
+        for y in 0..96u32 {
+            for x in 0..96u32 {
+                let value = if y < 6 {
+                    image::Rgba([6000, 6500, 7000, 65535])
+                } else {
+                    let shade = 0.92f32;
+                    image::Rgba([
+                        (shade * 65535.0) as u16,
+                        (shade * 65535.0) as u16,
+                        ((shade + 0.02) * 65535.0).min(65535.0) as u16,
+                        65535,
+                    ])
+                };
+                image.put_pixel(x, y, value);
+            }
+        }
+        let detection = detect_sky(&image, &CancelToken::default()).unwrap();
+        assert!(
+            detection.mask.active_pixels(0.5) == 0,
+            "浅色墙面不应被当成天空替换"
+        );
+        assert!(!detection.occluded);
     }
 
     #[test]

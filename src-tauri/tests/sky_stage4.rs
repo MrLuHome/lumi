@@ -108,6 +108,40 @@ fn disabled_sky_is_identity() {
 }
 
 #[test]
+fn pale_interior_is_not_mistaken_for_sky_after_guard() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = root.join("test-assets/ai-suite/cafe_interior_01.jpg");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        eprintln!("跳过：缺少 {}（素材不入库）", path.display());
+        return;
+    };
+    if meta.len() > 12 * 1024 * 1024 {
+        eprintln!("跳过：素材过大（{} 字节）", meta.len());
+        return;
+    }
+    let bytes = std::fs::read(&path).expect("read");
+    let decoded = image::load_from_memory(&bytes).expect("decode");
+    let fitted = lumi_retouch_lib::image_engine::buffer::fit_within(&decoded.to_rgba16(), 1600);
+    let detection = detect_sky(&fitted, &CancelToken::default()).expect("detect_sky");
+    let coverage = detection.mask.coverage();
+    eprintln!("pale interior: coverage={coverage:.3} occluded={}", detection.occluded);
+    assert!(
+        coverage < 0.25,
+        "浅色室内不应被大面积判为天空（会整片替换墙面），coverage={coverage}"
+    );
+    let mut image = fitted.clone();
+    let report = apply_sky(&mut image, &render_params().sky, None, &CancelToken::default())
+        .expect("apply_sky");
+    // 没有可靠天空时：要么没有应用，要么应用了但必须带降级/警告说明。
+    if report.applied {
+        assert!(
+            !report.warnings.is_empty(),
+            "室内浅色场景即使替换也应给出风险提示"
+        );
+    }
+}
+
+#[test]
 fn occluded_canopy_uses_color_edge_fallback_and_says_so() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let path = root.join("test-assets/ai-suite/sky_trees_01.jpg");
