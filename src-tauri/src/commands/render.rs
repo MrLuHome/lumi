@@ -452,6 +452,7 @@ mod tests {
             changed_ratio: 0.0,
             introduced_edge_pixels: 0,
             max_introduced_gradient: 0.0,
+            displaced_edge_pixels: 0,
             blockiness_ratio: 1.0,
             flattened_ratio: 0.0,
             warnings,

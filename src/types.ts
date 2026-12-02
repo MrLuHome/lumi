@@ -284,6 +284,8 @@ export interface ArtifactReport {
   changedRatio: number;
   introducedEdgePixels: number;
   maxIntroducedGradient: number;
+  /** 输出强梯度附近本来就有强边的像素（形变平移已有边缘），不计入接缝。 */
+  displacedEdgePixels?: number;
   blockinessRatio: number;
   flattenedRatio: number;
   warnings: string[];

@@ -4,6 +4,8 @@
 //! 只量化三类最容易出现的结构性问题，并在超过阈值时写入用户可见警告：
 //!
 //! 1. **接缝 / 硬边**：输入本来平滑、输出突然出现强梯度的像素（`introduced_edge_pixels`）；
+//!    其中「输入附近本来就有强边、只是被形变平移」的像素会被排除并记入
+//!    `displaced_edge_pixels`（瘦脸/瘦身等几何操作不应被误报为拼贴接缝）；
 //! 2. **块状伪影**：8px 网格边界梯度显著高于块内梯度（`blockiness_ratio`）；
 //! 3. **过度抹平**：输入有纹理、输出纹理几乎消失的像素占比（`flattened_ratio`）。
 //!
@@ -27,6 +29,9 @@ const EDGE_AFTER: f32 = 0.08;
 const TEXTURED_BEFORE: f32 = 0.05;
 /// 输出梯度低于此值视为「纹理被抹平」。
 const FLAT_AFTER: f32 = 0.02;
+/// 判定「已有强边被整体移动」的搜索半径（像素）：形变/位移会把输入里
+/// 本来就存在的发丝、轮廓边缘平移几像素，这不该算成新接缝。
+const DISPLACED_EDGE_RADIUS: usize = 6;
 
 /// 结构性伪影扫描的规范分辨率基线：指标与阈值都按 1600px 长边标定。
 pub const CANONICAL_EDGE: u32 = 1600;
@@ -43,6 +48,8 @@ pub struct ArtifactReport {
     /// 输入平滑、输出出现强梯度的像素（疑似接缝/硬边），以及其中最大新增梯度。
     pub introduced_edge_pixels: u64,
     pub max_introduced_gradient: f32,
+    /// 输出强梯度附近本来就有强边的像素（形变平移已有边缘），不计入接缝。
+    pub displaced_edge_pixels: u64,
     /// 8px 块边界与块内平均梯度之比；1.0 表示无块状差异。
     pub blockiness_ratio: f32,
     /// 输入有纹理、输出几乎变平的像素占「有纹理且被修改」的比例。
@@ -171,8 +178,31 @@ pub fn scan(before: &Image16, after: &Image16, cancel: &CancelToken) -> AppResul
         g
     };
 
+    // 预先计算输入梯度平面，供「已有边缘被平移」的邻域搜索使用。
+    let mut grad_before = vec![0f32; w * h];
+    for y in 0..h {
+        cancel.check()?;
+        for x in 0..w {
+            grad_before[y * w + x] = grad(&luma_before, x, y);
+        }
+    }
+    let max_gradient_near = |x: usize, y: usize| -> f32 {
+        let mut peak = 0f32;
+        let y0 = y.saturating_sub(DISPLACED_EDGE_RADIUS);
+        let y1 = (y + DISPLACED_EDGE_RADIUS).min(h - 1);
+        let x0 = x.saturating_sub(DISPLACED_EDGE_RADIUS);
+        let x1 = (x + DISPLACED_EDGE_RADIUS).min(w - 1);
+        for ny in y0..=y1 {
+            for nx in x0..=x1 {
+                peak = peak.max(grad_before[ny * w + nx]);
+            }
+        }
+        peak
+    };
+
     let mut total_changed = 0u64;
     let mut introduced = 0u64;
+    let mut displaced = 0u64;
     let mut max_introduced = 0f32;
     let mut textured_changed = 0u64;
     let mut flattened = 0u64;
@@ -200,11 +230,17 @@ pub fn scan(before: &Image16, after: &Image16, cancel: &CancelToken) -> AppResul
                 continue;
             }
             total_changed += 1;
-            let g_before = grad(&luma_before, x, y);
+            let g_before = grad_before[index];
             let g_after = grad(&luma_after, x, y);
             if g_before < SMOOTH_BEFORE && g_after > EDGE_AFTER {
-                introduced += 1;
-                max_introduced = max_introduced.max(g_after - g_before);
+                // 输入附近本来就有强边 → 是形变/位移把已有边缘平移过来，
+                // 不是新拼接的接缝（拼贴区域的周围是均匀的，找不到既有强边）。
+                if max_gradient_near(x, y) >= EDGE_AFTER {
+                    displaced += 1;
+                } else {
+                    introduced += 1;
+                    max_introduced = max_introduced.max(g_after - g_before);
+                }
             }
             if g_before > TEXTURED_BEFORE {
                 textured_changed += 1;
@@ -233,6 +269,7 @@ pub fn scan(before: &Image16, after: &Image16, cancel: &CancelToken) -> AppResul
     report.changed_ratio = total_changed as f32 / total_pixels as f32;
     report.introduced_edge_pixels = introduced;
     report.max_introduced_gradient = max_introduced;
+    report.displaced_edge_pixels = displaced;
     let block_mean = if block_count > 0 {
         block_sum / block_count as f64
     } else {
