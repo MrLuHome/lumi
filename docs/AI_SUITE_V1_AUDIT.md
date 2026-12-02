@@ -27,10 +27,10 @@
 | 5 | AI 补光 | **Partial**（阶段 3） | 四种模式（自然/戏剧/柔光/逆光）真实渲染，高光保护、逆光皮肤保护（`ai_engine/retouch/relight.rs`）；UI `BeautyPolishPanel` | 背景/肤色联动仍为启发式；无真实光照方向估计 |
 | 6 | 换天空 | **Partial**（阶段 4） | 真实参数 + 管线 + UI：`ai_engine/sky/mod.rs`（颜色梯度 + 连通性选区、五档程序化渐变 + 自定义素材、环境光协调、边缘羽化）、`SkyPanel.tsx`、`import_sky_image` 命令；无模型时 `mode="gradient"` 并在报告/UI 如实标注 | 天空语义分割模型（许可与下载均未解决，`SegTask::Sky` 仍 ModelUnavailable）；强遮挡天空会检测失败（实测裸枝照片 coverage≈0.0001，`test-assets/ai-suite/sky_trees_01.jpg`）；预设为程序化渐变而非实景素材 |
 | 7 | 中性灰磨皮 | **Partial**（阶段 3，磨皮本体 Verified） | 新增 `neutral_gray` 参数与 `retouch/neutral_gray.rs`（低频匀化 + 高频保留），复用 Skin Engine V3 蒙版；UI 已接 | 仍基于低频均值的近似「中性灰」；无 dodge&burn 级局部减淡加深 |
-| 8 | 智能调色 | **Partial** | 后端分析+建议已实现（`commands/analysis.rs`、`SmartPanel.tsx`）；调色后端实 | 面板不可达；只有 8 参数硬上限（`slim.ts:399-408`） |
-| 9 | 局部调色 | **Missing** | `MaskLayer{Brush,Linear,Radial}` 数据壳（`project.rs:19-66`）与 ChangeSet 操作，渲染不消费 | 局部参数结构 + 蒙版混合算子 + 5 类蒙版 UI |
-| 10 | AI 追色 2.0 | **Missing** | LAB 只用于肤色 ΔE 局部 | 参考图追色 + 光影迁移 + 肤色高光保护 |
-| 11 | 滤镜预设 | **Partial** | 后端完整：14 内置 + CRUD + 预览（`image_engine/preset.rs:278`、`lib.rs:147-157`） | `PresetPanel` 死代码不可达；批量下拉为空；9 款「高质量」需重新定义与样张 |
+| 8 | 智能调色 | **Partial** | 阶段 5：`SmartColorPanel` 真实生效（影调 14 参数 + HSL 八通道）+ 统计式智能建议（`color_suggest.rs`，非语义 AI） | 非语义理解；仅作起点建议 |
+| 9 | 局部调色 | **Partial** | 阶段 5：五类选区（画笔/线性/径向/主体/背景）共用 `local_adjust/layers.rs` + 管线 0.92 阶段（`9a44dbc`） | 主体/背景依赖手动主体蒙版；无自动语义选区 |
+| 10 | AI 追色 2.0 | **Partial** | 阶段 5：LAB 统计匹配 + 光影迁移 + 肤色/高光保护（`color_match/mod.rs`，`369e61d`） | 统计匹配、非生成式模型；不做天空/皮肤分区域独立匹配 |
+| 11 | 滤镜预设 | **Partial（后端 Verified）** | 阶段 5：恢复 `PresetPanel` 入口；14 内置预设 + 自定义保存/导入导出 + 当前照片真实渲染缩略图（`19d7397`） | UI 未人工点检；缩略图为当前照片渲染而非固定样张库 |
 | 12 | 批量处理 | **Partial** | 后端真实批量引擎：进度/暂停/取消/重试/冲突策略/原子写（`commands/batch.rs:423/524`） | 入口在 legacy 菜单；批量设置不持久化；预设失效；无结果对比 |
 | 13 | 前后对比 | **Verified** | 按住看原图 + 分屏可拖（`App.tsx:532-575`、`CanvasStage.tsx:519-523/811-833`） | 滑块模式与并排/差异模式缺；100% 时原图 1800 vs 效果 3200 分辨率不对称 |
 | 14 | 牙齿美白 | **Partial**（阶段 3） | 几何+颜色+连通结构三层门控的真实识别（`retouch/teeth.rs`），只美白可信连通域，唇/牙龈不变；真实照片验证（`tests/teeth_real_case.rs`） | 5 点关键点下非语义分割；闭口强高光极端情况可能误检（实测 ~51px/Δluma 0.01，可忽略未消除）；无牙齿模型 |
