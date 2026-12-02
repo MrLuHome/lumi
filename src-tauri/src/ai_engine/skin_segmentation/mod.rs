@@ -77,24 +77,80 @@ impl SkinMask {
 ///
 /// 调用链保持不变；几何 or 模型的分派封装在本模块内部。加载/推理失败一律
 /// 回退几何蒙版，绝不把异常抛给调用点（分析/渲染链不中断）。
+///
+/// 阶段 2 复核（2026-12）：模型分支之后统一叠加「人脸分区细化」——
+/// 6 类整脸皮肤解析无法区分唇/嘴内/眼睛/眉毛/头发（A/B 实测唇部 alpha
+/// 0.26–0.93，会被磨皮抹掉唇纹），而可选的 19 类人脸分区模型能精确得多。
+/// 细化只乘皮肤置信度（只减不增，连续 alpha 不产生硬边），模型缺失时原样返回。
 pub fn build_skin_mask(
     image: &Image16,
     face: &FaceFrame,
     manual: &ManualMask,
 ) -> AppResult<SkinMask> {
     let geometry = FaceGeometry::from_face(face, image.width(), image.height())?;
-    if onnx::load().is_some() {
+    let base = if onnx::load().is_some() {
         // 走感知缓存：同一张脸在参数变化时不再重跑 ONNX（阶段 0 实测推理占渲染 89%）。
         match crate::ai_engine::perception::parse_cached(image, &geometry) {
-            Ok(parsing) => return Ok(skin_mask_from_parsing(image, &geometry, &parsing, manual)),
+            Ok(parsing) => skin_mask_from_parsing(image, &geometry, &parsing, manual),
             Err(error) => {
                 // 原因已由 onnx 写入 LAST_FAILURE（status 会显示），这里只回退。
                 eprintln!("[skin-segmentation] 模型分支失败，回退几何蒙版：{error}");
+                build_mask_from_geometry(image, &geometry, manual)
             }
         }
-    }
-    Ok(build_mask_from_geometry(image, &geometry, manual))
+    } else {
+        build_mask_from_geometry(image, &geometry, manual)
+    };
+    Ok(refine_mask_with_face_parsing(image, face, base))
 }
+
+/// 在人脸分区（可选模型）可用时，用 19 类语义掩膜细化皮肤蒙版。
+///
+/// 只作用于 `parsed.head` 覆盖的范围：alpha 乘以「皮肤 ∪ 颈 ∪ 鼻 ∪ 耳」掩膜，
+/// 把唇、嘴内、眼睛、眉毛、头发从可处理区里排掉；范围之外（颈部以下/身体）
+/// 保持原值，因此不会把身体皮肤误删。模型缺失或解析失败时原样返回。
+pub fn refine_mask_with_face_parsing(
+    image: &Image16,
+    face: &FaceFrame,
+    base: SkinMask,
+) -> SkinMask {
+    use crate::ai_engine::perception::face_parsing;
+    if !face_parsing::available() {
+        return base;
+    }
+    let Ok(Some(parsed)) = face_parsing::parse_face_cached(image, face) else {
+        return base;
+    };
+    let head = &parsed.head;
+    // `parsed.skin` 已是「皮肤 ∪ 颈 − 头发/五官」的合并掩膜（见 face_parsing 模块文档）。
+    let skin = &parsed.skin;
+    let mut alpha = base.alpha.clone();
+    let (mask_x0, mask_y0) = (base.x0, base.y0);
+    for row in 0..base.height {
+        for column in 0..base.width {
+            let x = mask_x0 + column as i32;
+            let y = mask_y0 + row as i32;
+            if x < 0 || y < 0 {
+                continue;
+            }
+            let (x, y) = (x as u32, y as u32);
+            if head.at(x, y) <= 0.5 {
+                continue;
+            }
+            let fine = skin.at(x, y).clamp(0.0, 1.0);
+            let index = row as usize * base.width as usize + column as usize;
+            alpha[index] *= fine;
+        }
+    }
+    SkinMask {
+        x0: base.x0,
+        y0: base.y0,
+        width: base.width,
+        height: base.height,
+        alpha,
+    }
+}
+
 
 /// 由人类解析结果生成皮肤蒙版。
 ///
@@ -151,6 +207,12 @@ fn build_mask_from_geometry(
 }
 
 /// 人脸包围盒：覆盖额头到颈部，并额外留出画笔范围。
+///
+/// 横向半宽原为 0.98 眼距（约 1.96 眼距宽），比 YuNet 检出的脸框窄：
+/// 微笑/略侧脸时颧骨与下颌最外侧会落在 ROI 外，蒙版被切出一条竖直硬边
+/// （阶段 2 复核：teeth_smile_01 的 ROI 左边界 376px 穿过脸颊皮肤）。
+/// 人脸宽约为 2.2–2.6 眼距，取 1.32 + 0.35 margin 后足以覆盖并落在
+/// 发际线/背景上，截断不再穿过皮肤。
 pub(crate) fn face_bbox(
     geometry: &FaceGeometry,
     image_width: u32,
@@ -158,10 +220,10 @@ pub(crate) fn face_bbox(
 ) -> (i32, i32, u32, u32) {
     let d = geometry.eye_distance;
     let corners = [
-        geometry.from_local(-0.98, -1.62),
-        geometry.from_local(0.98, -1.62),
-        geometry.from_local(-0.98, 2.35),
-        geometry.from_local(0.98, 2.35),
+        geometry.from_local(-1.32, -1.62),
+        geometry.from_local(1.32, -1.62),
+        geometry.from_local(-1.32, 2.35),
+        geometry.from_local(1.32, 2.35),
     ];
     let mut min_x = corners[0].0;
     let mut max_x = corners[0].0;

@@ -111,6 +111,35 @@ fn clamp_unit(value: f32) -> f32 {
     }
 }
 
+/// 大脸误检闸门：YuNet 偶尔把头发/鬓角/耳朵当成正脸。
+///
+/// 阶段 2 复核实例：`acne-side-02` 近景照检出 1 张脸 score=0.761、框 445×527，
+/// 5 点关键点全挤在鬓角/耳区（双眼间距只有脸宽的 0.26），围绕这个框磨皮/瘦脸
+/// 会把耳朵当皮肤处理，比不处理更糟。判据刻意保守：
+/// - 只有「脸足够大（宽高都 ≥ 14% 短边）+ 置信度 < 0.80 + 眼距/脸宽 < 0.30」
+///   三者同时成立才拦截；
+/// - 小脸（多人/远景合照，误拦代价更高）不拦；
+/// - 置信度高的侧脸不拦（侧脸的眼距投影本来就短）。
+///
+/// 命中时调用方应把该框当作「未检测到人脸」：跳过全部脸部处理并如实提示，
+/// 绝不能拿着误检框继续磨皮/变形。
+pub fn is_trustworthy_detection(face: &FaceFrame) -> bool {
+    if !face.is_usable() {
+        return false;
+    }
+    if face.width < 0.14 || face.height < 0.14 {
+        return true;
+    }
+    if face.score >= 0.80 {
+        return true;
+    }
+    let eye = ((face.landmarks[1].x - face.landmarks[0].x).powi(2)
+        + (face.landmarks[1].y - face.landmarks[0].y).powi(2))
+    .sqrt();
+    let ratio = eye / face.width.max(1e-6);
+    ratio >= 0.30
+}
+
 /// 生成 UUID v4 形式的人脸 ID。不依赖额外 crate，时间 + 进程内计数器足够
 /// 避免同一项目内碰撞；它不是可跨项目识别身份的 embedding。
 pub fn new_face_uuid() -> String {
@@ -361,4 +390,43 @@ mod tests {
         assert!(u.abs() < 1e-3);
         assert!((v - 0.6).abs() < 1e-3);
     }
+    #[test]
+    fn bogus_large_face_is_rejected_but_small_and_confident_faces_are_kept() {
+        let frame = |score: f32, width_px: f32, eye_px: f32, x_px: f32| {
+            let detected = DetectedFace {
+                id: 0,
+                uuid: String::new(),
+                score,
+                x: x_px,
+                y: 100.0,
+                width: width_px,
+                height: width_px * 1.2,
+                landmarks: vec![
+                    FacePoint { x: x_px + width_px * 0.5 - eye_px * 0.5, y: 200.0 },
+                    FacePoint { x: x_px + width_px * 0.5 + eye_px * 0.5, y: 200.0 },
+                    FacePoint { x: x_px + width_px * 0.5, y: 260.0 },
+                    FacePoint { x: x_px + width_px * 0.42, y: 300.0 },
+                    FacePoint { x: x_px + width_px * 0.58, y: 300.0 },
+                ],
+            };
+            FaceFrame::from_detected(&detected, 1600, 1200)
+        };
+
+        // 复核实例比例：宽 445px、眼距 0.26×宽、score 0.761 → 拦截。
+        let bogus = frame(0.761, 445.0, 445.0 * 0.26, 82.0);
+        assert!(!is_trustworthy_detection(&bogus), "鬓角/耳区误检应被拦截");
+        // 真实正脸：score 0.94、眼距 0.44×宽 → 放行。
+        let face = frame(0.94, 400.0, 400.0 * 0.44, 200.0);
+        assert!(is_trustworthy_detection(&face));
+        // 高置信度侧脸（眼距投影短）→ 放行。
+        let profile = frame(0.855, 300.0, 300.0 * 0.22, 100.0);
+        assert!(is_trustworthy_detection(&profile));
+        // 多人合照里的小脸（低分但比例正常）→ 放行，避免误伤多人流程。
+        let small = frame(0.62, 150.0, 150.0 * 0.42, 60.0);
+        assert!(is_trustworthy_detection(&small));
+        // 比例异常但脸很小（远景点状误检）→ 放行（极难构成可见破坏）。
+        let tiny = frame(0.55, 90.0, 90.0 * 0.20, 20.0);
+        assert!(is_trustworthy_detection(&tiny));
+    }
+
 }

@@ -21,7 +21,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::ai::face::FaceEngine;
-use crate::ai_engine::face_frame::FaceFrame;
+use crate::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame};
 use crate::ai_engine::mask::{MaskBuffer, MaskQuality};
 use crate::ai_engine::skin_segmentation;
 use crate::error::{AppError, AppResult};
@@ -259,6 +259,7 @@ fn run_face_detect(ctx: &SegContext, start: Instant) -> AppResult<SegOutput> {
         .faces
         .iter()
         .map(|face| FaceFrame::from_detected(face, width, height))
+        .filter(|frame| is_trustworthy_detection(frame))
         .collect();
     let boxes: Vec<SegBox> = frames
         .iter()

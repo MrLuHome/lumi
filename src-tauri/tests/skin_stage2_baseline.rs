@@ -17,7 +17,9 @@ use image::ImageBuffer;
 
 use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::ai::FaceEngine;
-use lumi_retouch_lib::ai_engine::face_frame::{FaceFrame, FaceGeometry};
+use lumi_retouch_lib::ai_engine::face_frame::{
+    is_trustworthy_detection, FaceFrame, FaceGeometry,
+};
 use lumi_retouch_lib::ai_engine::retouch::filter::{box_mean, luma};
 use lumi_retouch_lib::ai_engine::retouch::{apply_face_retouch, blemish, skin_engine};
 use lumi_retouch_lib::ai_engine::skin_segmentation::{build_skin_mask, SkinMask};
@@ -72,6 +74,12 @@ fn prepare(name: &'static str, relative: &str) -> Option<Prepared> {
         .into_iter()
         .next()?;
     let face = FaceFrame::from_detected(&detected, w, h);
+    // 与生产入口同一误检闸门：acne-side-02 这张近景照的「人脸」实际是
+    // 鬓角/耳朵（score 0.761、眼距/脸宽 0.26），拿它当验收目标会证明错误的东西。
+    if !is_trustworthy_detection(&face) {
+        eprintln!("[stage2] {name} 的人脸检测不可信，跳过：{}", relative);
+        return None;
+    }
     let geometry = FaceGeometry::from_face(&face, w, h).ok()?;
     let mask = build_skin_mask(&image, &face, &ManualMask::default()).ok()?;
     let face_rect = (detected.x, detected.y, detected.width, detected.height);

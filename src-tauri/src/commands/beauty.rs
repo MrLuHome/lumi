@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::ai::face::FaceDetectionResult;
 use crate::ai::model::MODEL_FILE;
 use crate::ai::FaceEngine;
-use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};
+use crate::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame, FaceGeometry};
 use crate::ai_engine::retouch::analyze::{analyze_face, FaceSuggestion};
 use crate::ai_engine::skin_segmentation::model::{self, SkinModelStatus};
 use crate::ai_engine::skin_segmentation::{build_skin_mask, visualization};
@@ -252,6 +252,7 @@ fn ensure_faces(
         .faces
         .iter()
         .map(|face| FaceFrame::from_detected(face, width, height))
+        .filter(|frame| is_trustworthy_detection(frame))
         .collect();
     Ok(repo.store(Path::new(path), frames))
 }

@@ -143,7 +143,7 @@ fn one_click_plan_slims_body_without_manual_mask_on_real_photo() -> AppResult<()
 
 #[test]
 fn one_click_natural_profile_combines_skin_and_face_slim_on_real_photo() -> AppResult<()> {
-    let Some(image) = load("skin-v3/real/acne-side-02-sedef94.jpg") else {
+    let Some(image) = load("skin-v3/real/normal-frontal-15-beer.jpg") else {
         eprintln!("素材缺失，跳过");
         return Ok(());
     };

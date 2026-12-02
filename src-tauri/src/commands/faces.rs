@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::ai::face::{FaceDetectionResult, FaceModelStatus};
 use crate::ai::model::MODEL_FILE;
 use crate::ai::FaceEngine;
-use crate::ai_engine::face_frame::FaceFrame;
+use crate::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame};
 use crate::error::{AppError, AppResult};
 use crate::state::{FaceRepository, ImageCache};
 
@@ -79,6 +79,12 @@ pub async fn detect_faces(
                 emit_progress(&app, stage, value);
             },
         )?;
+
+        // 大脸误检闸门：把头发/鬓角/耳朵误当成脸时直接丢弃，避免前端
+        // 拿到假人脸后围绕误检框做磨皮/瘦脸（阶段 2 复核实例：acne-side-02）。
+        result.faces.retain(|face| {
+            is_trustworthy_detection(&FaceFrame::from_detected(face, cached.width, cached.height))
+        });
 
         // 归一化缓存 + 稳定 ID：按 IoU 匹配上一轮结果，检测顺序变化也不会错配。
         let frames: Vec<FaceFrame> = result
