@@ -1281,10 +1281,6 @@ export function auditBrushwork(params: EditParams): BrushworkSummary {
  */
 export function auditLegacyAdjustments(params: EditParams): LegacyAdjustment[] {
   const out: LegacyAdjustment[] = [];
-  const reshapeCount = params.reshape.filter((entry) => faceReshapeIsActive(entry)).length;
-  if (reshapeCount > 0) out.push({ id: "reshape", label: "面部塑形", count: reshapeCount });
-  const bodyCount = params.body.filter((entry) => bodyAdjustIsActive(entry)).length;
-  if (bodyCount > 0) out.push({ id: "body", label: "身材调整", count: bodyCount });
   if (backgroundIsActive(params.background)) {
     out.push({ id: "background", label: "背景处理", count: 1 });
   }
@@ -1320,8 +1316,6 @@ export function clearLegacyAdjustments(
       ...face,
       beauty: { ...face.beauty, foreheadLines: 0, nasolabial: 0 },
     })),
-    reshape: [],
-    body: [],
     background: { ...params.background, enabled: false, mode: "original", imagePath: "" },
     subjectMask: includeBrushwork
       ? { ...params.subjectMask, enabled: false, strokes: [], invert: false }
