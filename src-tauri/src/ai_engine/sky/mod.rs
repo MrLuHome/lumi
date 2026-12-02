@@ -327,7 +327,7 @@ pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetecti
                 horizon_y
             ));
             if coverage > 0.75 {
-                notes.push("辅助候选占比过高（可能包含浅色墙面/雾），请人工检查".into());
+                notes.push("注意：辅助候选占比过高（可能包含浅色墙面/雾），请人工检查".into());
             }
             return Ok(SkyDetection {
                 mask,
@@ -340,7 +340,7 @@ pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetecti
     }
 
     if best.is_empty() {
-        notes.push("未检测到天空候选区域（不是 AI 分割，仅为颜色梯度辅助）".into());
+        notes.push("注意：未检测到天空候选区域（不是 AI 分割，仅为颜色梯度辅助）".into());
     } else {
         for &idx in &best {
             mask.set_local((idx % w as usize) as u32, (idx / w as usize) as u32, 1.0);
@@ -354,10 +354,10 @@ pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetecti
             horizon_y
         ));
         if primary_coverage < 0.05 {
-            notes.push("天空区域很小，替换效果可能不明显".into());
+            notes.push("注意：天空区域很小，替换效果可能不明显".into());
         }
         if primary_coverage > 0.75 {
-            notes.push("天空候选占比过高（可能把浅色墙面/雪地纳入了候选）".into());
+            notes.push("注意：天空候选占比过高（可能把浅色墙面/雪地/雾纳入了候选），请人工检查".into());
         }
     }
 
@@ -625,6 +625,14 @@ pub fn apply_sky(
         warnings.push("强遮挡天空：使用颜色+边缘辅助候选（不是 AI 语义分割）；细枝/电线可能被替换，请人工检查".into());
     } else {
         warnings.push("当前为颜色梯度辅助选区，不是 AI 语义分割；复杂边缘（树枝/发丝）可能不完美".into());
+    }
+
+    // 检测阶段的「注意：」项（候选占比过高 / 区域过小 / 未检测到）必须进入用户可见警告，
+    // 否则「把浅色墙面当天空」这类风险只停留在内部 notes 里。
+    for note in &detection.notes {
+        if note.starts_with("注意：") {
+            warnings.push(note.clone());
+        }
     }
 
     let offset = (params.horizon_offset.clamp(-0.25, 0.25) * height as f32).round() as i32;
@@ -944,6 +952,47 @@ mod tests {
             "浅色墙面不应被当成天空替换"
         );
         assert!(!detection.occluded);
+    }
+
+    #[test]
+    fn caution_notes_are_surfaced_as_user_warnings() {
+        // 只有顶部两行像天空、其余是深色纹理：候选区域过小，
+        // 检测阶段会给「注意：天空区域很小」，apply_sky 必须把它提到 warnings。
+        let mut image = Image16::new(160, 240);
+        for y in 0..240u32 {
+            for x in 0..160u32 {
+                let pixel = if y < 10 {
+                    image::Rgba([12000, 20000, 34000, 65535])
+                } else {
+                    let noise = ((x * 37 + y * 61) % 23) as u16 * 700 + 3000;
+                    image::Rgba([noise, noise + 200, noise + 100, 65535])
+                };
+                image.put_pixel(x, y, pixel);
+            }
+        }
+        let detection = detect_sky(&image, &CancelToken::default()).unwrap();
+        assert!(
+            detection.notes.iter().any(|note| note.starts_with("注意：")),
+            "候选区域过小必须给出注意项，实际={:?}",
+            detection.notes
+        );
+
+        let params = SkyParams {
+            enabled: true,
+            preset: SkyPresetKind::Sunset,
+            custom_image: None,
+            horizon_offset: 0.0,
+            feather_px: 1,
+            light_harmonize: 0.0,
+            strength: 100.0,
+        };
+        let report = apply_sky(&mut image, &params, None, &CancelToken::default()).unwrap();
+        assert!(report.applied, "warnings={:?}", report.warnings);
+        assert!(
+            report.warnings.iter().any(|w| w.contains("天空区域很小")),
+            "检测阶段的注意项必须进入用户可见警告，实际={:?}",
+            report.warnings
+        );
     }
 
     #[test]

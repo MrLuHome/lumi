@@ -379,6 +379,17 @@ pub fn render_with_report(
         for warning in &sky_report.warnings {
             report.warnings.push(warning.clone());
         }
+        // 人像 + 天空是很常见的组合，但当前选区是颜色梯度启发式：
+        // 浅色虚化背景、浅色墙面都可能被当成天空。只要换天空真的发生了、
+        // 画面里又有人脸，就给用户一条可见提示（不阻止，但必须让他先确认选区）。
+        if sky_report.applied {
+            let face_count = faces.iter().filter(|face| face.is_usable()).count();
+            if face_count > 0 {
+                report.warnings.push(format!(
+                    "检测到 {face_count} 张人脸：若背景原本不是天空（例如浅色墙面/虚化背景），替换可能不自然，请先点「查看选区」确认范围"
+                ));
+            }
+        }
         report.sky = Some(sky_report);
         cancel.check()?;
     }

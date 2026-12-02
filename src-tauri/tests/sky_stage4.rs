@@ -318,3 +318,65 @@ fn zero_feather_stays_zero_at_any_resolution() {
     let report = apply_sky(&mut image, &params.sky, None, &cancel).expect("apply_sky");
     assert_eq!(report.edge_feather_px, 0);
 }
+
+#[test]
+fn sky_replacement_on_portrait_adds_face_caution() {
+    // 人像 + 亮色/虚化背景：颜色梯度启发式可能把背景当天空。
+    // 行为约定：替换照常执行（用户明确启用），但只要画面里有人脸，
+    // 就必须给出可见提示，避免人像背景被静默替换。
+    use lumi_retouch_lib::ai::face::FaceDetectionResult;
+    use lumi_retouch_lib::ai::model::MODEL_FILE;
+    use lumi_retouch_lib::ai::FaceEngine;
+    use lumi_retouch_lib::ai_engine::face_frame::FaceFrame;
+
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../test-assets/skin-v3/real/normal-frontal-01-rainer.jpg");
+    let Ok(decoded) = lumi_retouch_lib::image_engine::decoder::decode(&fixture) else {
+        eprintln!("跳过：缺少素材 {fixture:?}");
+        return;
+    };
+    let fitted = lumi_retouch_lib::image_engine::buffer::fit_within(&decoded.image, 1600);
+
+    let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("resources/models/yunet")
+        .join(MODEL_FILE);
+    let engine = FaceEngine::default();
+    let result: FaceDetectionResult = engine
+        .detect(&model, &fitted, fitted.width(), fitted.height(), &mut |_, _| {})
+        .expect("YuNet detection");
+    let faces: Vec<FaceFrame> = result
+        .faces
+        .iter()
+        .map(|face| FaceFrame::from_detected(face, result.image_width, result.image_height))
+        .collect();
+    if faces.is_empty() {
+        eprintln!("跳过：素材未检测到人脸");
+        return;
+    }
+
+    let mut params = render_params();
+    params.sky.preset = SkyPresetKind::Sunset;
+    let mut progress = |_: f32, _: &str| {};
+    let (_, report) = render_with_report(
+        &fitted,
+        &params,
+        &faces,
+        &CancelToken::default(),
+        &mut progress,
+    )
+    .expect("render_with_report");
+    let sky = report.sky.expect("sky report");
+    if !sky.applied {
+        eprintln!("该照片未检测到天空候选，跳过人脸提示断言");
+        return;
+    }
+    let caution = report
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("张人脸"))
+        .expect("换天空发生在有人脸的照片上时必须给出人脸提示");
+    assert!(
+        caution.contains("查看选区"),
+        "人脸提示应引导用户先确认选区：{caution}"
+    );
+}
