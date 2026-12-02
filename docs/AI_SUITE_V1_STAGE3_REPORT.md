@@ -74,3 +74,21 @@
 - `docs/assets/ai_suite/stage3/<photo>_<effect>.png`：中性灰/牙齿/四模式补光的 2 联对比图（本地生成，`docs/assets/` 不进版本库）
 - `docs/assets/ai_suite/stage3/teeth_real/teeth_smile_01_teeth.png`
 - `docs/assets/ai_suite/stage3/debug/face*_mouth_x3.png`：嘴部 3 倍放大诊断图
+
+## 置信度降级：侧脸 / 大面积遮挡（回合 20 补）
+
+- 问题：皮肤蒙版覆盖率偏低时（侧脸、头发/口罩/手大面积遮挡），旧逻辑仍按用户强度全量处理，
+  容易把脸颊外的头发、背景一起磨掉，且报告里没有任何解释。
+- 实现（`src-tauri/src/ai_engine/retouch/mod.rs`）：
+  - `skin_coverage = 皮肤像素 / 蒙版 ROI 面积`；`coverage_scale = coverage_scale(coverage)`：
+    `coverage ≥ 0.30` → 1.0（行为与之前完全一致）；低于 0.30 时线性降到 0.55（`SKIN_COVERAGE_MIN_SCALE`）。
+  - 只降「处理量」（磨皮/祛痘/祛斑/黑头/肤色/美白/泛红/暗沉/黑眼圈/细纹/法令纹、中性灰），
+    **不动 `texture`/`detail`**——这两个参数越大越保守，低置信度时降低它们会磨得更狠，方向错误。
+  - 报告新增 `skin_coverage`、`coverage_scale`，并把原因写进 `notes`：
+    「皮肤区域占比较低（N%，可能侧脸或遮挡）：美肤强度已自动降为 M%」。
+- 标定依据（真实素材实测覆盖率）：16 张 1600px 预览 0.42–0.57；Wikimedia 真实人像 0.28–0.93
+  （最低为戴眼镜老人 0.279，仅轻微降级 0.97）；人群小脸 0.24–0.28（正确降级）。故阈值取 0.30。
+- 测试：`src-tauri/tests/coverage_degradation.rs` 3 项（覆盖率映射边界、降级只降处理量不动保护参数、
+  合成低覆盖场景实测处理量更小 + 蒙版外逐像素不变 + 报告如实说明）。
+- 回归：`cargo test --lib` 712 passed / 3 ignored；`one_click_regression` 4 passed；`cargo test --test coverage_degradation` 3 passed。
+- 边界：覆盖率是结构代理，不能替代「侧脸/遮挡」的语义判断；覆盖率正常的歪脸仍按全强度处理（未做 3D 姿态估计）。

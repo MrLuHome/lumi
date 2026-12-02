@@ -71,6 +71,10 @@ export interface FaceRetouchReport {
   bilateralGridRan: boolean;
   fusedPixels: number;
   processCoverage: number;
+  /** 皮肤像素 / 蒙版 ROI 面积（0..1）；偏低说明侧脸或遮挡。 */
+  skinCoverage: number;
+  /** 低覆盖降级后的强度比例（1.0 = 未降级）。 */
+  coverageScale: number;
   skinKeepRatio: number;
   skinMeanDelta: number;
   overSmoothRisk: number;

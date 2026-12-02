@@ -48,6 +48,10 @@ pub struct FaceRetouchReport {
     pub fused_pixels: u64,
     /// 处理权重在 ROI 上的均值（0..1）；≈0 说明蒙版/保护把处理压没了。
     pub process_coverage: f32,
+    /// 皮肤像素 / 蒙版 ROI 面积（0..1）；偏低说明侧脸或遮挡严重。
+    pub skin_coverage: f32,
+    /// 低覆盖降级后的强度比例（1.0 = 未降级）。
+    pub coverage_scale: f32,
     /// 皮肤区高频纹理保留率（quality.skin.texture_keep_ratio）。
     pub skin_keep_ratio: f32,
     /// 皮肤区平均 |ΔRGB|（quality.skin.mean_abs_delta，0..1）。
@@ -69,6 +73,49 @@ pub struct FaceRetouchReport {
     /// 阶段 3：牙齿未识别/未执行的原因。
     pub teeth_skipped: Option<String>,
     pub notes: Vec<String>,
+}
+
+/// 低覆盖降级阈值：皮肤像素 / 蒙版 ROI 面积低于此值时，按「侧脸/遮挡」保守处理。
+pub const SKIN_COVERAGE_HEALTHY: f32 = 0.30;
+/// 覆盖率接近 0 时的最低强度比例。
+pub const SKIN_COVERAGE_MIN_SCALE: f32 = 0.55;
+
+/// 覆盖率 → 强度比例：低于 [`SKIN_COVERAGE_HEALTHY`] 线性降级到
+/// [`SKIN_COVERAGE_MIN_SCALE`]，健康覆盖率为 1.0（不降级）。
+pub fn coverage_scale(coverage: f32) -> f32 {
+    if !coverage.is_finite() {
+        return SKIN_COVERAGE_MIN_SCALE;
+    }
+    if coverage >= SKIN_COVERAGE_HEALTHY {
+        return 1.0;
+    }
+    let ratio = (coverage / SKIN_COVERAGE_HEALTHY).clamp(0.0, 1.0);
+    (SKIN_COVERAGE_MIN_SCALE + (1.0 - SKIN_COVERAGE_MIN_SCALE) * ratio)
+        .clamp(SKIN_COVERAGE_MIN_SCALE, 1.0)
+}
+
+/// 低覆盖时按比例降低各类美肤强度。
+///
+/// 只降「处理量」，不动 `texture`/`detail` 两个保护参数——它们越大代表越保守，
+/// 在置信度低时降低它们反而会磨得更狠，属于方向错误。
+pub fn degraded_beauty(beauty: &BeautyParams, scale: f32) -> BeautyParams {
+    let mut out = beauty.clone();
+    if scale >= 0.999 {
+        return out;
+    }
+    out.skin_smooth *= scale;
+    out.blemish *= scale;
+    out.spots *= scale;
+    out.blackheads *= scale;
+    out.tone_even *= scale;
+    out.whitening *= scale;
+    out.redness *= scale;
+    out.dullness *= scale;
+    out.dark_circles *= scale;
+    out.eye_lines *= scale;
+    out.forehead_lines *= scale;
+    out.nasolabial *= scale;
+    out
 }
 
 /// 对单张人脸执行完整美肤链：瑕疵 → **SkinRetouchEngine** → 肤色 → 眼周。
@@ -98,6 +145,22 @@ pub fn apply_face_retouch(
     {
         return Ok(report);
     }
+
+    // 置信度降级：蒙版覆盖率偏低 = 侧脸 / 大面积遮挡，继续按全强度处理容易把
+    // 脸颊外区域（头发、背景）一起磨掉。这里按覆盖率线性降低处理量，并在报告里
+    // 如实记录，避免「参数拉满但效果异常」的静默失败。
+    let roi_pixels = (mask.width as usize * mask.height as usize).max(1);
+    let coverage = (report.skin_pixels as f32 / roi_pixels as f32).clamp(0.0, 1.0);
+    let scale = coverage_scale(coverage);
+    report.skin_coverage = coverage;
+    report.coverage_scale = scale;
+    let degraded = degraded_beauty(beauty, scale);
+    let beauty = &degraded;
+    let neutral_gray_amount = if scale < 0.999 {
+        neutral_gray_amount * scale
+    } else {
+        neutral_gray_amount
+    };
 
     let blemish: BlemishReport = blemish::repair_blemishes(
         image,
@@ -148,6 +211,13 @@ pub fn apply_face_retouch(
         ));
     }
     report.notes = out.quality.notes.clone();
+    if scale < 0.999 {
+        report.notes.push(format!(
+            "皮肤区域占比较低（{}%%，可能侧脸或遮挡）：美肤强度已自动降为 {}%",
+            (coverage * 100.0).round() as u32,
+            (scale * 100.0).round() as u32
+        ));
+    }
     if out.seam_risk {
         report.notes.push("蒙版边缘权重偏高，请检查过渡".into());
     }
