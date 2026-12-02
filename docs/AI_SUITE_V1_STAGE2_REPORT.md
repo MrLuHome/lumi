@@ -33,6 +33,7 @@
 
 - 输入：`MaskBuffer`（通用蒙版，阶段 1 交付）+ `InpaintMethod{Auto,Patch,Fill,Model{model_id}}` + `strength` + `feather_px`。
 - **Patch（结构感知平移合成）**：按连通域逐个处理；取选区**外侧**边界环（避免用被移除目标自身颜色）与 8 方向 × 距离倍数 [1.0,1.5,2.0] 的候选源做 SSD 匹配；源必须整块位于工作 ROI 内且不重叠选区；最优偏移平移复制。适合重复纹理（墙面、草地、条纹）。
+- **修复 bug（本轮）**：工作 ROI 的上下文 pad 原为 `(span*2).clamp(16, 96)`，而候选源距离是组件 bbox 的 1.0–2.0 倍——选区稍大（bbox 对角线超过约 48px）时候选源必然落在 ROI 外，Patch **静默退化为扩散**（报告中能看到 `degraded=NoValidSource`）。pad 上界改为 512px 后，中等选区也能真正走到 Patch；`tests/inpaint_engine.rs` 7 passed、`repair_service` 5、`repair_pipeline` 3 回归通过。
 - **Fill（扩散填充）**：Gauss-Seidel 调和插值，边界固定、由外向内 200 轮上限、max_change<1/4096 提前收敛。适合小面积、低频背景。
 - **Model**：显式 `Degraded(ModelUnavailable)` 并真实执行 Patch，`method_used` 仍写真实方法；**UI 不得把降级结果标为 AI**。
 - 保护区：写回只处理 `alpha>0` 的像素；`max_outside_delta` 恒 0，若被修改会写 warning。
@@ -72,6 +73,7 @@
 - 证据图：`docs/assets/ai_suite/stage2/street_scene_01_remove_passerby.png`（左原图 / 右结果）。
 
 **结论**：Patch 在重复纹理背景上可用（合成测试验证），但真实照片里人选在画面下缘时找不到可用源（候选超出画面/重叠选区），只能降级到扩散填充——背景纹理丰富时结果不合格。这是阶段 2 的真实限制：
+（补充，见 §3.3 第 4 行）修复 ROI pad bug 后，中等大小的选区可以走到 Patch；但在**人群密集**场景里 Patch 会把邻近行人整块复制进选区——「换了一个人」而不是「去掉人」——所以去路人仍只在简单/重复纹理背景上可交付。
 
 ### 3.3 真实照片修复取证（2026-12-02 追加，`tests/stage2_visuals.rs`）
 
@@ -80,9 +82,10 @@
 | 背部大面积纹身 `tattoo_back_01.jpg` | 单点覆盖纹身主体（选区 45,645 px ≈ 图像 2.7%） | `method=diffusion`、`degraded=NoValidSource`、filled 51,153 px；note「选区较大：当前没有纹理修复模型…建议缩小选区或等待模型接入」 | **不可用**：整块区域变成模糊肤色抹痕，纹身细节与背部肌肉纹理丢失，一眼可见「涂糊」 | `docs/assets/ai_suite/stage2/tattoo_back_01_tattoo_orig_vs_repair.png` |
 | 胡渣 `bearded_man_01.jpg` | 下颌两点（选区 39,915 px ≈ 2.3%） | 同上（diffusion 降级 + 大选区提示），filled 45,171 px | **不可用**：嘴部与胡渣区域被模糊抹平，嘴唇轮廓受损 | `docs/assets/ai_suite/stage2/bearded_man_01_beard_orig_vs_repair.png` |
 | 海滩小杂物 `clutter_object_01.jpg` | 小目标点选（选区 4,485 px ≈ 0.26%） | `method=patch`、无降级、filled 5,741 px | **可用**：小目标被邻近卵石纹理替换，近距离仍有轻微重复感，但不突兀 | `docs/assets/ai_suite/stage2/clutter_object_01_object_orig_vs_repair.png` |
+| 街景小面积路人 `passerby_street_01.jpg` | 两笔涂抹一名中景路人（选区 17,681 px ≈ 0.86%） | 修复 ROI pad 后 `method=patch`、无降级、filled 20,404 px | **不可用（诚实记录）**：选区被邻近行人纹理填满——等于把旁边一个人复制过来，看起来像「换了个人」而不是「去掉人」。人群密集场景必须依赖语义级修复模型 | `docs/assets/ai_suite/stage2/passerby_street_01_passerby_orig_vs_repair.png` |
 
 **由此确定的真实能力边界（写入 UI 提示与验收矩阵）**：
-1. **小面积**（约 < 图像 0.5%）且背景为重复纹理时，Patch 可用（去路人小目标、消除穿帮小物件）。
+1. **小面积**（约 < 图像 0.5%）且背景为重复纹理时，Patch 可用（去路人小目标、消除穿帮小物件）；**人群/结构复杂背景**即使面积不大也不可交付（Patch 会复制邻近结构，扩散会发糊）。
 2. **大面积**（纹身/胡渣/大物件）在没有纹理修复模型时**不可交付**：扩散填充只能得到模糊抹痕。产品文案不得暗示可以「AI 祛纹身/去胡渣」；选区超过图像 0.6% 时后端返回 `note`（管线转成 warning）明确提示「效果有限、建议缩小选区」。
 3. 自动检测仍 Blocked；没有把肤色阈值/椭圆蒙版包装成「AI 自动识别」。
 4. 以上结论全部来自真实照片实测图，不是合成数据；仍未做真人盲评。

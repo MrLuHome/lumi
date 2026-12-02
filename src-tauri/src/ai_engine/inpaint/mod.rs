@@ -123,7 +123,10 @@ pub fn inpaint(
     // 工作 ROI 必须在选区外留出上下文环：补丁源采样、边界评分、羽化都以
     // 未选中像素为基准。只用 mask.bounds 会把上下文全部裁掉。
     let span = (mx1 - mx0).max(my1 - my0).max(8) as i32;
-    let pad = (span * 2).clamp(16, 96);
+    // 补丁搜索的候选源距离是「组件 bbox 的 1.0/1.5/2.0 倍」，ROI 必须覆盖
+    // 至少 2 倍 bbox 才能取到候选；旧实现的 clamp 上界 96px 会让稍大的
+    // 选区永远找不到源（Patch 静默退化为扩散）。上界 512 兼顾内存。
+    let pad = (span * 2).clamp(16, 512);
     let rx0 = (mx0 - pad).max(0);
     let ry0 = (my0 - pad).max(0);
     let rx1 = (mx1 + pad).min(image_w);

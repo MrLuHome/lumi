@@ -22,7 +22,7 @@
 
 | # | 功能 | 状态 | UI 入口 | 后端实现 | 真实照片证据 |
 |---|------|------|---------|----------|--------------|
-| 1 | AI 去路人 | Partial | 「AI 修复」→ 去路人 | `ai_engine/repair/` + `ai_engine/inpaint/`（Patch 平移合成 / 扩散填充），管线 0.01 阶段 | `docs/assets/ai_suite/stage2/street_scene_01_remove_passerby.png`（含真实失败降级案例） |
+| 1 | AI 去路人 | Partial | 「AI 修复」→ 去路人 | `ai_engine/repair/` + `ai_engine/inpaint/`（Patch 平移合成 / 扩散填充），管线 0.01 阶段；修复了 ROI pad 过小导致 Patch 静默退化的问题 | `docs/assets/ai_suite/stage2/street_scene_01_remove_passerby.png`、`passerby_street_01_passerby_orig_vs_repair.png`（人群场景会复制邻近人物 → 如实标注不可用） |
 | 2 | AI 祛纹身 | Partial | 「AI 修复」→ 祛纹身 | 手动涂抹 + Patch/Fill；**真实照片实测：大面积纹身得到模糊抹痕，不可交付**（`stage2_visuals.rs`） | 能力表 UI 如实标注 autoDetect=false；选区 >0.6% 图像自动 warning「效果有限，建议缩小选区」 |
 | 3 | AI 去胡渣 | Partial | 「AI 修复」→ 去胡渣 | 同上；真实照片实测大面积狐渣/胡渣区域被模糊抹平、嘴唇受损，不可交付 | 不宣称 AI 自动去胡渣；大选区自动 warning；只有小面积可用 |
 | 4 | AI 消除穿帮 | Partial | 「AI 修复」→ 消除穿帮 | 同上；选区外逐像素保护有测试断言 | `test-assets/ai-suite/clutter_object_01.jpg` 回归 |

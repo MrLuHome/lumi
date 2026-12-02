@@ -8,7 +8,8 @@
 //! 素材来自 `test-assets/ai-suite/`（.gitignore 排除，缺失时跳过）：
 //! - `tattoo_back_01.jpg`：背部大面积纹身（手动选区 → Patch 修复）；
 //! - `bearded_man_01.jpg`：胡渣（手动选区 → Patch 修复）；
-//! - `clutter_object_01.jpg`：海滩杂物中的黄色浮标（小目标，Patch 应较自然）。
+//! - `clutter_object_01.jpg`：海滩杂物中的黄色浮标（小目标，Patch 应较自然）；
+//! - `passerby_street_01.jpg`：街景中的小面积背景路人（手动涂抹 → Patch）。
 //!
 //! 输出 `docs/assets/ai_suite/stage2/<名字>_<功能>_orig_vs_repair.png`（2 联图）并打印
 //! 真实执行状态（方法、填充像素、覆盖率、降级原因）。本测试只做真实素材取证，
@@ -21,7 +22,7 @@ use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
 use lumi_retouch_lib::image_engine::params::{
-    RepairFeatureKind, RepairLayer, RepairMethodKind, RepairPoint,
+    MaskPoint, MaskStroke, RepairFeatureKind, RepairLayer, RepairMethodKind, RepairPoint,
 };
 
 fn repo_root() -> PathBuf {
@@ -151,4 +152,63 @@ fn stage2_real_photo_visual_samples() {
         RepairMethodKind::Patch,
         (0.505, 0.555, 0.022),
     );
+}
+
+/// 去路人：街景里一个中等大小的背景路人（手动笔触选区 → Patch 真实修复）。
+///
+/// 这是「小面积 + 邻近路面纹理」的可交付场景；大面积/复杂背景的局限见报告 §3.3。
+#[test]
+fn passerby_small_background_subject_on_real_photo() {
+    let Some(mut image) = load("passerby_street_01") else {
+        return;
+    };
+    let original = image.clone();
+    let layer = RepairLayer {
+        id: 1,
+        feature: RepairFeatureKind::Passerby,
+        method: RepairMethodKind::Patch,
+        enabled: true,
+        strokes: vec![
+            MaskStroke {
+                erase: false,
+                radius: 0.024,
+                points: vec![
+                    MaskPoint { x: 0.772, y: 0.085 },
+                    MaskPoint { x: 0.782, y: 0.185 },
+                ],
+            },
+            MaskStroke {
+                erase: false,
+                radius: 0.020,
+                points: vec![
+                    MaskPoint { x: 0.782, y: 0.185 },
+                    MaskPoint { x: 0.775, y: 0.242 },
+                ],
+            },
+        ],
+        points: Vec::new(),
+        invert: false,
+        strength: 1.0,
+        feather_px: 3,
+    };
+    let reports = apply_repair_layers(&mut image, &[layer], &CancelToken::default())
+        .expect("apply repair layers");
+    let report = reports.first().expect("缺少修复报告");
+    println!(
+        "passerby_street_01: feature={} method_used={:?} filled={} region={} coverage={:.4} degraded={:?} note={:?}",
+        report.feature,
+        report.method_used,
+        report.filled_px,
+        report.region_pixels,
+        report.coverage,
+        report.degraded,
+        report.note
+    );
+    assert!(report.region_pixels > 0, "选区不应为空");
+    assert!(report.filled_px > 0, "修复应产生填充像素");
+    let dir = out_dir();
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let file = dir.join("passerby_street_01_passerby_orig_vs_repair.png");
+    save_strip(&original, &image, (0.778, 0.16), 0.06, &file);
+    println!("  -> {}", file.display());
 }

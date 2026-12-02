@@ -231,3 +231,69 @@ fn strength_scales_effect() {
     );
     let _ = Ordering::Relaxed;
 }
+
+/// 中等大小选区的 Patch 源搜索：工作 ROI 必须覆盖「组件 bbox 的 2 倍」，
+/// 否则候选源全部落在 ROI 外、Patch 静默退化为扩散。
+///
+/// 这里用 120×80 的选区（对角线远大于旧 pad 上限 96px）覆盖周期纹理，
+/// 断言真实方法仍是 patch，而不是 diffusion。
+#[test]
+fn medium_selection_still_uses_patch_not_diffusion() {
+    let width = 320u32;
+    let height = 240u32;
+    let pristine = image_from(width, height, |x, y| {
+        let stripe = if (x / 8) % 2 == 0 { 0.62 } else { 0.40 };
+        let grid = if (y / 10) % 2 == 0 { 0.02 } else { 0.0 };
+        [stripe, stripe * 0.94 + grid, stripe * 0.88]
+    });
+    let mut target = pristine.clone();
+    // 在中央盖一块 120×80 的异物。
+    for y in 80..160 {
+        for x in 100..220 {
+            target.put_pixel(x, y, Rgba([20000, 18000, 16000, 65535]));
+        }
+    }
+    let mut mask = MaskBuffer::new(0, 0, width, height);
+    for y in 80..160 {
+        for x in 100..220 {
+            mask.set_local(x, y, 1.0);
+        }
+    }
+    let request = InpaintRequest {
+        mask: &mask,
+        method: InpaintMethod::Patch,
+        strength: 1.0,
+        feather_px: 2,
+    };
+    let quality = inpaint(&mut target, &request, &CancelToken::default()).expect("inpaint");
+    println!(
+        "medium selection: method={} filled={} degraded={:?}",
+        quality.method_used, quality.filled_px, quality.degraded
+    );
+    assert_eq!(
+        quality.method_used, "patch",
+        "中等选区应能取到候选源（旧 ROI pad 上限 96px 会退化为 diffusion）"
+    );
+    assert!(quality.filled_px > 0);
+    // 选区内应更接近原始条纹纹理（异物被替换）。
+    let mut error_filled = 0.0f64;
+    let mut count = 0u64;
+    for y in 90..150 {
+        for x in 110..210 {
+            if x < 100 || x >= 220 || y < 80 || y >= 160 {
+                continue;
+            }
+            let clean = pixel01(&pristine, x, y);
+            let filled = pixel01(&target, x, y);
+            error_filled += (0..3)
+                .map(|c| (filled[c] - clean[c]).abs() as f64)
+                .sum::<f64>();
+            count += 1;
+        }
+    }
+    let error_filled = error_filled / (count as f64 * 3.0);
+    assert!(
+        error_filled < 0.08,
+        "patch 填充结果应接近原始周期纹理，平均误差 {error_filled}"
+    );
+}
