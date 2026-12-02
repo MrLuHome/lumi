@@ -8,7 +8,8 @@ import {
   selectCanUndo,
   selectEffectUrl,
 } from "./editorStore";
-import { DEFAULT_PARAMS } from "./params";
+import { DEFAULT_PARAMS, defaultLocalAdjustLayer } from "./params";
+import type { EditParams } from "./params";
 import { buildProjectDoc } from "./project";
 import type { PhotoAsset } from "../types";
 
@@ -498,5 +499,100 @@ describe("Provider 切换后的本地人脸数据", () => {  it("清空稠密关
     expect(face?.level3).toBeNull();
     expect(face?.landmarks).toEqual([]);
     expect(face?.uuid).toBe("face-uuid");
+  });
+});
+
+describe("新功能参数的撤销/重做（任务书 §7-7）", () => {
+  function roundTrip(
+    mutate: (params: EditParams) => EditParams,
+    read: (params: EditParams) => unknown,
+    label: string,
+  ) {
+    const store = createEditorStore();
+    store.getState().addPhotos([makePhoto("a")]);
+    store.getState().updateParams(mutate, label);
+
+    expect(store.getState().history["a"]?.past).toHaveLength(1);
+    expect(read(paramsOf(store))).toEqual(read(mutate(DEFAULT_PARAMS)));
+
+    store.getState().undo();
+    expect(read(paramsOf(store))).toEqual(read(DEFAULT_PARAMS));
+
+    store.getState().redo();
+    expect(read(paramsOf(store))).toEqual(read(mutate(DEFAULT_PARAMS)));
+  }
+
+  it("天空替换参数进入统一撤销栈", () => {
+    roundTrip(
+      (params) => ({ ...params, sky: { ...params.sky, enabled: true, preset: "sunset" } }),
+      (params) => params.sky,
+      "天空替换",
+    );
+  });
+
+  it("局部调色图层进入统一撤销栈", () => {
+    roundTrip(
+      (params) => {
+        // 中性参数的图层会被 clamped() 当成空图层清掉，这里给一个真实曝光调整。
+        const layer = defaultLocalAdjustLayer(1, "linear");
+        layer.adjustments = { ...layer.adjustments, exposure: 15 };
+        return { ...params, localAdjustLayers: [layer] };
+      },
+      (params) => params.localAdjustLayers,
+      "局部调色",
+    );
+  });
+
+  it("AI 追色参数进入统一撤销栈", () => {
+    roundTrip(
+      (params) => ({
+        ...params,
+        colorMatch: { ...params.colorMatch, enabled: true, referencePath: "/tmp/reference.jpg" },
+      }),
+      (params) => params.colorMatch,
+      "AI 追色",
+    );
+  });
+
+  it("人像美化（中性灰/牙齿/补光）进入统一撤销栈", () => {
+    roundTrip(
+      (params) => ({
+        ...params,
+        neutralGray: 40,
+        teethWhiten: 30,
+        relightMode: "soft",
+        relightAmount: 50,
+      }),
+      (params) => ({
+        neutralGray: params.neutralGray,
+        teethWhiten: params.teethWhiten,
+        relightMode: params.relightMode,
+        relightAmount: params.relightAmount,
+      }),
+      "人像美化",
+    );
+  });
+
+  it("修复图层进入统一撤销栈", () => {
+    roundTrip(
+      (params) => ({
+        ...params,
+        repairLayers: [
+          {
+            id: 1,
+            feature: "passerby",
+            method: "patch",
+            enabled: true,
+            strokes: [{ erase: false, radius: 0.05, points: [{ x: 0.5, y: 0.5 }] }],
+            points: [],
+            invert: false,
+            strength: 1,
+            featherPx: 2,
+          },
+        ],
+      }),
+      (params) => params.repairLayers,
+      "AI 修复",
+    );
   });
 });

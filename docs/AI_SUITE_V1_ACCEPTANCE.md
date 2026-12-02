@@ -49,7 +49,7 @@
 | 4 | 单元测试 + 集成测试 | ✅ | `cargo test --lib` **693 passed / 3 ignored**；集成测试文件：`local_adjust_layers`(7)、`color_match_pipeline`(5)、`sky_stage4`(5)、`repair_pipeline`(3)、`repair_service`(5)、`stage3_beauty`(5)、`teeth_real_case`、`render_consistency`(4)、`stage5_evidence`(4)、`stage6_perf`(3) 等；前端 `vitest` **202 passed / 1 skipped**。 |
 | 5 | 真实照片前后对比 | ⚠️ 部分 | 已产出证据见 §1 末列与 `docs/assets/ai_suite/**`；**但没有人眼盲评结论**。素材来自 Wikimedia Commons（逐张许可与 SHA256 见 `docs/SKIN_ENGINE_V3_IMAGE_SOURCES.md`、`test-assets/ai-suite/SOURCES.md`，`test-assets/` 不入库）。 |
 | 6 | 不破坏选区外内容 | ✅（有断言） | 修复：`max_outside_delta == 0` 且逐像素断言；局部调色：选区外逐字节不变；天空：非天空区仅环境光 tint 且有高光/肤色保护；牙齿/中性灰：蒙版外逐像素不变。 |
-| 7 | 撤销 / 重做 | ✅（前端快照） | 所有新功能参数都在统一 `EditParams` 内，走 `editorStore` 的 `apply/updateParams`（同一撤销栈，上限 100，600ms 合并）；复制/粘贴参数有测试。**已知限制**：历史仍是前端快照（不含 RAW/导出/批量），阶段 1 的后端 History 栈未接 IPC。 |
+| 7 | 撤销 / 重做 | ✅（前端快照） | 所有新功能参数都在统一 `EditParams` 内，走 `editorStore` 的 `apply/updateParams`（同一撤销栈，上限 100，600ms 合并）；新增 `editorStore.test.ts` 5 个往返测试覆盖天空/局部调色/追色/人像美化/修复图层（改→撤销→重做），另有复制/粘贴测试。**已知限制**：历史仍是前端快照（不含 RAW/导出/批量），阶段 1 的后端 History 栈未接 IPC。 |
 | 8 | 预览与导出一致 | ✅（同管线） | 预览与导出共用 `pipeline::render_with_report`；`render_consistency` 4 个集成测试覆盖同尺寸逐字节一致与缩放后差异上限。**已知限制**：质量指标按 1600px 标定，跨分辨率口径不完全可比（阶段 5 报告已列）。 |
 | 9 | 无接缝/色块/光晕/伪影 | ⚠️ 结构指标通过 | 天空边缘羽化、修复羽化、局部调色软边均有测试；但**没有逐项视觉伪影检查**，不能声明「无伪影」。 |
 | 10 | Apple Silicon 本地运行 | ✅ | 全部推理在 CPU（tract-onnx），无云端依赖；release 实测：全功能预览 1160ms / 导出 3739ms（16GB Memory 机器），峰值 RSS 在 40MP 场景约 3.2GB（阶段 6/性能报告）。 |
