@@ -81,11 +81,11 @@
 |---|---|---|---|---|
 | 背部大面积纹身 `tattoo_back_01.jpg` | 单点覆盖纹身主体（选区 45,645 px ≈ 图像 2.7%） | `method=diffusion`、`degraded=NoValidSource`、filled 51,153 px；note「选区较大：当前没有纹理修复模型…建议缩小选区或等待模型接入」 | **不可用**：整块区域变成模糊肤色抹痕，纹身细节与背部肌肉纹理丢失，一眼可见「涂糊」 | `docs/assets/ai_suite/stage2/tattoo_back_01_tattoo_orig_vs_repair.png` |
 | 胡渣 `bearded_man_01.jpg` | 下颌两点（选区 39,915 px ≈ 2.3%） | 同上（diffusion 降级 + 大选区提示），filled 45,171 px | **不可用**：嘴部与胡渣区域被模糊抹平，嘴唇轮廓受损 | `docs/assets/ai_suite/stage2/bearded_man_01_beard_orig_vs_repair.png` |
-| 海滩小杂物 `clutter_object_01.jpg` | 小目标点选（选区 4,485 px ≈ 0.26%） | `method=patch`、无降级、filled 5,741 px | **可用**：小目标被邻近卵石纹理替换，近距离仍有轻微重复感，但不突兀 | `docs/assets/ai_suite/stage2/clutter_object_01_object_orig_vs_repair.png` |
+| 海滩小杂物 `clutter_object_01.jpg` | 小目标点选（粉色浮标，选区 4,485 px ≈ 0.26%） | `method=patch`、无降级、filled 5,741 px | **近距离观察：不算可交付**（本行已修正早前过乐观的判断）——浮标区域被邻近纹理拼贴，放大后是肉眼可见的模糊抹痕，且周围是渔具/绳索等复杂结构，Patch 无法重建 | `docs/assets/ai_suite/stage2/clutter_object_01_object_orig_vs_repair.png` |
 | 街景小面积路人 `passerby_street_01.jpg` | 两笔涂抹一名中景路人（选区 17,681 px ≈ 0.86%） | 修复 ROI pad 后 `method=patch`、无降级、filled 20,404 px | **不可用（诚实记录）**：选区被邻近行人纹理填满——等于把旁边一个人复制过来，看起来像「换了个人」而不是「去掉人」。人群密集场景必须依赖语义级修复模型 | `docs/assets/ai_suite/stage2/passerby_street_01_passerby_orig_vs_repair.png` |
 
 **由此确定的真实能力边界（写入 UI 提示与验收矩阵）**：
-1. **小面积**（约 < 图像 0.5%）且背景为重复纹理时，Patch 可用（去路人小目标、消除穿帮小物件）；**人群/结构复杂背景**即使面积不大也不可交付（Patch 会复制邻近结构，扩散会发糊）。
+1. **小面积**（约 < 图像 0.5%）且背景为**均匀/重复纹理**（墙面、干净地面、草地）时，Patch 可能可用；一旦背景是渔具/绳索/人群等复杂结构，即使目标很小也会露出拼贴或抹痕（`clutter_object_01` 实测即如此，已修正早前过乐观结论）。
 2. **大面积**（纹身/胡渣/大物件）在没有纹理修复模型时**不可交付**：扩散填充只能得到模糊抹痕。产品文案不得暗示可以「AI 祛纹身/去胡渣」；选区超过图像 0.6% 时后端返回 `note`（管线转成 warning）明确提示「效果有限、建议缩小选区」。
 3. 自动检测仍 Blocked；没有把肤色阈值/椭圆蒙版包装成「AI 自动识别」。
 4. 以上结论全部来自真实照片实测图，不是合成数据；仍未做真人盲评。
