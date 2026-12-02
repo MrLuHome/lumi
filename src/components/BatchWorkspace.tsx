@@ -698,6 +698,14 @@ export function BatchWorkspace() {
                     ) : (
                       <span className="task-output muted">—</span>
                     )}
+                    {task.warnings.length > 0 ? (
+                      <span
+                        className="task-warning"
+                        title={task.warnings.join("\n")}
+                      >
+                        <AlertTriangle size={12} /> 结构提示 {task.warnings.length}
+                      </span>
+                    ) : null}
                     {task.error ? (
                       <span className="task-error">
                         <AlertTriangle size={12} /> {task.error}

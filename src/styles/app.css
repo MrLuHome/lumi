@@ -4642,3 +4642,12 @@
   color: var(--text);
   box-shadow: inset 0 0 0 1px rgba(214, 166, 92, 0.35);
 }
+
+.task-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warning, #d9a441);
+  font-size: 11px;
+  white-space: nowrap;
+}

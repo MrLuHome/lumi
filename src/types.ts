@@ -1126,6 +1126,8 @@ export interface BatchTask {
   progress: number;
   outputPath: string | null;
   error: string | null;
+  /** 单张的结构性伪影提示（1600px 基准扫描）；空表示未发现明显接缝/块状/过度抹平。 */
+  warnings: string[];
   startedAtMs: number;
   finishedAtMs: number;
   bytes: number;

@@ -26,6 +26,7 @@
 | --- | --- | --- | --- |
 | 批量参数应用 | Verified | `src/components/BatchWorkspace.tsx:151-178`（复制当前照片参数→选中照片批量同步，各自保留独立历史）；`applyCopy` 走 `src/state/slim.ts` 的对象级排除规则 | 无 |
 | 批量套用预设 | Verified | `BatchWorkspace.tsx:180-208` + `applyPresetToPhoto`（`src/lib/backend.ts`） | 预设列表为空时需先保存预设（无提示文案，P2） |
+| 批量导出结构提示 | Verified | `src-tauri/src/commands/batch.rs` 在每张写出前调用 `artifact::scan_scaled(..., CANONICAL_EDGE)`，把接缝/块状/过度抹平警告写进 `BatchTask.warnings`；结果清单行显示「结构提示 N」并在悬停时列出明细；扫描失败不阻断导出（取消/尺寸异常返回空提示） | 无 |
 | 批量渲染 | Verified | `BatchWorkspace.tsx` + `src-tauri/src/commands/batch.rs:423-524`（队列/进度/暂停/取消/冲突策略/原子写） | 无 |
 | 失败重试 | Verified | `BatchWorkspace.tsx`「重试失败」+ `batchRetryFailed`（`backend.ts:648`）+ `commands/batch.rs` 单测 14 个 | 无 |
 | 结果清单/进度/取消 | Verified | `BatchSnapshot`（`backend.ts` 类型）+ 任务条 UI | 无 |

@@ -8,6 +8,8 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::ai_engine::face_frame::FaceFrame;
 use crate::error::{AppError, AppResult};
+use crate::image_engine::artifact;
+use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 use crate::image_engine::export::{self, ExportFormat, ExportSettings};
 use crate::image_engine::params::EditParams;
@@ -49,6 +51,9 @@ pub struct BatchTask {
     pub progress: f32,
     pub output_path: Option<String>,
     pub error: Option<String>,
+    /// 单张的结构性伪影提示（1600px 基准扫描）；空表示未发现明显接缝/块状/过度抹平。
+    #[serde(default)]
+    pub warnings: Vec<String>,
     /// 0 表示尚未开始。
     pub started_at_ms: u64,
     /// 0 表示尚未结束。
@@ -71,6 +76,7 @@ impl BatchTask {
         self.progress = 0.0;
         self.output_path = None;
         self.error = None;
+        self.warnings.clear();
         self.started_at_ms = 0;
         self.finished_at_ms = 0;
         self.bytes = 0;
@@ -342,6 +348,7 @@ impl BatchEngine {
                 progress: 0.0,
                 output_path: None,
                 error: None,
+                warnings: Vec::new(),
                 started_at_ms: 0,
                 finished_at_ms: 0,
                 bytes: 0,
@@ -464,6 +471,7 @@ impl BatchEngine {
                         item.finished_at_ms = now_ms();
                         item.width = outcome.width;
                         item.height = outcome.height;
+                        item.warnings = outcome.warnings;
                     });
                 }
                 Ok(TaskOutcome::Skipped(reason)) => {
@@ -569,6 +577,8 @@ impl BatchEngine {
         )?;
         *last_emit = Instant::now();
         token.check()?;
+        // 与导出/预览同一 1600px 基准做结构提示；失败不阻断导出，只是没有提示。
+        let structural_warnings = structural_artifact_warnings(&working, &rendered, token);
 
         let (settings, naming, conflict, overwrite_confirmed, output_dir, color) = {
             let state = self.inner.lock().map_err(|_| lock_error())?;
@@ -610,6 +620,7 @@ impl BatchEngine {
             bytes: outcome.bytes,
             width: rendered.width(),
             height: rendered.height(),
+            warnings: structural_warnings,
         }))
     }
 
@@ -648,6 +659,20 @@ struct ExportInfo {
     bytes: u64,
     width: u32,
     height: u32,
+    warnings: Vec<String>,
+}
+
+/// 批量导出前的结构伪影扫描：与单张导出口径一致（1600px 基线）。
+///
+/// 失败（尺寸不一致、取消）时不阻断导出，返回空提示并交由渲染报告兜底。
+fn structural_artifact_warnings(
+    working: &Image16,
+    rendered: &Image16,
+    token: &CancelToken,
+) -> Vec<String> {
+    artifact::scan_scaled(working, rendered, artifact::CANONICAL_EDGE, token)
+        .map(|report| report.warnings)
+        .unwrap_or_default()
 }
 
 /// 生成输出路径并处理冲突。默认跳过已有文件；覆盖必须显式确认。
@@ -1481,5 +1506,42 @@ mod tests {
         );
         assert_eq!(snapshot.completed, count);
         std::fs::remove_dir_all(&dir).ok();
+    }
+    fn solid(width: u32, height: u32, value: [u16; 4]) -> Image16 {
+        Image16::from_pixel(width, height, image::Rgba(value))
+    }
+
+    #[test]
+    fn structural_warnings_flag_hard_pasted_edge() {
+        let before = solid(128, 48, [32000, 32000, 32000, 65535]);
+        let mut after = before.clone();
+        for y in 0..48 {
+            for x in 40..90 {
+                after.put_pixel(x, y, image::Rgba([60000, 60000, 60000, 65535]));
+            }
+        }
+        let token = CancelToken::default();
+        let warnings = structural_artifact_warnings(&before, &after, &token);
+        assert!(
+            warnings.iter().any(|message| message.contains("接缝")),
+            "hard pasted edge should be reported, got {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn structural_warnings_are_empty_for_unchanged_images() {
+        let image = solid(64, 48, [32000, 32000, 32000, 65535]);
+        let token = CancelToken::default();
+        let warnings = structural_artifact_warnings(&image, &image.clone(), &token);
+        assert!(warnings.is_empty(), "identical images should not warn: {warnings:?}");
+    }
+
+    #[test]
+    fn structural_warnings_survive_dimension_mismatch_as_empty() {
+        let token = CancelToken::default();
+        let before = solid(32, 24, [32000, 32000, 32000, 65535]);
+        let after = solid(40, 24, [32000, 32000, 32000, 65535]);
+        let warnings = structural_artifact_warnings(&before, &after, &token);
+        assert!(warnings.is_empty(), "mismatched sizes must not block the batch: {warnings:?}");
     }
 }
