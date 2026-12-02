@@ -83,6 +83,8 @@ pub struct SkyDetection {
     pub horizon_y: u32,
     /// 0..1：候选区域覆盖度打分，只用于展示，不代表 AI 置信度。
     pub confidence: f32,
+    /// 是否使用了「强遮挡」辅助候选（颜色 + 边缘），不是 AI 语义分割。
+    pub occluded: bool,
     pub notes: Vec<String>,
 }
 
@@ -249,40 +251,58 @@ pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetecti
     let mut confidence = 0.0f32;
     let mut mask = MaskBuffer::new(0, 0, width, height);
     let mut horizon_y = 0u32;
+    let mut occluded = false;
+    let primary_coverage = best.len() as f32 / (w * h) as f32;
+
+    // 强遮挡兜底：顶边种子连通域检测不到成片天空时（例如仰拍树冠、电线/建筑切碎天空），
+    // 退到「颜色 + 边缘」辅助候选，而不是直接放弃。仍是启发式，报告会明确标注。
+    if primary_coverage < 0.001 {
+        if let Some((fallback_mask, pixels)) =
+            detect_sky_occluded(image, &luma_plane, &low, width, height, cancel)?
+        {
+            mask = fallback_mask;
+            occluded = true;
+            horizon_y = horizon_of(&mask, width, height);
+            let coverage = pixels as f32 / (w * h) as f32;
+            confidence = ((coverage / 0.35).clamp(0.0, 1.0) * 0.6).min(0.6);
+            notes.push("主检测未找到连续天空（强遮挡场景）：改用颜色+边缘辅助候选，不是 AI 语义分割；细枝/电线可能被替换，请人工检查".into());
+            notes.push(format!(
+                "遮挡天空辅助候选 {} 像素（占画面 {:.1}%），地平线估计 y={}",
+                pixels,
+                coverage * 100.0,
+                horizon_y
+            ));
+            if coverage > 0.75 {
+                notes.push("辅助候选占比过高（可能包含浅色墙面/雾），请人工检查".into());
+            }
+            return Ok(SkyDetection {
+                mask,
+                horizon_y,
+                confidence,
+                occluded,
+                notes,
+            });
+        }
+    }
+
     if best.is_empty() {
         notes.push("未检测到天空候选区域（不是 AI 分割，仅为颜色梯度辅助）".into());
     } else {
         for &idx in &best {
             mask.set_local((idx % w as usize) as u32, (idx / w as usize) as u32, 1.0);
         }
-        let mut per_col: Vec<u32> = Vec::with_capacity(width as usize);
-        for x in 0..w {
-            let mut bottom = None;
-            for y in 0..h {
-                if mask.at(x as i32, y as i32) > 0.5 {
-                    bottom = Some(y as u32);
-                }
-            }
-            if let Some(b) = bottom {
-                per_col.push(b);
-            }
-        }
-        per_col.sort_unstable();
-        if !per_col.is_empty() {
-            horizon_y = per_col[per_col.len() / 2];
-        }
-        let coverage = best.len() as f32 / (w * h) as f32;
-        confidence = (coverage / 0.35).clamp(0.0, 1.0);
+        horizon_y = horizon_of(&mask, width, height);
+        confidence = (primary_coverage / 0.35).clamp(0.0, 1.0);
         notes.push(format!(
             "天空候选 {} 像素（占画面 {:.1}%），逐列地平线中位数 y={}（颜色梯度辅助，非 AI 语义分割）",
             best.len(),
-            coverage * 100.0,
+            primary_coverage * 100.0,
             horizon_y
         ));
-        if coverage < 0.05 {
+        if primary_coverage < 0.05 {
             notes.push("天空区域很小，替换效果可能不明显".into());
         }
-        if coverage > 0.75 {
+        if primary_coverage > 0.75 {
             notes.push("天空候选占比过高（可能把浅色墙面/雪地纳入了候选）".into());
         }
     }
@@ -291,8 +311,111 @@ pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetecti
         mask,
         horizon_y,
         confidence,
+        occluded,
         notes,
     })
+}
+
+/// 逐列「最下方蒙版像素」的中位数，作为地平线估计。
+fn horizon_of(mask: &MaskBuffer, width: u32, height: u32) -> u32 {
+    let mut per_col: Vec<u32> = Vec::with_capacity(width as usize);
+    for x in 0..width as i32 {
+        let mut bottom = None;
+        for y in 0..height as i32 {
+            if mask.at(x, y) > 0.5 {
+                bottom = Some(y as u32);
+            }
+        }
+        if let Some(value) = bottom {
+            per_col.push(value);
+        }
+    }
+    per_col.sort_unstable();
+    per_col.get(per_col.len() / 2).copied().unwrap_or(0)
+}
+
+/// 强遮挡天空辅助候选：上半幅内「浅色、低饱和、偏冷/中性、非局部高反差」的像素。
+///
+/// 专门处理仰拍树冠这类「天空被枝条切碎、顶边没有连续候选」的照片。它不判断
+/// 语义，也不是 matting：枝条本身被判成非天空而保留，天空只替换浅色区域；
+/// 枝条边缘会被 1px 膨胀吞掉以减少替换残影，仍可能在细枝处留下轻微痕迹，
+/// 调用方必须在 UI/报告里标注「非 AI、需人工检查」。
+fn detect_sky_occluded(
+    image: &Image16,
+    luma_plane: &[f32],
+    low: &[f32],
+    width: u32,
+    height: u32,
+    cancel: &CancelToken,
+) -> AppResult<Option<(MaskBuffer, usize)>> {
+    let w = width as usize;
+    let h = height as usize;
+    let mut candidate = vec![false; w * h];
+    for y in 0..h {
+        cancel.check()?;
+        for x in 0..w {
+            let idx = y * w + x;
+            let rgb = rgb_at(image, x as u32, y as u32);
+            let value = luma_plane[idx];
+            let max = rgb[0].max(rgb[1]).max(rgb[2]);
+            let min = rgb[0].min(rgb[1]).min(rgb[2]);
+            let saturation = if max > 1e-4 { (max - min) / max } else { 0.0 };
+            let texture = (value - low[idx]).abs();
+            let pale = value > 0.42 && saturation < 0.30;
+            let cool = rgb[2] + 0.02 >= rgb[0];
+            let not_leaf = texture < 0.10;
+            candidate[idx] = pale && cool && not_leaf;
+        }
+    }
+
+    // 逐行覆盖率（5 行滑动窗）：从顶边往下延伸，直到覆盖率明显下降为止。
+    // 仰拍树冠这类场景覆盖率一直很高，会把整幅天空都算进来；有地平线的场景会在
+    // 地面/建筑处快速下降，从而自然止住。
+    let mut row_coverage = vec![0f32; h];
+    for y in 0..h {
+        let mut hit = 0usize;
+        for x in 0..w {
+            if candidate[y * w + x] {
+                hit += 1;
+            }
+        }
+        row_coverage[y] = hit as f32 / w as f32;
+    }
+    // 允许枝条密集的「低覆盖带」穿过：取最后一个「窗口覆盖率 ≥ 0.15」的位置作为天空下边界。
+    // 仰拍树冠时覆盖带可能被粗枝打断，但不能因此停在半途（那会留下横向接缝）。
+    let window = 5usize;
+    let mut end_row = 0usize;
+    let mut y = 0usize;
+    while y + window <= h {
+        let mut sum = 0f32;
+        for row in y..y + window {
+            sum += row_coverage[row];
+        }
+        if sum / (window as f32) >= 0.15 {
+            end_row = y + window;
+        }
+        y += 1;
+    }
+    if (end_row as f32) < h as f32 * 0.35 {
+        return Ok(None);
+    }
+
+    let mut mask = MaskBuffer::new(0, 0, width, height);
+    let mut count = 0usize;
+    for y in 0..end_row {
+        for x in 0..w {
+            if candidate[y * w + x] {
+                mask.set_local(x as u32, y as u32, 1.0);
+                count += 1;
+            }
+        }
+    }
+    let coverage = count as f32 / (w * h) as f32;
+    if coverage < 0.03 {
+        return Ok(None);
+    }
+    // 枝条边缘往往亮度介于天空与枝条之间，膨胀 1px 让它们也进入替换范围，减少「亮边」。
+    Ok(Some((mask.dilate(1), count)))
 }
 
 /// 生成/渲染新天空：预设渐变或自定义图片（cover 缩放）。
@@ -407,7 +530,11 @@ pub fn apply_sky(
 
     let mut detection = detect_sky(image, cancel)?;
     let mut warnings = Vec::new();
-    warnings.push("当前为颜色梯度辅助选区，不是 AI 语义分割；复杂边缘（树枝/发丝）可能不完美".into());
+    if detection.occluded {
+        warnings.push("强遮挡天空：使用颜色+边缘辅助候选（不是 AI 语义分割）；细枝/电线可能被替换，请人工检查".into());
+    } else {
+        warnings.push("当前为颜色梯度辅助选区，不是 AI 语义分割；复杂边缘（树枝/发丝）可能不完美".into());
+    }
 
     let offset = (params.horizon_offset.clamp(-0.25, 0.25) * height as f32).round() as i32;
     if offset > 0 {
@@ -529,7 +656,7 @@ pub fn apply_sky(
 
     Ok(SkyReport {
         applied: true,
-        mode: "gradient",
+        mode: if detection.occluded { "occluded" } else { "gradient" },
         provider: Some("gradient"),
         preset: render_params.preset.id(),
         sky_pixels,

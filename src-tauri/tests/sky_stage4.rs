@@ -108,6 +108,73 @@ fn disabled_sky_is_identity() {
 }
 
 #[test]
+fn occluded_canopy_uses_color_edge_fallback_and_says_so() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = root.join("test-assets/ai-suite/sky_trees_01.jpg");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        eprintln!("跳过：缺少 {}（素材不入库）", path.display());
+        return;
+    };
+    if meta.len() > 12 * 1024 * 1024 {
+        eprintln!("跳过：素材过大（{} 字节）", meta.len());
+        return;
+    }
+    let bytes = std::fs::read(&path).expect("read");
+    let decoded = image::load_from_memory(&bytes).expect("decode");
+    let fitted = lumi_retouch_lib::image_engine::buffer::fit_within(&decoded.to_rgba16(), 1600);
+    let detection = detect_sky(&fitted, &CancelToken::default()).expect("detect_sky");
+    assert!(detection.occluded, "强遮挡场景应走辅助候选");
+    let coverage = detection.mask.coverage();
+    assert!(coverage > 0.05, "辅助候选应覆盖成片天空，coverage={coverage}");
+    assert!(coverage < 0.85, "不应把整张图当天空，coverage={coverage}");
+    assert!(detection.notes.iter().any(|note| note.contains("强遮挡")));
+
+    let mut image = fitted.clone();
+    let params = SkyParams {
+        enabled: true,
+        preset: SkyPresetKind::Sunset,
+        custom_image: None,
+        horizon_offset: 0.0,
+        feather_px: 2,
+        // 关掉环境光协调：它本来就会给非天空像素（含枝条）加一层低幅度色调，
+        // 这里要单独验证「枝条本身没有被当成天空替换」。
+        light_harmonize: 0.0,
+        strength: 80.0,
+    };
+    let report = apply_sky(&mut image, &params, None, &CancelToken::default()).expect("apply_sky");
+    eprintln!(
+        "occluded sky: coverage={:.3} horizon={} sky_pixels={} mode={}",
+        coverage, report.horizon_y, report.sky_pixels, report.mode
+    );
+    assert_eq!(report.mode, "occluded");
+    assert!(report.warnings.iter().any(|w| w.contains("强遮挡") && w.contains("不是 AI")));
+    // 枝条（暗部）不在候选内：最顶部中央的深色像素应基本保持原样。
+    let top = fitted.height() / 20;
+    let mut dark_kept = 0;
+    let mut dark_total = 0;
+    for x in 0..fitted.width() {
+        let original = fitted.get_pixel(x, top).0;
+        let luma = 0.299 * original[0] as f32 + 0.587 * original[1] as f32 + 0.114 * original[2] as f32;
+        if luma < 0.30 * 65535.0 {
+            dark_total += 1;
+            let after = image.get_pixel(x, top).0;
+            let delta = (after[0] as i32 - original[0] as i32).abs()
+                + (after[1] as i32 - original[1] as i32).abs()
+                + (after[2] as i32 - original[2] as i32).abs();
+            if delta < 3000 {
+                dark_kept += 1;
+            }
+        }
+    }
+    if dark_total > 20 {
+        assert!(
+            dark_kept as f32 / dark_total as f32 > 0.7,
+            "枝条/暗部应大部分保留：{dark_kept}/{dark_total}"
+        );
+    }
+}
+
+#[test]
 fn real_photos_run_detection_without_fabricating_ai() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let candidates = [

@@ -25,7 +25,7 @@
 | 3 | AI 去胡渣 | **Partial**（阶段 2） | 手动涂抹 + 皮肤邻域纹理补丁（`RepairPanel` → `InpaintingEngine::Patch`） | 胡渣自动检测与 bee 毛发级重建需要模型；当前不宣称 AI 自动去胡渣 |
 | 4 | AI 消除穿帮 | **Partial**（阶段 2） | 手动笔刷/点选 + Patch/Fill 真实修复，选区外逐像素保护（测试断言 max_outside_delta=0） | 自动物体检测 Blocked（模型许可/契约未解决） |
 | 5 | AI 补光 | **Partial**（阶段 3） | 四种模式（自然/戏剧/柔光/逆光）真实渲染，高光保护、逆光皮肤保护（`ai_engine/retouch/relight.rs`）；UI `BeautyPolishPanel` | 背景/肤色联动仍为启发式；无真实光照方向估计 |
-| 6 | 换天空 | **Partial**（阶段 4） | 真实参数 + 管线 + UI：`ai_engine/sky/mod.rs`（颜色梯度 + 连通性选区、五档程序化渐变 + 自定义素材、环境光协调、边缘羽化）、`SkyPanel.tsx`、`import_sky_image` 命令；无模型时 `mode="gradient"` 并在报告/UI 如实标注 | 天空语义分割模型（许可与下载均未解决，`SegTask::Sky` 仍 ModelUnavailable）；强遮挡天空会检测失败（实测裸枝照片 coverage≈0.0001，`test-assets/ai-suite/sky_trees_01.jpg`）；预设为程序化渐变而非实景素材 |
+| 6 | 换天空 | **Partial**（阶段 4） | 真实参数 + 管线 + UI：`ai_engine/sky/mod.rs`（颜色梯度 + 连通性选区、五档程序化渐变 + 自定义素材、环境光协调、边缘羽化）、`SkyPanel.tsx`、`import_sky_image` 命令；无模型时 `mode="gradient"` 并在报告/UI 如实标注 | 天空语义分割模型（许可与下载均未解决，`SegTask::Sky` 仍 ModelUnavailable）；强遮挡天空走「颜色+边缘辅助候选」兜底（`mode="occluded"`，裸枝实测 coverage 0.696，`sky_trees_01.jpg`），但仍非 AI、细枝残影与浅色误判未消除；预设为程序化渐变而非实景素材 |
 | 7 | 中性灰磨皮 | **Partial**（阶段 3，磨皮本体 Verified） | 新增 `neutral_gray` 参数与 `retouch/neutral_gray.rs`（低频匀化 + 高频保留），复用 Skin Engine V3 蒙版；UI 已接 | 仍基于低频均值的近似「中性灰」；无 dodge&burn 级局部减淡加深 |
 | 8 | 智能调色 | **Partial** | 阶段 5：`SmartColorPanel` 真实生效（影调 14 参数 + HSL 八通道）+ 统计式智能建议（`color_suggest.rs`，非语义 AI） | 非语义理解；仅作起点建议 |
 | 9 | 局部调色 | **Partial** | 阶段 5：五类选区（画笔/线性/径向/主体/背景）共用 `local_adjust/layers.rs` + 管线 0.92 阶段（`9a44dbc`） | 主体/背景依赖手动主体蒙版；无自动语义选区 |
