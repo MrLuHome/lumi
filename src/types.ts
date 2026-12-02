@@ -268,7 +268,22 @@ export interface RenderResult {
   localAdjust?: LocalAdjustLayerReport[];
   /** 阶段 E：统一质量报告（结构指标 + 视觉代理指标）。美肤未执行时为 null（未评估）。 */
   qc?: QcReport | null;
+  /** 阶段 E：输入→输出的结构性伪影扫描（接缝/块状/过度抹平）；中性参数时为 null。 */
+  artifacts?: ArtifactReport | null;
   warnings: string[];
+}
+
+/** 阶段 E：结构性伪影扫描。`basis` 恒为 `structuralOnly`，只做定量提示，不替代人工视觉验收。 */
+export interface ArtifactReport {
+  basis: string;
+  changedPixels: number;
+  changedRatio: number;
+  introducedEdgePixels: number;
+  maxIntroducedGradient: number;
+  blockinessRatio: number;
+  flattenedRatio: number;
+  warnings: string[];
+  elapsedMs: number;
 }
 
 import type { BodyShape, FaceShape, RepairFeatureKind } from "./state/params";

@@ -90,6 +90,10 @@ pub struct PipelineReport {
     /// `image_engine::qc`）。美肤未执行时为 `None`，表示"未评估"而非"质量好"。
     #[serde(default)]
     pub qc: Option<QcReport>,
+    /// 阶段 E：输入→输出的结构性伪影扫描（接缝/块状/过度抹平）。
+    /// `basis = structuralOnly`，只做定量提示，不替代人工视觉验收。
+    #[serde(default)]
+    pub artifacts: Option<crate::image_engine::artifact::ArtifactReport>,
 }
 
 /// 完整渲染管线：
@@ -513,6 +517,21 @@ pub fn render_with_report(
         }
         report.local_adjust = layer_reports;
         cancel.check()?;
+    }
+
+    // 阶段 E：结构性伪影扫描。对比「输入图 → 最终输出」，量化接缝/块状/过度抹平，
+    // 超阈值时写入用户可见警告；只做结构代理，不替代人工视觉验收。
+    progress.report(0.96, "伪影扫描");
+    match crate::image_engine::artifact::scan(image, &output, cancel) {
+        Ok(scan) => {
+            for warning in &scan.warnings {
+                report.warnings.push(warning.clone());
+            }
+            report.artifacts = Some(scan);
+        }
+        Err(error) => report
+            .warnings
+            .push(format!("伪影扫描未执行：{error}")),
     }
 
     progress.report(0.96, "编码");

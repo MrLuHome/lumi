@@ -142,6 +142,9 @@ pub struct RenderResult {
     /// 表示"只报告结构性度量、不产出视觉质量结论"；美肤未执行时为 `null`（未评估）。
     #[serde(default)]
     pub qc: Option<crate::image_engine::qc::QcReport>,
+    /// 阶段 E：输入→输出的结构性伪影扫描（接缝/块状/过度抹平）。
+    #[serde(default)]
+    pub artifacts: Option<crate::image_engine::artifact::ArtifactReport>,
     /// 用户可见警告（低置信度、自动降强度、无脸等）。
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -275,6 +278,7 @@ pub async fn render_preview(
             color_match: report.color_match,
             sky: report.sky,
             qc: report.qc,
+            artifacts: report.artifacts,
             warnings: report.warnings,
         });
         render_cache.put(key, result.clone());
@@ -420,6 +424,7 @@ mod tests {
             color_match: None,
             sky: None,
             qc: None,
+            artifacts: None,
             warnings: Vec::new(),
         })
     }

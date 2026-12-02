@@ -4,6 +4,7 @@
 //! （解码、16-bit 缓冲、调色阶段、编码、导出）对命令层透明。
 
 pub mod analysis;
+pub mod artifact;
 pub mod buffer;
 pub mod cancel;
 pub mod changeset;

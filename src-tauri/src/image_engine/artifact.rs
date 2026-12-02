@@ -1,0 +1,340 @@
+//! 统一伪影扫描：对比「输入图 → 输出图」，给出可复跑的结构指标。
+//!
+//! 任务书验收第 9 条要求「不出现明显接缝、色块、光晕和伪影」。这里不做主观判断，
+//! 只量化三类最容易出现的结构性问题，并在超过阈值时写入用户可见警告：
+//!
+//! 1. **接缝 / 硬边**：输入本来平滑、输出突然出现强梯度的像素（`introduced_edge_pixels`）；
+//! 2. **块状伪影**：8px 网格边界梯度显著高于块内梯度（`blockiness_ratio`）；
+//! 3. **过度抹平**：输入有纹理、输出纹理几乎消失的像素占比（`flattened_ratio`）。
+//!
+//! 口径说明（不冒充视觉质量）：
+//! - 只统计「被修改过的像素」（任一通道差异超过阈值），未修改区不参与；
+//! - 指标是结构代理，不能替代人眼判断，报告里必须同时给出「需人工放大检查」的提示；
+//! - 阈值按 1600px 预览标定，跨分辨率只做趋势参考。
+
+use crate::error::{AppError, AppResult};
+use crate::image_engine::buffer::Image16;
+use crate::image_engine::cancel::CancelToken;
+use serde::Serialize;
+
+/// 像素被视为「被修改」的最小通道差（0..1）。
+const CHANGED_CHANNEL_DIFF: f32 = 500.0 / 65535.0;
+/// 输入梯度低于此值视为「本来平滑」。
+const SMOOTH_BEFORE: f32 = 0.02;
+/// 输出梯度高于此值视为「出现了强边」。
+const EDGE_AFTER: f32 = 0.08;
+/// 输入梯度高于此值视为「有纹理」。
+const TEXTURED_BEFORE: f32 = 0.05;
+/// 输出梯度低于此值视为「纹理被抹平」。
+const FLAT_AFTER: f32 = 0.02;
+
+/// 伪影扫描结果。`basis` 固定为 `structuralOnly`，明确这不是视觉质量结论。
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactReport {
+    /// 是否为结构代理指标（恒为 `structuralOnly`）。
+    pub basis: String,
+    /// 被修改的像素数量与占全图比例。
+    pub changed_pixels: u64,
+    pub changed_ratio: f32,
+    /// 输入平滑、输出出现强梯度的像素（疑似接缝/硬边），以及其中最大新增梯度。
+    pub introduced_edge_pixels: u64,
+    pub max_introduced_gradient: f32,
+    /// 8px 块边界与块内平均梯度之比；1.0 表示无块状差异。
+    pub blockiness_ratio: f32,
+    /// 输入有纹理、输出几乎变平的像素占「有纹理且被修改」的比例。
+    pub flattened_ratio: f32,
+    /// 结构化警告（超出阈值时给出，UI 直接展示）。
+    pub warnings: Vec<String>,
+    pub elapsed_ms: u128,
+}
+
+impl ArtifactReport {
+    /// 是否没有任何结构化警告。
+    pub fn is_clean(&self) -> bool {
+        self.warnings.is_empty()
+    }
+}
+
+/// 扫描一次「输入 → 输出」的结构性伪影。
+///
+/// 两张图必须尺寸一致；没有像素被修改时返回全零指标（不需要警告）。
+pub fn scan(before: &Image16, after: &Image16, cancel: &CancelToken) -> AppResult<ArtifactReport> {
+    if before.dimensions() != after.dimensions() {
+        return Err(AppError::InvalidInput(
+            "伪影扫描要求输入与输出尺寸一致".into(),
+        ));
+    }
+    let (width, height) = before.dimensions();
+    let mut report = ArtifactReport {
+        basis: "structuralOnly".into(),
+        ..ArtifactReport::default()
+    };
+    if width < 3 || height < 3 {
+        return Ok(report);
+    }
+    let started = std::time::Instant::now();
+    let w = width as usize;
+    let h = height as usize;
+    let before_raw = before.as_raw();
+    let after_raw = after.as_raw();
+
+    let luma_of = |raw: &[u16], index: usize| -> f32 {
+        let r = raw[index * 4] as f32;
+        let g = raw[index * 4 + 1] as f32;
+        let b = raw[index * 4 + 2] as f32;
+        (r * 0.299 + g * 0.587 + b * 0.114) / 65535.0
+    };
+
+    let mut luma_before = vec![0f32; w * h];
+    let mut luma_after = vec![0f32; w * h];
+    for y in 0..h {
+        cancel.check()?;
+        for x in 0..w {
+            let index = y * w + x;
+            luma_before[index] = luma_of(before_raw, index);
+            luma_after[index] = luma_of(after_raw, index);
+        }
+    }
+
+    // 梯度取四邻域单侧差分的最大值：硬边在边界像素上等于真实跳变幅度，
+    // 不会被中心差分除以 2 稀释。
+    let grad = |plane: &[f32], x: usize, y: usize| -> f32 {
+        let index = y * w + x;
+        let mut g = 0f32;
+        if x > 0 {
+            g = g.max((plane[index] - plane[index - 1]).abs());
+        }
+        if x + 1 < w {
+            g = g.max((plane[index + 1] - plane[index]).abs());
+        }
+        if y > 0 {
+            g = g.max((plane[index] - plane[index - w]).abs());
+        }
+        if y + 1 < h {
+            g = g.max((plane[index + w] - plane[index]).abs());
+        }
+        g
+    };
+
+    let mut total_changed = 0u64;
+    let mut introduced = 0u64;
+    let mut max_introduced = 0f32;
+    let mut textured_changed = 0u64;
+    let mut flattened = 0u64;
+    let mut block_sum = 0f64;
+    let mut block_count = 0u64;
+    let mut inner_sum = 0f64;
+    let mut inner_count = 0u64;
+
+    for y in 0..h {
+        cancel.check()?;
+        for x in 0..w {
+            let index = y * w + x;
+            let mut changed = false;
+            for channel in 0..3 {
+                let delta = (after_raw[index * 4 + channel] as f32
+                    - before_raw[index * 4 + channel] as f32)
+                    .abs()
+                    / 65535.0;
+                if delta > CHANGED_CHANNEL_DIFF {
+                    changed = true;
+                    break;
+                }
+            }
+            if !changed {
+                continue;
+            }
+            total_changed += 1;
+            let g_before = grad(&luma_before, x, y);
+            let g_after = grad(&luma_after, x, y);
+            if g_before < SMOOTH_BEFORE && g_after > EDGE_AFTER {
+                introduced += 1;
+                max_introduced = max_introduced.max(g_after - g_before);
+            }
+            if g_before > TEXTURED_BEFORE {
+                textured_changed += 1;
+                if g_after < FLAT_AFTER && g_after < g_before * 0.35 {
+                    flattened += 1;
+                }
+            }
+            // 块状伪影：只看水平相邻像素的亮度差，按 8px 网格分「边界 / 块内」。
+            if x > 0 {
+                let previous = luma_after[index - 1];
+                let current = luma_after[index];
+                let diff = (current - previous).abs() as f64;
+                if x % 8 == 0 {
+                    block_sum += diff;
+                    block_count += 1;
+                } else {
+                    inner_sum += diff;
+                    inner_count += 1;
+                }
+            }
+        }
+    }
+
+    let total_pixels = (w * h) as u64;
+    report.changed_pixels = total_changed;
+    report.changed_ratio = total_changed as f32 / total_pixels as f32;
+    report.introduced_edge_pixels = introduced;
+    report.max_introduced_gradient = max_introduced;
+    let block_mean = if block_count > 0 {
+        block_sum / block_count as f64
+    } else {
+        0.0
+    };
+    let inner_mean = if inner_count > 0 {
+        inner_sum / inner_count as f64
+    } else {
+        0.0
+    };
+    report.blockiness_ratio = if inner_mean > 1e-6 {
+        (block_mean / inner_mean) as f32
+    } else {
+        1.0
+    };
+    report.flattened_ratio = if textured_changed > 0 {
+        flattened as f32 / textured_changed as f32
+    } else {
+        0.0
+    };
+
+    // 阈值刻意保守：只提示「值得人工放大检查」的情况，不把正常平滑当缺陷。
+    if report.introduced_edge_pixels >= 64 && report.max_introduced_gradient >= 0.15 {
+        report.warnings.push(format!(
+            "检测到 {} 个疑似接缝/硬边像素（最大新增梯度 {:.2}），请放大检查边缘",
+            report.introduced_edge_pixels, report.max_introduced_gradient
+        ));
+    }
+    if report.blockiness_ratio >= 1.35 && report.changed_pixels >= 4096 {
+        report.warnings.push(format!(
+            "检测到 8px 块状伪影倾向（块边界/块内梯度比 {:.2}），请放大检查平滑区域",
+            report.blockiness_ratio
+        ));
+    }
+    if report.flattened_ratio >= 0.55 && textured_changed >= 2000 {
+        report.warnings.push(format!(
+            "变更区纹理被明显抹平（{:.0}% 的纹理像素几乎丢失），请确认是否符合预期",
+            report.flattened_ratio * 100.0
+        ));
+    }
+    report.elapsed_ms = started.elapsed().as_millis();
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    fn solid(width: u32, height: u32, value: [u16; 3]) -> Image16 {
+        let mut image = Image16::new(width, height);
+        for pixel in image.pixels_mut() {
+            *pixel = Rgba([value[0], value[1], value[2], u16::MAX]);
+        }
+        image
+    }
+
+    fn blur3(a: &Image16) -> Image16 {
+        let (w, h) = a.dimensions();
+        let mut out = a.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let mut sums = [0f32; 3];
+                let mut n = 0f32;
+                for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                    for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                        let p = a.get_pixel(xx, yy).0;
+                        for c in 0..3 {
+                            sums[c] += p[c] as f32;
+                        }
+                        n += 1.0;
+                    }
+                }
+                out.put_pixel(
+                    x,
+                    y,
+                    Rgba([
+                        (sums[0] / n) as u16,
+                        (sums[1] / n) as u16,
+                        (sums[2] / n) as u16,
+                        u16::MAX,
+                    ]),
+                );
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn clean_blur_has_no_seam_or_blocking_warnings() {
+        // 低幅噪声 → 3×3 模糊：属于正常平滑，不应报接缝/块状伪影/过度抹平。
+        let mut before = Image16::new(64, 64);
+        for y in 0..64u32 {
+            for x in 0..64u32 {
+                let value = if (x * 7 + y * 13) % 5 == 0 { 40800u16 } else { 39200u16 };
+                before.put_pixel(x, y, Rgba([value, value, value, u16::MAX]));
+            }
+        }
+        let after = blur3(&before);
+        let report = scan(&before, &after, &CancelToken::default()).expect("scan");
+        assert!(report.changed_pixels > 0, "噪声被平滑应算作修改");
+        assert_eq!(report.introduced_edge_pixels, 0, "正常平滑不应引入硬边");
+        assert!(report.blockiness_ratio < 1.35);
+        assert!(report.is_clean(), "警告：{:?}", report.warnings);
+    }
+
+    #[test]
+    fn hard_pasted_edge_is_flagged_as_seam() {
+        let before = solid(96, 96, [30000, 30000, 30000]);
+        let mut after = before.clone();
+        for y in 0..96u32 {
+            for x in 48..96u32 {
+                after.put_pixel(x, y, Rgba([60000, 60000, 60000, u16::MAX]));
+            }
+        }
+        let report = scan(&before, &after, &CancelToken::default()).expect("scan");
+        assert!(report.introduced_edge_pixels >= 64, "应检出硬边像素");
+        assert!(report.max_introduced_gradient > 0.2);
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("接缝")));
+    }
+
+    #[test]
+    fn over_flattened_texture_is_flagged() {
+        let mut before = Image16::new(128, 96);
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for y in 0..96u32 {
+            for x in 0..128u32 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let v = (30000 + (seed % 18000) as u16).max(24000).min(52000);
+                before.put_pixel(x, y, Rgba([v, v, v, u16::MAX]));
+            }
+        }
+        let after = solid(128, 96, [39000, 39000, 39000]);
+        let report = scan(&before, &after, &CancelToken::default()).expect("scan");
+        assert!(
+            report.flattened_ratio > 0.9,
+            "全部纹理被抹平，flattened_ratio={}",
+            report.flattened_ratio
+        );
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("抹平")));
+    }
+
+    #[test]
+    fn identical_images_report_nothing() {
+        let image = solid(32, 32, [40000, 41000, 42000]);
+        let report = scan(&image, &image, &CancelToken::default()).expect("scan");
+        assert_eq!(report.changed_pixels, 0);
+        assert!(report.is_clean());
+        assert_eq!(report.basis, "structuralOnly");
+    }
+}
