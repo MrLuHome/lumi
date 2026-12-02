@@ -141,6 +141,14 @@ cd .. && pnpm exec tsc --noEmit && npx vitest run
 | 5 真实照片前后对比 | 有（见 §4），但非真人验收 |
 | 6 处理范围准确 | 局部/修复/天空均有「选区外逐像素不变」测试 |
 | 7 撤销重做 | 参数复制/粘贴、批量同步均走统一撤销栈 |
+
+### 3.3 历史记录面板（回合 19 补）
+
+- 入口：左侧「批量处理 → 历史记录」（`src/components/slim/SlimRail.tsx`）。
+- 内容：撤销/重做按钮、`N 步可回退 · M 步可重做`、当前状态行、按时间倒序的参数快照步骤列表（`HH:MM:SS`）。
+- 跳转：点击任意一步回到该步参数状态；`history.jumpHistory` 把「被跳过的步骤 + 当前状态」按顺序放入 future，因此跳回后仍可逐步重做（语义与连续撤销一致，不丢历史）。
+- 测试：`src/state/history.test.ts` 3 个跳转语义用例、`src/state/editorStore.test.ts` 3 个 store 跳转用例、`src/components/slim/render.test.ts` 渲染冒烟；`npx vitest run` 220 passed/1 skipped。
+- 限制：仍是前端快照历史（不含 RAW 解码/导出/批量操作）；后端 History 栈尚未接 IPC。
 | 8 预览与导出一致 | 同管线 + `render_consistency` 断言 |
 | 9 无明显接缝/色块/光晕 | 修复/天空/局部有边界断言；磨皮有 halo/接缝测试 |
 | 10 Apple Silicon 本地运行 | 是（CPU 推理，无云端） |
