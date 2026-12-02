@@ -68,7 +68,11 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
   }, [renderStatus, renderProgress]);
 
   const skyWarnings = renderWarnings.filter(
-    (warning) => warning.includes("天空") || warning.includes("自定义") || warning.includes("AI"),
+    (warning) =>
+      warning.includes("天空") ||
+      warning.includes("自定义") ||
+      warning.includes("AI") ||
+      warning.includes("边缘"),
   );
 
   const choosePreset = (preset: SkyPresetKind) => {

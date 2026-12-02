@@ -181,6 +181,8 @@ export interface SkyReport {
   skyPixels: number;
   horizonY: number;
   edgeFeatherPx: number;
+  /** 边缘风险 0..1：半透明过渡像素落在深色结构上的比例（越高越可能光晕）。 */
+  edgeRisk: number;
   harmonized: boolean;
   customImageUsed: boolean;
   warnings: string[];

@@ -100,6 +100,10 @@ pub struct SkyReport {
     pub sky_pixels: usize,
     pub horizon_y: u32,
     pub edge_feather_px: u32,
+    /// 边缘风险 0..1：半透明过渡像素落在深色结构（树枝/发丝/建筑边缘）上的比例。
+    /// 数值越高越可能出现浅色光晕，报告里据此提示人工放大检查。
+    #[serde(default)]
+    pub edge_risk: f32,
     pub harmonized: bool,
     pub custom_image_used: bool,
     pub warnings: Vec<String>,
@@ -116,6 +120,7 @@ impl SkyReport {
             sky_pixels: 0,
             horizon_y: 0,
             edge_feather_px: 0,
+            edge_risk: 0.0,
             harmonized: false,
             custom_image_used: false,
             warnings: Vec::new(),
@@ -599,6 +604,9 @@ pub fn apply_sky(
         ambience[2] - ambience_luma,
     ];
 
+    // 边缘局部检查：统计「半透明过渡像素落在深色结构上」的比例，作为光晕风险提示。
+    let mut edge_band_pixels = 0u64;
+    let mut edge_risky_pixels = 0u64;
     for y in 0..height {
         cancel.check()?;
         for x in 0..width {
@@ -607,9 +615,20 @@ pub fn apply_sky(
                 continue;
             }
             let original = rgb_at(image, x, y);
+            if alpha > 0.05 && alpha < 0.95 {
+                edge_band_pixels += 1;
+            }
             let sky = sky_plane[y as usize * width as usize + x as usize];
             let like = original_sky_likeness(original);
-            let weight = alpha * strength * (0.55 + 0.45 * like);
+            let base_weight = alpha * strength * (0.55 + 0.45 * like);
+            // 深色结构保护（树枝/发丝/建筑边缘）：羽化带里若原像素明显偏暗，
+            // 说明它属于前景轮廓而不是天空，禁止被天空色提亮，避免浅色光晕。
+            let original_luma = luma(original);
+            let dark_protect = 1.0 - smoothstep(0.06, 0.28, original_luma);
+            let weight = base_weight * (1.0 - dark_protect);
+            if alpha > 0.05 && alpha < 0.95 && original_luma < 0.28 && base_weight > 0.05 {
+                edge_risky_pixels += 1;
+            }
             let pixel = image.get_pixel_mut(x, y);
             for c in 0..3 {
                 let value = original[c] + (sky[c] - original[c]) * weight;
@@ -617,6 +636,11 @@ pub fn apply_sky(
             }
         }
     }
+    let edge_risk = if edge_band_pixels == 0 {
+        0.0
+    } else {
+        (edge_risky_pixels as f32 / edge_band_pixels as f32).clamp(0.0, 1.0)
+    };
 
     let mut harmonized = false;
     if harmonize > 0.0 && ambience_n > 0.0 {
@@ -653,6 +677,12 @@ pub fn apply_sky(
         notes.push("自定义素材不可用，回退到预设渐变".into());
     }
     notes.push("预设天空为程序化渐变（非真实天空照片），UI 需如实标注".into());
+    if edge_risk > 0.20 {
+        warnings.push(format!(
+            "边缘风险：{:.0}% 的半透明过渡像素落在深色结构上（树枝/发丝/建筑边缘），可能出现浅色光晕，请放大检查",
+            edge_risk * 100.0
+        ));
+    }
 
     Ok(SkyReport {
         applied: true,
@@ -662,6 +692,7 @@ pub fn apply_sky(
         sky_pixels,
         horizon_y: detection.horizon_y,
         edge_feather_px: feather,
+        edge_risk,
         harmonized,
         custom_image_used: custom_used,
         warnings,
@@ -746,6 +777,48 @@ mod tests {
         assert!(!report.custom_image_used);
         assert!(report.warnings.iter().any(|w| w.contains("回退")));
         assert!(report.notes.iter().any(|n| n.contains("程序化渐变")));
+    }
+
+    #[test]
+    fn dark_twig_edges_are_protected_and_risk_is_reported() {
+        let mut image = Image16::new(96, 64);
+        for y in 0..64u32 {
+            for x in 0..96u32 {
+                // 全天空 + 一根深色细枝（模拟树枝/电线轮廓）。
+                let twig = x >= 46 && x <= 49 && y < 52;
+                let pixel = if twig {
+                    image::Rgba([3000, 3000, 3200, 65535])
+                } else {
+                    image::Rgba([22000, 36000, 54000, 65535])
+                };
+                image.put_pixel(x, y, pixel);
+            }
+        }
+        let before = image.clone();
+        let report = apply_sky(
+            &mut image,
+            &SkyParams {
+                enabled: true,
+                preset: SkyPresetKind::Sunset,
+                feather_px: 4,
+                strength: 100.0,
+                ..SkyParams::default()
+            },
+            None,
+            &CancelToken::default(),
+        )
+        .expect("apply sky");
+        assert!(report.applied);
+        // 深色细枝必须基本保持原样（不允许被天空色提亮）。
+        let twig_before = before.get_pixel(48, 10).0;
+        let twig_after = image.get_pixel(48, 10).0;
+        for c in 0..3 {
+            let delta = (twig_after[c] as f32 - twig_before[c] as f32).abs() / 65535.0;
+            assert!(delta < 0.06, "通道 {c} 细枝被提亮过多：{delta}");
+        }
+        // 风险指标必须落在 [0,1] 且在此类硬边缘场景下大于 0。
+        assert!((0.0..=1.0).contains(&report.edge_risk));
+        assert!(report.edge_risk > 0.0, "硬边缘场景应报告边缘风险");
     }
 
     #[test]

@@ -143,9 +143,10 @@ fn occluded_canopy_uses_color_edge_fallback_and_says_so() {
     };
     let report = apply_sky(&mut image, &params, None, &CancelToken::default()).expect("apply_sky");
     eprintln!(
-        "occluded sky: coverage={:.3} horizon={} sky_pixels={} mode={}",
-        coverage, report.horizon_y, report.sky_pixels, report.mode
+        "occluded sky: coverage={:.3} horizon={} sky_pixels={} mode={} edge_risk={:.3}",
+        coverage, report.horizon_y, report.sky_pixels, report.mode, report.edge_risk
     );
+    assert!((0.0..=1.0).contains(&report.edge_risk));
     assert_eq!(report.mode, "occluded");
     assert!(report.warnings.iter().any(|w| w.contains("强遮挡") && w.contains("不是 AI")));
     // 枝条（暗部）不在候选内：最顶部中央的深色像素应基本保持原样。
@@ -171,6 +172,36 @@ fn occluded_canopy_uses_color_edge_fallback_and_says_so() {
             dark_kept as f32 / dark_total as f32 > 0.7,
             "枝条/暗部应大部分保留：{dark_kept}/{dark_total}"
         );
+    }
+    // 局部检查（树枝边缘）：天空区内原图暗部像素（枝条）平均亮度不得被明显提亮，
+    // 否则会出现浅色光晕——这是「树枝边缘必须局部检查」的可量化部分。
+    let mut dark_luma_before = 0f64;
+    let mut dark_luma_after = 0f64;
+    let mut dark_n = 0u64;
+    for y in 0..fitted.height() {
+        for x in 0..fitted.width() {
+            let alpha = detection.mask.at(x as i32, y as i32);
+            if alpha <= 0.05 {
+                continue;
+            }
+            let original = fitted.get_pixel(x, y).0;
+            let luma = 0.299 * original[0] as f32 + 0.587 * original[1] as f32 + 0.114 * original[2] as f32;
+            if luma < 0.25 * 65535.0 {
+                dark_n += 1;
+                dark_luma_before += luma as f64;
+                let after = image.get_pixel(x, y).0;
+                dark_luma_after += (0.299 * after[0] as f32
+                    + 0.587 * after[1] as f32
+                    + 0.114 * after[2] as f32) as f64;
+            }
+        }
+    }
+    if dark_n > 100 {
+        let before_mean = dark_luma_before / dark_n as f64;
+        let after_mean = dark_luma_after / dark_n as f64;
+        let lift = (after_mean - before_mean) / 65535.0;
+        eprintln!("sky-region dark structure: n={dark_n} mean lift={lift:.4}");
+        assert!(lift < 0.055, "天空区内深色结构被提亮过多（光晕风险）：{lift}");
     }
 }
 
