@@ -398,7 +398,7 @@ pub async fn export_image(
         // 计时从真正开始渲染算起：文件对话框里用户停留的时间不算导出耗时。
         let started = Instant::now();
         emit_progress(&app, request_id, "全尺寸渲染", 0.05);
-        let rendered = pipeline::render_with_progress(
+        let (rendered, pipeline_report) = pipeline::render_with_report(
             &working,
             &params,
             &faces,
@@ -410,10 +410,17 @@ pub async fn export_image(
         cancel.check()?;
         // 导出是最终产物：在预览等效分辨率上再扫一次结构伪影，
         // 让导出阶段的接缝/块状/抹平风险与预览使用同一口径并可见。
-        let artifacts = crate::image_engine::artifact::scan_scaled(
+        // 与管线同一口径：把几何位移上限带进来，避免瘦脸/瘦身的轮廓平移被报成接缝。
+        let displacement_hint = pipeline::displacement_hint_px(
+            &pipeline_report,
+            working.width(),
+            working.height(),
+        );
+        let artifacts = crate::image_engine::artifact::scan_scaled_with_displacement(
             &working,
             &rendered,
             crate::image_engine::render_target::DEFAULT_PREVIEW_EDGE,
+            displacement_hint,
             &cancel,
         )
         .ok();

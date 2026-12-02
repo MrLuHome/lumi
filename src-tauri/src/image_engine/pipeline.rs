@@ -548,7 +548,16 @@ pub fn render_with_report(
     // 阶段 E：结构性伪影扫描。对比「输入图 → 最终输出」，量化接缝/块状/过度抹平，
     // 超阈值时写入用户可见警告；只做结构代理，不替代人工视觉验收。
     progress.report(0.96, "伪影扫描");
-    match crate::image_engine::artifact::scan_for_pipeline(image, &output, cancel) {
+    // 瘦脸/瘦身是几何形变，会把已有轮廓整体平移。用报告里的最大位移比换算出
+    // 位移提示，交给伪影扫描排除「位移造成的假接缝」；非几何渲染位移为 0，
+    // 检出强度与之前完全一致。
+    let displacement_hint = displacement_hint_px(&report, image.width(), image.height());
+    match crate::image_engine::artifact::scan_for_pipeline_with_displacement(
+        image,
+        &output,
+        displacement_hint,
+        cancel,
+    ) {
         Ok(scan) => {
             for warning in &scan.warnings {
                 report.warnings.push(warning.clone());
@@ -562,6 +571,21 @@ pub fn render_with_report(
 
     progress.report(0.96, "编码");
     Ok((output, report))
+}
+
+/// 将塑形报告里的最大位移比换算成像素位移提示（取脸宽参考边 `min(w,h)`）。
+///
+/// 只作为伪影扫描的「附近已有边缘」搜索半径，不参与任何像素计算；没有塑形时返回 0。
+pub fn displacement_hint_px(report: &PipelineReport, width: u32, height: u32) -> u32 {
+    let reference = width.min(height) as f32;
+    let mut ratio = 0f32;
+    for face in &report.reshape {
+        ratio = ratio.max(face.max_displacement_ratio);
+    }
+    for body in &report.body {
+        ratio = ratio.max(body.displacement_max_ratio);
+    }
+    (ratio * reference).round().clamp(0.0, 32.0) as u32
 }
 
 fn apply_beauty(

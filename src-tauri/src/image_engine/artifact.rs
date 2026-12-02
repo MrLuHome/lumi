@@ -75,11 +75,23 @@ pub fn scan_for_pipeline(
     after: &Image16,
     cancel: &CancelToken,
 ) -> AppResult<ArtifactReport> {
+    scan_for_pipeline_with_displacement(before, after, 0, cancel)
+}
+
+/// 同 [`scan_for_pipeline`]，但声明几何位移上限（像素，按原图口径）。
+///
+/// 管线在瘦脸/瘦身后用报告里的最大位移比换算后传入，避免把轮廓平移误报成接缝。
+pub fn scan_for_pipeline_with_displacement(
+    before: &Image16,
+    after: &Image16,
+    displacement_px: u32,
+    cancel: &CancelToken,
+) -> AppResult<ArtifactReport> {
     let long_edge = before.width().max(before.height());
     if long_edge >= CANONICAL_EDGE {
-        return scan_scaled(before, after, CANONICAL_EDGE, cancel);
+        return scan_scaled_with_displacement(before, after, CANONICAL_EDGE, displacement_px, cancel);
     }
-    let mut report = scan(before, after, cancel)?;
+    let mut report = scan_with_displacement(before, after, displacement_px, cancel)?;
     report.basis = format!("structuralOnly@{long_edge}");
     report.warnings.clear();
     Ok(report)
@@ -97,6 +109,19 @@ pub fn scan_scaled(
     max_edge: u32,
     cancel: &CancelToken,
 ) -> AppResult<ArtifactReport> {
+    scan_scaled_with_displacement(before, after, max_edge, 0, cancel)
+}
+
+/// 同 [`scan_scaled`]，但声明几何位移上限（像素，按原图口径）。
+///
+/// 缩放扫描时按缩放比同步缩小位移提示，保证 40MP 导出与 1600px 预览口径一致。
+pub fn scan_scaled_with_displacement(
+    before: &Image16,
+    after: &Image16,
+    max_edge: u32,
+    displacement_px: u32,
+    cancel: &CancelToken,
+) -> AppResult<ArtifactReport> {
     if before.dimensions() != after.dimensions() {
         return Err(AppError::InvalidInput(
             "伪影扫描要求输入与输出尺寸一致".into(),
@@ -105,14 +130,15 @@ pub fn scan_scaled(
     let (width, height) = before.dimensions();
     let longest = width.max(height);
     if max_edge == 0 || longest <= max_edge {
-        return scan(before, after, cancel);
+        return scan_with_displacement(before, after, displacement_px, cancel);
     }
     let scale = max_edge as f32 / longest as f32;
     let target_w = ((width as f32 * scale).round() as u32).max(1);
     let target_h = ((height as f32 * scale).round() as u32).max(1);
     let before_small = crate::image_engine::buffer::resize(before, target_w, target_h);
     let after_small = crate::image_engine::buffer::resize(after, target_w, target_h);
-    let mut report = scan(&before_small, &after_small, cancel)?;
+    let scaled_hint = ((displacement_px as f32) * scale).round() as u32;
+    let mut report = scan_with_displacement(&before_small, &after_small, scaled_hint, cancel)?;
     report.basis = format!("structuralOnly@{max_edge}");
     Ok(report)
 }
@@ -121,6 +147,22 @@ pub fn scan_scaled(
 ///
 /// 两张图必须尺寸一致；没有像素被修改时返回全零指标（不需要警告）。
 pub fn scan(before: &Image16, after: &Image16, cancel: &CancelToken) -> AppResult<ArtifactReport> {
+    scan_with_displacement(before, after, 0, cancel)
+}
+
+/// 与 [`scan`] 相同，但允许调用方声明「这是几何形变造成的位移上限」。
+///
+/// `displacement_px` 是本次渲染中瘦脸/瘦身等几何阶段可能产生的最大像素位移：
+/// 这些形状变化会把已有边缘整体平移，输出上的「新硬边」在原图里只能在对侧
+/// `displacement_px` 范围内找到来源。把搜索半径从默认 6px 扩到该值，可以避免
+/// 把位移当成拼接接缝；真正的拼接（周围原本均匀、附近没有既有强边）仍会被
+/// 检出。传 0 即退化为 [`scan`]。
+pub fn scan_with_displacement(
+    before: &Image16,
+    after: &Image16,
+    displacement_px: u32,
+    cancel: &CancelToken,
+) -> AppResult<ArtifactReport> {
     if before.dimensions() != after.dimensions() {
         return Err(AppError::InvalidInput(
             "伪影扫描要求输入与输出尺寸一致".into(),
@@ -186,12 +228,15 @@ pub fn scan(before: &Image16, after: &Image16, cancel: &CancelToken) -> AppResul
             grad_before[y * w + x] = grad(&luma_before, x, y);
         }
     }
+    // 位移提示上限 32px：再大的形变已经会被质量门拦截，没必要无限放大搜索范围
+    // （半径越大，真实接缝越容易被「附近本来就有边」解释掉）。
+    let displaced_radius = DISPLACED_EDGE_RADIUS.max((displacement_px as usize).min(32));
     let max_gradient_near = |x: usize, y: usize| -> f32 {
         let mut peak = 0f32;
-        let y0 = y.saturating_sub(DISPLACED_EDGE_RADIUS);
-        let y1 = (y + DISPLACED_EDGE_RADIUS).min(h - 1);
-        let x0 = x.saturating_sub(DISPLACED_EDGE_RADIUS);
-        let x1 = (x + DISPLACED_EDGE_RADIUS).min(w - 1);
+        let y0 = y.saturating_sub(displaced_radius);
+        let y1 = (y + displaced_radius).min(h - 1);
+        let x0 = x.saturating_sub(displaced_radius);
+        let x1 = (x + displaced_radius).min(w - 1);
         for ny in y0..=y1 {
             for nx in x0..=x1 {
                 peak = peak.max(grad_before[ny * w + nx]);
@@ -392,6 +437,55 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("接缝")));
+    }
+
+    #[test]
+    fn displaced_existing_edge_is_explained_by_hint_but_fresh_paste_is_not() {
+        // 原图在 x=100 有一条强边；形变把这条边平移到了 x=112。
+        let mut before = solid(160, 64, [26000, 26000, 26000]);
+        for y in 0..64u32 {
+            for x in 100..160u32 {
+                before.put_pixel(x, y, Rgba([54000, 54000, 54000, u16::MAX]));
+            }
+        }
+        let mut moved = before.clone();
+        for y in 0..64u32 {
+            for x in 112..160u32 {
+                moved.put_pixel(x, y, Rgba([54000, 54000, 54000, u16::MAX]));
+            }
+            for x in 100..112u32 {
+                moved.put_pixel(x, y, Rgba([26000, 26000, 26000, u16::MAX]));
+            }
+        }
+        let strict = scan(&before, &moved, &CancelToken::default()).expect("scan");
+        assert!(
+            strict.introduced_edge_pixels >= 40,
+            "严格扫描应把位移边当成新硬边，实际 {}",
+            strict.introduced_edge_pixels
+        );
+        let hinted =
+            scan_with_displacement(&before, &moved, 16, &CancelToken::default()).expect("scan");
+        assert_eq!(
+            hinted.introduced_edge_pixels, 0,
+            "16px 位移提示内应判为已有边缘被平移"
+        );
+        assert!(hinted.displaced_edge_pixels >= 40, "应记为位移边缘");
+        assert!(hinted.is_clean(), "警告：{:?}", hinted.warnings);
+
+        // 同一张图上「凭空拼进来」的硬块（离已有边缘 > 16px）仍必须被检出。
+        let mut pasted = before.clone();
+        for y in 8..24u32 {
+            for x in 144..152u32 {
+                pasted.put_pixel(x, y, Rgba([60000, 60000, 60000, u16::MAX]));
+            }
+        }
+        let hinted_paste =
+            scan_with_displacement(&before, &pasted, 16, &CancelToken::default()).expect("scan");
+        assert!(
+            hinted_paste.introduced_edge_pixels >= 16,
+            "远离已有边缘的拼贴仍应检出，实际 {}",
+            hinted_paste.introduced_edge_pixels
+        );
     }
 
     #[test]

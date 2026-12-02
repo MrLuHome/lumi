@@ -316,7 +316,18 @@ fn three_tiers_reshape_real_faces_feature_safe_and_free_of_artifacts() {
             }
             eprintln!("[stage3] {name}/{tier}: 脸框外可验证角落 {outside_checked} 个");
 
-            let artifacts = artifact::scan(&image, &after, &CancelToken::default()).expect("伪影扫描");
+            let displacement_hint = lumi_retouch_lib::image_engine::pipeline::displacement_hint_px(
+            &report,
+            image.width(),
+            image.height(),
+        );
+        let artifacts = artifact::scan_with_displacement(
+            &image,
+            &after,
+            displacement_hint,
+            &CancelToken::default(),
+        )
+        .expect("伪影扫描");
             eprintln!(
                 "[stage3] {name}/{tier}: 伪影 introduced={} displaced={} maxGrad={:.3} blockiness={:.3}",
                 artifacts.introduced_edge_pixels,
@@ -422,6 +433,17 @@ fn side_face_reshape_degrades_honestly_instead_of_distorting() {
         "侧脸位移比超限：{}",
         reshape_report.max_displacement_ratio
     );
-    let artifacts = artifact::scan(&image, &after, &CancelToken::default()).expect("伪影扫描");
+    let displacement_hint = lumi_retouch_lib::image_engine::pipeline::displacement_hint_px(
+            &report,
+            image.width(),
+            image.height(),
+        );
+        let artifacts = artifact::scan_with_displacement(
+            &image,
+            &after,
+            displacement_hint,
+            &CancelToken::default(),
+        )
+        .expect("伪影扫描");
     assert!(artifacts.warnings.is_empty(), "侧脸瘦脸出现结构性伪影警告");
 }

@@ -197,7 +197,18 @@ fn auto_person_mask_lets_body_slim_work_without_manual_strokes() {
             "{name}: 蒙版外背景被改动"
         );
         // 伪影扫描：形变的已有边缘不应被算成接缝。
-        let artifacts = artifact::scan(&image, &after, &CancelToken::default()).expect("伪影扫描");
+        let displacement_hint = lumi_retouch_lib::image_engine::pipeline::displacement_hint_px(
+            &report,
+            image.width(),
+            image.height(),
+        );
+        let artifacts = artifact::scan_with_displacement(
+            &image,
+            &after,
+            displacement_hint,
+            &CancelToken::default(),
+        )
+        .expect("伪影扫描");
         eprintln!(
             "[stage4] {name}: 伪影 introduced={} displaced={} maxGrad={:.3} blockiness={:.3} warnings={:?}",
             artifacts.introduced_edge_pixels,
@@ -206,15 +217,18 @@ fn auto_person_mask_lets_body_slim_work_without_manual_strokes() {
             artifacts.blockiness_ratio,
             artifacts.warnings
         );
-        // 几何瘦身会把轮廓/服饰花纹整体平移，位移超过「已有边缘」6px 搜索半径时
-        // 仍会被计成 introduced；这里如实记录并按「占比」设上限，不做成「零像素」。
-        let bound = 64.max((artifacts.changed_pixels as f64 * 0.02) as u64);
+        // 管线把瘦身报告的最大位移比换成「位移提示」交给伪影扫描：
+        // 被平移的已有边缘记为 displaced，不再计入 introduced，因此这里恢复严格断言。
         assert!(
-            artifacts.introduced_edge_pixels < bound,
-            "{name}: 新增硬边过多 {}（上限 {}，已修改 {}）",
+            artifacts.introduced_edge_pixels < 64,
+            "{name}: 新增硬边过多 {}（displaced {}）",
             artifacts.introduced_edge_pixels,
-            bound,
-            artifacts.changed_pixels
+            artifacts.displaced_edge_pixels
+        );
+        assert!(
+            artifacts.is_clean(),
+            "{name}: 仍有结构警告 {:?}",
+            artifacts.warnings
         );
         assert!(
             artifacts.blockiness_ratio < 1.35,
