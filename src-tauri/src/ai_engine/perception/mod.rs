@@ -20,7 +20,10 @@ pub mod human_parsing;
 pub mod mask;
 
 pub use cache::{fingerprint, global as global_cache, PerceptionCache, PerceptionKey};
-pub use full_parsing::{parse_full_image, FullParsing, FULL_PARSE_MAX_EDGE};
+pub use full_parsing::{
+    clear_full_parse_cache, full_parse_cache_stats, parse_full_image, parse_full_image_cached,
+    FullParseKey, FullParsing, FULL_PARSE_CACHE_BUDGET_BYTES, FULL_PARSE_MAX_EDGE,
+};
 pub use human_parsing::{parse, CoverageReport, Parsing};
 pub use mask::Mask;
 

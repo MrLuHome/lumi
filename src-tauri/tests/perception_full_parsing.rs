@@ -471,3 +471,52 @@ fn stage1_perception_coverage_summary_on_real_photo_set() {
         "脸框内皮肤概率未明显高于背景：{face_skin_wins}/{face_skin_measured}"
     );
 }
+
+#[test]
+fn full_parsing_result_is_cached_by_content() {
+    use lumi_retouch_lib::ai_engine::perception::{
+        clear_full_parse_cache, full_parse_cache_stats, parse_full_image_cached,
+    };
+    use lumi_retouch_lib::ai_engine::segmentation::build_auto_subject_mask;
+
+    let Some((_, preview)) = load_preview("ai-suite/body_standing_01.jpg", 1280) else {
+        eprintln!("素材缺失，跳过");
+        return;
+    };
+    clear_full_parse_cache();
+    let first = parse_full_image_cached(&preview).expect("首次解析");
+    let misses = full_parse_cache_stats().1;
+    let second = parse_full_image_cached(&preview).expect("第二次解析");
+    let (hits, misses_after) = full_parse_cache_stats();
+    assert_eq!(misses, 1, "首次应为未命中");
+    assert_eq!(hits, 1, "同图第二次应命中缓存");
+    assert_eq!(misses_after, 1, "命中不应增加未命中");
+    assert_eq!(
+        first.width, second.width,
+        "缓存结果应与首次结果同尺寸"
+    );
+    assert!(
+        (first.confidence - second.confidence).abs() < 1e-6,
+        "缓存结果应与首次结果一致"
+    );
+
+    // 自动人物蒙版走缓存：连续两次应只有 1 次推理。
+    clear_full_parse_cache();
+    let mask_a = build_auto_subject_mask(&preview);
+    let mask_b = build_auto_subject_mask(&preview);
+    let (hits, _) = full_parse_cache_stats();
+    assert_eq!(mask_a.alpha, mask_b.alpha, "缓存前后蒙版必须一致");
+    assert!(hits >= 1, "build_auto_subject_mask 第二次应命中缓存");
+
+    // 不同图片不能命中同一缓存键。
+    let Some((_, other)) = load_preview("skin-v3/real/acne-side-02-sedef94.jpg", 1280) else {
+        eprintln!("第二素材缺失，跳过跨图检查");
+        return;
+    };
+    let before_other = parse_full_image_cached(&other).expect("另一张图解析");
+    assert_ne!(
+        (first.width, first.confidence.to_bits()),
+        (before_other.width, before_other.confidence.to_bits()),
+        "不同图片不应共享解析结果"
+    );
+}

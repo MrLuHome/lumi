@@ -15,6 +15,9 @@
 //! - 解析分辨率受 [`FULL_PARSE_MAX_EDGE`] 限制，返回的蒙版是**解析分辨率**下的
 //!   全图蒙版，使用方需自行 [`FullParsing::resampled_to`] 到目标分辨率。
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use crate::ai_engine::perception::human_parsing::CoverageReport;
 use crate::ai_engine::perception::mask::Mask;
 use crate::ai_engine::skin_segmentation::onnx;
@@ -102,6 +105,144 @@ impl FullParsing {
             confidence: self.confidence,
         }
     }
+}
+
+/// 整图解析缓存预算（字节）。
+///
+/// 一张 1024² 解析结果的六张 f32 蒙版约 24 MB，默认预算可缓存约 4 张图。
+/// 缓存键是缩放后图像的内容指纹（尺寸 + 跨步采样像素），不依赖路径，
+/// 「同一路径换了图」也不会命中旧结果。
+pub const FULL_PARSE_CACHE_BUDGET_BYTES: usize = 96 * 1024 * 1024;
+
+/// 缓存键：缩放图像的内容指纹。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FullParseKey(pub u64);
+
+/// 由缩放后的图像计算内容指纹（尺寸 + 每约 1/64 长边取样的 RGB）。
+pub fn full_parse_key(scaled: &Image16) -> FullParseKey {
+    let (width, height) = scaled.dimensions();
+    let step = (width.max(height) as usize / 64).max(1);
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mix = |hash: &mut u64, value: u8| {
+        *hash ^= value as u64;
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for byte in width.to_le_bytes().iter().chain(height.to_le_bytes().iter()) {
+        mix(&mut hash, *byte);
+    }
+    let raw = scaled.as_raw();
+    let mut y = 0usize;
+    while y < height as usize {
+        let mut x = 0usize;
+        while x < width as usize {
+            let index = (y * width as usize + x) * 4;
+            for channel in 0..3 {
+                mix(&mut hash, raw[index + channel] as u8);
+                mix(&mut hash, (raw[index + channel] >> 8) as u8);
+            }
+            x += step;
+        }
+        y += step;
+    }
+    FullParseKey(hash)
+}
+
+/// 进程级整图解析 LRU 缓存（命中时跳过 ONNX 推理）。
+struct FullParseCache {
+    entries: VecDeque<(FullParseKey, Arc<FullParsing>, usize)>,
+    bytes: usize,
+    budget: usize,
+    hits: u64,
+    misses: u64,
+}
+
+impl FullParseCache {
+    fn new(budget: usize) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            bytes: 0,
+            budget,
+            hits: 0,
+            misses: 0,
+        }
+    }
+
+    fn get(&mut self, key: FullParseKey) -> Option<Arc<FullParsing>> {
+        let position = self.entries.iter().position(|entry| entry.0 == key)?;
+        let entry = self.entries.remove(position)?;
+        let value = entry.1.clone();
+        self.entries.push_back(entry);
+        self.hits += 1;
+        Some(value)
+    }
+
+    fn put(&mut self, key: FullParseKey, value: Arc<FullParsing>, bytes: usize) {
+        if bytes > self.budget / 2 {
+            return; // 单条过大不缓存，避免挤掉其它条目
+        }
+        while self.bytes + bytes > self.budget {
+            let Some((_, _, size)) = self.entries.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(size);
+        }
+        self.bytes += bytes;
+        self.entries.push_back((key, value, bytes));
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
+
+fn cache() -> &'static Mutex<FullParseCache> {
+    static CACHE: OnceLock<Mutex<FullParseCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(FullParseCache::new(FULL_PARSE_CACHE_BUDGET_BYTES)))
+}
+
+/// 清空整图解析缓存（测试用；生产环境不需要）。
+pub fn clear_full_parse_cache() {
+    if let Ok(mut guard) = cache().lock() {
+        guard.clear();
+    }
+}
+
+/// 缓存统计：(命中, 未命中)。
+pub fn full_parse_cache_stats() -> (u64, u64) {
+    cache()
+        .lock()
+        .map(|guard| (guard.hits, guard.misses))
+        .unwrap_or((0, 0))
+}
+
+/// 粗略估算一次解析结果的字节数（六张 f32 蒙版）。
+fn full_parsing_bytes(parsing: &FullParsing) -> usize {
+    parsing.width as usize * parsing.height as usize * 6 * std::mem::size_of::<f32>()
+}
+
+/// 对整张图像做六类人像解析（带内容指纹缓存）。
+///
+/// 与 [`parse_full_image`] 结果完全一致，但同一张图在同一进程内只推理一次；
+/// 一键精修会「分析阶段解析一次、渲染阶段再解析一次」，缓存后第二次直接命中。
+pub fn parse_full_image_cached(image: &Image16) -> AppResult<Arc<FullParsing>> {
+    if image.width() == 0 || image.height() == 0 {
+        return Err(AppError::InvalidInput("空图像无法做整图解析".into()));
+    }
+    let prepared = buffer::fit_within(image, FULL_PARSE_MAX_EDGE);
+    let key = full_parse_key(&prepared);
+    if let Ok(mut guard) = cache().lock() {
+        if let Some(hit) = guard.get(key) {
+            return Ok(hit);
+        }
+        guard.misses += 1;
+    }
+    let parsing = Arc::new(parse_full_image(image)?);
+    let bytes = full_parsing_bytes(&parsing);
+    if let Ok(mut guard) = cache().lock() {
+        guard.put(key, parsing.clone(), bytes);
+    }
+    Ok(parsing)
 }
 
 /// 对整张图像做六类人像解析。
@@ -207,6 +348,37 @@ mod tests {
             others: synthetic_mask(4, 2, 0.0),
             confidence: 0.2,
         }
+    }
+
+    #[test]
+    fn content_fingerprint_tracks_pixels_and_size() {
+        let mut image = Image16::new(64, 48);
+        for y in 0..48u32 {
+            for x in 0..64u32 {
+                let value = ((x * 3 + y * 5) % 200) as u16 * 300;
+                image.put_pixel(x, y, image::Rgba([value, value, value, u16::MAX]));
+            }
+        }
+        let first = full_parse_key(&image);
+        assert_eq!(first, full_parse_key(&image), "同一张图指纹必须相同");
+
+        let mut changed = image.clone();
+        changed.put_pixel(10, 10, image::Rgba([1000, 1000, 1000, u16::MAX]));
+        assert_ne!(first, full_parse_key(&changed), "像素变化必须改变指纹");
+
+        let mut large = Image16::new(256, 192);
+        for y in 0..192u32 {
+            for x in 0..256u32 {
+                let value = ((x * 7 + y * 11) % 300) as u16 * 200;
+                large.put_pixel(x, y, image::Rgba([value, value, value, u16::MAX]));
+            }
+        }
+        let bigger = buffer::fit_within(&large, 128);
+        assert_ne!(
+            first,
+            full_parse_key(&bigger),
+            "尺寸不同（缩放后）不能共用缓存"
+        );
     }
 
     #[test]
