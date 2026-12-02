@@ -38,4 +38,4 @@ docs/assets/
 test-assets/
 
 # 可选增强模型（本地下载，不入版本库；缺失时引擎自动降级）
-/resources/models/face_parser/
+/src-tauri/resources/models/face_parser/

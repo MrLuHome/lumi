@@ -15,6 +15,7 @@
 //! | 精确人体/前景分割 | BiRefNet 类 | ❌ 未接入（当前只有上面的粗粒度近邻，人物蒙版仍以手绘为主） |
 
 pub mod cache;
+pub mod face_parsing;
 pub mod full_parsing;
 pub mod human_parsing;
 pub mod mask;

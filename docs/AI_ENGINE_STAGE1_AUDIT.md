@@ -118,10 +118,21 @@ cargo test --test perception_full_parsing -- --nocapture   # 约 3 分钟（debu
 
 | 模型 | 文件 | 体积 | SHA256 | 契约（tract 实测） | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| BiSeNet 人脸分区解析（CelebAMask-HQ 19 类） | `resources/models/face_parser/faceparser.onnx` | 53,201,152 B | `345f7ced4e64f7fe68a913ad717e23d971b37cb68b41f6b9a0b7124bac0740ee` | 单输入 `[1,3,512,512]` F32；3 个输出 `[1,19,512,512]`（out/out16/out32） | 已下载、契约校验通过；**尚未接入感知层**（下一轮接入并做真实照片验收） |
+| BiSeNet 人脸分区解析（CelebAMask-HQ 19 类） | `src-tauri/resources/models/face_parser/faceparser.onnx` | 53,201,152 B | `345f7ced4e64f7fe68a913ad717e23d971b37cb68b41f6b9a0b7124bac0740ee` | 单输入 `[1,3,512,512]` F32；3 个输出 `[1,19,512,512]`（out/out16/out32） | **已接入** `perception::face_parsing`（可选，缺失自动跳过）；真实照片验收 `tests/face_parsing_real.rs` |
 | MODNet 抠图（Apache-2.0） | `onnx/model.onnx`（Xenova/modnet，25.9MB） | — | — | tract 类型推导失败（`Resize_228`），当前运行时无法加载 | 暂不采用 |
 
 下载：`./scripts/download_optional_models.sh`（可通过 `HTTPS_PROXY` 走代理）。
 来源：<https://huggingface.co/bluefoxcreation/Face_parsing_onnx>（BiSeNet face parsing 的 ONNX 导出）。
 接入计划：`perception::face_parsing` 输出人脸内 skin / hair / lips / mouth / eyes / brows / neck / cloth 分区，
 优先用于磨皮蒙版（替换当前「6 类整图 + 几何五官椭圆」的近似蒙版）、唇部排除与牙齿定位。
+### 6.1 人脸分区解析已接入（模块级，尚未替换默认蒙版）
+
+- 代码：`src-tauri/src/ai_engine/perception/face_parsing.rs`
+  - `available()` 只做文件存在性判断（不加载）；`parse_face(image, face_frame)` 按人脸框 1.25× 正方形裁剪 → 512² → ImageNet 归一化 → tract 推理 → 取第 1 个输出 `[1,19,512,512]` argmax → 合并出 `skin / hair / lips / mouth_inner / eyes / brows / head` 七张掩膜（原图坐标，`Mask` 约定）。
+  - 类别顺序按 CelebAMask-HQ 19 类（**曾按经验写成错误顺序，实测可视化后逐类核对修正**：0 背景、1 皮肤、2/3 左右眉、4/5 左右眼、6 眼镜、7/8/9 左右耳/耳环、10 鼻、11 嘴内、12/13 上下唇、14/15 颈、16 衣服、17 头发、18 帽子）。
+  - 单测保证类号布局；模型缺失或推理失败返回 `Ok(None)`，调用方回退旧蒙版。
+- 真实照片验收 `src-tauri/tests/face_parsing_real.rs`（`cargo test --test face_parsing_real`）：
+  - `acne-side-02`：ROI 633×659，皮肤 61.3%、头发 25.9%、唇 0.6%、嘴内 0.5%（confidence 1.000，**debug 8.0s**）；
+  - `teeth_smile_01`：ROI 526×526，皮肤 32.2%、头发 16.0%、眉毛 0.9%、眼睛 0.4%、唇 0.9%、嘴内 0.4%（debug 6.5s）。
+  - 可视化：`docs/assets/ai_engine/stage1/faceparsing_*.png`（左原图 / 右分区色块），人眼核对：发际线、眉毛、眼睛、上下唇、嘴内、颈部均分区正确，明显细于现有 6 类整图解析。
+- 尚未接入默认蒙版：接入需要重跑全部磨皮/牙齿真实照片基线并处理性能（debug 每脸 6–8s 太慢，需缓存 + release 实测）。下一轮做接入与 A/B 对比，再决定是否替换 `skin_segmentation::build_skin_mask` 的近似蒙版。

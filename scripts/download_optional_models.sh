@@ -15,7 +15,7 @@ if [ -n "$PROXY" ]; then
   CURL="$CURL -x $PROXY"
 fi
 
-FACE_DIR="$ROOT/resources/models/face_parser"
+FACE_DIR="$ROOT/src-tauri/resources/models/face_parser"
 mkdir -p "$FACE_DIR"
 if [ ! -s "$FACE_DIR/faceparser.onnx" ]; then
   echo "下载人脸分区解析模型（BiSeNet, 53MB）..."
