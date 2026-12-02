@@ -210,7 +210,8 @@ pub fn apply_face_retouch(
             report.over_smooth_risk, report.protected_leak, report.texture_recovered
         ));
     }
-    report.notes = out.quality.notes.clone();
+    // 保留上面质量门触发时追加的诊断，再合并引擎自身的质量说明。
+    report.notes.extend(out.quality.notes.iter().cloned());
     if scale < 0.999 {
         report.notes.push(format!(
             "皮肤区域占比较低（{}%，可能侧脸或遮挡）：美肤强度已自动降为 {}%",
