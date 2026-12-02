@@ -1,4 +1,4 @@
-import { Cloud, Columns2, Download, Eraser, FolderOpen, Hand, Redo2, Ruler, Save, SlidersHorizontal, Sparkles, Undo2 } from "lucide-react";
+import { Cloud, Columns2, Download, Eraser, FolderOpen, Hand, Palette, Redo2, Ruler, Save, SlidersHorizontal, Sparkles, Undo2 } from "lucide-react";
 import type { PhotoAsset, Workspace } from "../types";
 import { Menu } from "./ui/Menu";
 import type { CompareMode, SlimEntry } from "../state/editorStore";
@@ -190,6 +190,15 @@ export function TopBar({
         >
           <SlidersHorizontal size={13} />
           局部调色
+        </button>
+        <button
+          type="button"
+          className={`slim-switch-btn ${!legacyWorkspace && entry === "color" ? "is-active" : ""}`}
+          aria-pressed={!legacyWorkspace && entry === "color"}
+          onClick={() => onEntry("color")}
+        >
+          <Palette size={13} />
+          色彩与滤镜
         </button>
       </nav>
 

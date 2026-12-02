@@ -14,6 +14,7 @@ import type {
   ChangeSet,
   ColorOutputSettings,
   ColorStatus,
+  ColorSuggestion,
   ComputeBackend,
   DetectedFace,
   DisplayPreviewResult,
@@ -107,6 +108,27 @@ export async function importSkyImage(dataUrl: string): Promise<string> {
 export async function repairCapabilities(): Promise<RepairCapability[]> {
   if (!isDesktopRuntime()) return [];
   return invoke<RepairCapability[]>("repair_capabilities");
+}
+
+/** 阶段 5：智能调色建议（确定性直方图/色彩统计，不是 AI 模型）。 */
+export async function suggestColorAdjustments(path: string): Promise<ColorSuggestion> {
+  if (!isDesktopRuntime()) {
+    return {
+      exposure: 0,
+      contrast: 0,
+      highlights: 0,
+      shadows: 0,
+      whites: 0,
+      blacks: 0,
+      vibrance: 0,
+      saturation: 0,
+      temperature: 0,
+      tint: 0,
+      notes: ["浏览器模式不执行本地分析，请在桌面端使用"],
+      analyzedPixels: 0,
+    };
+  }
+  return invoke<ColorSuggestion>("suggest_color_adjustments", { path });
 }
 
 export async function cancelRender(requestId: number): Promise<void> {

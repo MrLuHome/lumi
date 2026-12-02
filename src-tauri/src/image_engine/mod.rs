@@ -8,6 +8,7 @@ pub mod buffer;
 pub mod cancel;
 pub mod changeset;
 pub mod color;
+pub mod color_suggest;
 pub mod decoder;
 pub mod encoder;
 pub mod export;

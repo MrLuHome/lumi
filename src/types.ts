@@ -198,6 +198,22 @@ export interface LocalAdjustLayerReport {
   skippedReason?: string | null;
 }
 
+/** 与 Rust `ColorSuggestion` 对应：智能调色的确定性统计建议。 */
+export interface ColorSuggestion {
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  vibrance: number;
+  saturation: number;
+  temperature: number;
+  tint: number;
+  notes: string[];
+  analyzedPixels: number;
+}
+
 export interface RenderResult {
   requestId: number;
   previewUrl: string;

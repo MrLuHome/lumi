@@ -18,6 +18,7 @@ import { RepairPanel } from "./components/slim/RepairPanel";
 import { BeautyPolishPanel } from "./components/slim/BeautyPolishPanel";
 import { SkyPanel } from "./components/slim/SkyPanel";
 import { LocalAdjustPanel } from "./components/slim/LocalAdjustPanel";
+import { SmartColorPanel } from "./components/slim/SmartColorPanel";
 import { StatusBar } from "./components/StatusBar";
 import { Toast } from "./components/ui/Toast";
 import { LEGACY_PANELS_ENABLED } from "./components/slim/featureFlags";
@@ -640,6 +641,8 @@ export default function App() {
                 <SkyPanel photo={photo} />
               ) : slimEntry === "local" ? (
                 <LocalAdjustPanel photo={photo} />
+              ) : slimEntry === "color" ? (
+                <SmartColorPanel photo={photo} />
               ) : (
                 <ManualPanel photo={photo} />
               )
