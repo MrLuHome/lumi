@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import App from "../../App";
 import { OneClickNotices, OneClickPanel, toNormalizedFace } from "./OneClickPanel";
 import { ManualNotice, ManualPanel } from "./ManualPanel";
+import { SubjectMaskPanel } from "../SubjectMaskPanel";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { useEditorStore } from "../../state/editorStore";
 import { plainMessage } from "./analysis";
@@ -66,6 +67,16 @@ describe("双入口界面冒烟", () => {
     expect(html).toContain("整体强度");
     expect(html).toContain("一键精修");
     expect(html).toContain("对比");
+    for (const word of BANNED) expect(html).not.toContain(word);
+  });
+
+  it("有照片时主体选区面板可渲染，且不暴露技术术语", () => {
+    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
+    const html = renderToStaticMarkup(createElement(SubjectMaskPanel, { photo: photo() }));
+    expect(html).toContain("主体选区（本地手动）");
+    expect(html).toContain("添加前景");
+    expect(html).toContain("画笔半径");
+    expect(html).toContain("局部调色");
     for (const word of BANNED) expect(html).not.toContain(word);
   });
 

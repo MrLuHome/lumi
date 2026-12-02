@@ -18,6 +18,7 @@ import { ManualPanel } from "./components/slim/ManualPanel";
 import { RepairPanel } from "./components/slim/RepairPanel";
 import { BeautyPolishPanel } from "./components/slim/BeautyPolishPanel";
 import { SkyPanel } from "./components/slim/SkyPanel";
+import { SubjectMaskPanel } from "./components/SubjectMaskPanel";
 import { LocalAdjustPanel } from "./components/slim/LocalAdjustPanel";
 import { SmartColorPanel } from "./components/slim/SmartColorPanel";
 import { StatusBar } from "./components/StatusBar";
@@ -641,6 +642,8 @@ export default function App() {
                 <RepairPanel photo={photo} />
               ) : slimEntry === "beauty" ? (
                 <BeautyPolishPanel photo={photo} />
+              ) : slimEntry === "subject" ? (
+                <SubjectMaskPanel photo={photo} />
               ) : slimEntry === "sky" ? (
                 <SkyPanel photo={photo} />
               ) : slimEntry === "local" ? (

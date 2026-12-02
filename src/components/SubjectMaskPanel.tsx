@@ -77,14 +77,14 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
   return (
     <div className="reshape-panel">
       <div className="reshape-notice">
-        手动人物蒙版：所有 Alpha 均由本地画笔与确定性算法生成，不是 AI 自动分割或智能抠图。
+        主体选区（本地手动）：所有选区都由本地画笔绘制，不是 AI 自动抠图；涂抹后可在「局部调色 → 主体/背景」里直接使用。
       </div>
 
       {capability ? (
         <p className="param-hint">
           {capability.aiAvailable
             ? "已启用经过授权校验的自动分割 Provider。"
-            : "AI 自动分割未启用。手动笔触是当前唯一可用的蒙版路径。"}
+            : "AI 自动抠图未启用，手动涂抹是当前唯一可用的选区方式。"}
         </p>
       ) : null}
 
@@ -119,7 +119,7 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
         ))}
       </div>
       <p className="param-hint">
-        前景标记优先于普通笔触，背景标记会从蒙版中扣除。画布坐标按原图换算，缩放、平移后仍然准确。
+        前景标记优先于普通笔触，背景标记会从选区中扣除。画布坐标按原图换算，缩放、平移后仍然准确。
       </p>
 
       <Slider
@@ -153,9 +153,9 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
         onChange={setStrength}
       />
 
-      <div className="reshape-section-title">Alpha 处理</div>
+      <div className="reshape-section-title">边缘处理</div>
       <Slider
-        label="蒙版羽化"
+        label="羽化"
         value={mask.feather}
         min={0}
         max={100}
@@ -165,7 +165,7 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
         onChange={(value) =>
           updateSubjectMask(
             (current) => ({ ...current, feather: value }),
-            "蒙版羽化",
+            "羽化",
             "subject:feather",
           )
         }
@@ -179,7 +179,7 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
         onChange={(value) =>
           updateSubjectMask(
             (current) => ({ ...current, expand: value }),
-            "蒙版扩张收缩",
+            "扩张收缩",
             "subject:expand",
           )
         }
@@ -243,13 +243,13 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
           onClick={() => setMaskEnabled(!mask.enabled)}
         >
           <CheckCircle2 size={11} />
-          {mask.enabled ? "蒙版已启用" : "启用蒙版"}
+          {mask.enabled ? "选区已启用" : "启用选区"}
         </button>
         <button
           type="button"
           className={`mini-btn ${mask.invert ? "is-active" : ""}`}
           onClick={() =>
-            updateSubjectMask((current) => ({ ...current, invert: !current.invert }), "反转蒙版")
+            updateSubjectMask((current) => ({ ...current, invert: !current.invert }), "反转选区")
           }
         >
           反转
@@ -270,7 +270,7 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
           onClick={clearMask}
         >
           <RotateCcw size={11} />
-          清除蒙版
+          清除选区
         </button>
       </div>
 
@@ -281,7 +281,7 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
           onClick={() => setShowMask(!showMask)}
         >
           {showMask ? <Eye size={11} /> : <EyeOff size={11} />}
-          {showMask ? "显示蒙版" : "隐藏蒙版"}
+          {showMask ? "显示选区" : "隐藏选区"}
         </button>
         <button
           type="button"
@@ -295,7 +295,7 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
           className={`mini-btn ${maskView === "alpha" ? "is-active" : ""}`}
           onClick={() => setMaskView("alpha")}
         >
-          黑白 Alpha
+          黑白视图
         </button>
       </div>
 
@@ -306,20 +306,20 @@ export function SubjectMaskPanel({ photo }: SubjectMaskPanelProps) {
           className={`mini-btn ${maskTarget === "global" ? "is-active" : ""}`}
           onClick={() => setMaskTarget("global")}
         >
-          公共蒙版
+          公共选区
         </button>
         <button
           type="button"
           className={`mini-btn ${maskTarget === "subject" ? "is-active" : ""}`}
           onClick={() => setMaskTarget("subject")}
         >
-          当前人物独立蒙版
+          当前人物独立选区
         </button>
       </div>
 
       {status === "loading" ? (
         <p className="param-hint">
-          <Loader2 size={11} className="spin" /> 正在重建 Alpha…
+          <Loader2 size={11} className="spin" /> 正在重建选区…
         </p>
       ) : null}
       {status === "error" && error ? (

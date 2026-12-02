@@ -23,12 +23,14 @@
 
 - 引擎沿用阶段 1 的 `ai_engine/local_adjust`（与修图管线共用 `GradePlan`），新增 `layers.rs`：
   - 五类选区：画笔（笔触）、线性渐变、径向渐变、主体、背景
-  - 主体/背景复用**本地手动主体蒙版**（`SubjectMaskParams`），不使用未授权分割模型；蒙版缺失时如实跳过并返回原因
+  - 主体/背景复用**本地手动主体选区**（`SubjectMaskParams`），不使用未授权分割模型；选区缺失时如实跳过并返回原因
+  - **UI 已打通**（本轮修复）：左侧「人像美化 → 主体选区」面板可手绘/擦除/前景背景标记、调羽化/扩张/平滑/发丝辅助，画布实时显示红色遮罩或黑白视图；局部调色的主体/背景图层直接消费该选区
+  - **修复真实 bug**：`LocalMaskKind::Background` 之前对 `MaskBuffer::from(&subject_mask)` 直接 `invert()`，而 `from` 会裁剪到主体 bbox，导致「背景」实际只反选主体框内区域（背景像素几乎不动）。改为全画布 alpha 反选；`tests/local_adjust_subject.rs` 用「主体内/外左右两侧」采样断言逐字节隔离
   - 每个图层独立强度/羽化/反选/透明度；最多 12 层
 - 参数 `EditParams.localAdjustLayers`（serde 默认，旧项目文件兼容）；管线在暗角之后、编码之前插入 0.92「局部调整」阶段；`RenderResult.localAdjust` 返回每层执行明细。
 - 前端 `LocalAdjustPanel`：五类选区 tab、七项滑杆、图层列表（启停/删除）、画笔画布。
 - 测试 `tests/local_adjust_layers.rs` 7 passed（线性只改一侧、径向只改中心、画笔只改涂抹区、主体缺失跳过、透明度线性、camelCase）。
-- 限制：主体/背景依赖用户手动涂抹的主体蒙版；渐变方向/形态由参数决定，没有「自动识别天空/人物」的语义选区。
+- 限制：主体/背景依赖用户手动涂抹的主体选区；渐变方向/形态由参数决定，没有「自动识别天空/人物」的语义选区。
 
 ## 3. AI 追色 2.0（第 10 项 → Partial）
 

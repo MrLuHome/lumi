@@ -1,13 +1,4 @@
-import {
-  Cloud,
-  Eraser,
-  Hand,
-  Layers,
-  Palette,
-  SlidersHorizontal,
-  Sparkles,
-  Wand2,
-} from "lucide-react";
+import { Cloud, Eraser, Hand, Layers, Palette, ScanFace, SlidersHorizontal, Sparkles, Wand2 } from "lucide-react";
 import type { SlimEntry } from "../../state/editorStore";
 import type { Workspace } from "../../types";
 
@@ -80,6 +71,13 @@ export function SlimRail({ entry, workspace, onEntry, onLegacyWorkspace }: SlimR
           icon: <Wand2 size={14} />,
           active: isEdit && entry === "beauty",
           onSelect: () => onEntry("beauty"),
+        },
+        {
+          key: "subject",
+          label: "主体选区",
+          icon: <ScanFace size={14} />,
+          active: isEdit && entry === "subject",
+          onSelect: () => onEntry("subject"),
         },
       ],
     },

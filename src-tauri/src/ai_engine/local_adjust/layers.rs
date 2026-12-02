@@ -194,7 +194,16 @@ pub fn build_mask(
             if subject_mask.alpha.is_empty() || subject_coverage(&subject_mask) < 0.02 {
                 return Err("背景选区不可用：需要先有主体蒙版才能反选背景（当前为本地手动蒙版，不是 AI 分割）");
             }
-            let mut buffer = MaskBuffer::from(&subject_mask).invert();
+            // 背景 = 全画布反选：MaskBuffer::from 会把蒙版裁到主体 bbox，
+            // 直接对裁剪后的 ROI 取反只会在 bbox 内反选（背景变成「主体框内非主体」）。
+            let mut buffer = MaskBuffer::from_alpha(
+                0,
+                0,
+                width,
+                height,
+                subject_mask.alpha.clone(),
+            )
+            .invert();
             if layer.feather_px > 0 {
                 buffer = buffer.feather(layer.feather_px);
             }
