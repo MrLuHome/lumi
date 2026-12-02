@@ -243,6 +243,13 @@ fn collect_components(
     components
 }
 
+/// 搜索带半宽的尝试序列（眼距单位）：先窄带，失败后再逐步加宽。
+///
+/// 窄带（0.09）足够覆盖自然闭口/微笑；露牙较多的笑容里牙齿垂直范围
+/// 会超出窄带，加宽到 0.12 / 0.15（仍小于唇带 0.16）后再用同一套
+/// 颜色与结构门限判定，避免只靠几何放宽而放行脸颊高光。
+pub const TEETH_HALF_WIDTH_ATTEMPTS: [f32; 3] = [TEETH_HALF_WIDTH, 0.12, 0.15];
+
 /// 对一张脸做牙齿美白。`amount` 为 0..=100 的强度（0 直接跳过）。
 ///
 /// 返回真实检测与美白统计；未检测到牙齿时 `detected=false` 并在
@@ -257,11 +264,43 @@ pub fn whiten_teeth(
     if amount <= 0.0 {
         return Ok(TeethReport::skipped("牙齿美白强度为 0"));
     }
-    let Some(band) = TeethBand::from_geometry(geometry) else {
-        return Ok(TeethReport::skipped(
-            "嘴角关键点不可信（侧脸或遮挡），已跳过牙齿美白",
-        ));
-    };
+    let mut first_failure: Option<TeethReport> = None;
+    for half_width in TEETH_HALF_WIDTH_ATTEMPTS {
+        let Some(mut band) = TeethBand::from_geometry(geometry) else {
+            return Ok(TeethReport::skipped(
+                "嘴角关键点不可信（侧脸或遮挡），已跳过牙齿美白",
+            ));
+        };
+        band.half_width = half_width;
+        let report = whiten_teeth_with_band(image, geometry, amount, cancel, band)?;
+        if report.detected {
+            let mut report = report;
+            if half_width > TEETH_HALF_WIDTH {
+                report.notes.push(format!(
+                    "嘴部搜索带已从 {TEETH_HALF_WIDTH:.2} 加宽到 {half_width:.2} 眼距以覆盖更大笑容"
+                ));
+            }
+            return Ok(report);
+        }
+        // 未检测到时图像未被修改，继续尝试更宽的搜索带。
+        if first_failure.is_none() {
+            first_failure = Some(report);
+        }
+    }
+    Ok(first_failure.unwrap_or_else(|| TeethReport::skipped("未在嘴部区域可靠识别到牙齿")))
+}
+
+fn whiten_teeth_with_band(
+    image: &mut Image16,
+    geometry: &FaceGeometry,
+    amount: f32,
+    cancel: &CancelToken,
+    band: TeethBand,
+) -> AppResult<TeethReport> {
+    let amount = amount.clamp(0.0, 100.0);
+    if amount <= 0.0 {
+        return Ok(TeethReport::skipped("牙齿美白强度为 0"));
+    }
 
     // 搜索带在图像坐标下的包围盒。
     let corners = [
@@ -644,6 +683,36 @@ mod tests {
             .expect("zero amount should succeed");
         assert!(!report.detected);
         assert_eq!(image.as_raw(), before.as_raw());
+    }
+
+    #[test]
+    fn wide_smile_uses_widened_search_band() {
+        let mut image = canvas(320, 320, [52000, 40000, 36000, 65535]);
+        let geometry = geometry(320, 320, 1.0);
+        let mouth_y = (geometry.mouth[0].1 + geometry.mouth[1].1) * 0.5;
+        // 牙齿位于嘴角连线以上约 7px（1.22 倍窄带半宽，窄带覆盖不到）。
+        // 这是「露牙较多的笑容」里牙齿垂直范围超出窄带的典型几何。
+        let teeth_color = [50000u16, 48000, 41000, 65535];
+        for y in (mouth_y as i32 - 8)..=(mouth_y as i32 - 6) {
+            for x in 140..=180 {
+                image.put_pixel(x as u32, y as u32, Rgba(teeth_color));
+            }
+        }
+        let before = image.clone();
+        let report = whiten_teeth(&mut image, &geometry, 80.0, &CancelToken::default())
+            .expect("widened search should not error");
+        assert!(report.detected, "wide smile should be detected via widening: {report:?}");
+        assert!(report.whitened_pixels > 30, "expected teeth pixels, got {}", report.whitened_pixels);
+        assert!(
+            report.notes.iter().any(|note| note.contains("加宽")),
+            "report should explain the widened band: {:?}",
+            report.notes
+        );
+        // 牙齿变白，嘴角附近皮肤不变。
+        let center = image.get_pixel(160, mouth_y as u32 - 7).0;
+        let before_center = before.get_pixel(160, mouth_y as u32 - 7).0;
+        assert!(center[2] as f32 >= before_center[2] as f32);
+        assert_eq!(image.get_pixel(5, 5).0, before.get_pixel(5, 5).0);
     }
 
     #[test]
