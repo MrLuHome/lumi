@@ -1,6 +1,6 @@
 # LUMI RETOUCH · AI 修图能力建设 V1 验收报告
 
-> 日期：2026-12-02 · 基线：`a0c2ce9`（本报告随提交一起入库）
+> 日期：2026-12-02 · 基线：`c25614c`（本报告随提交一起入库；后续小步提交不改变结论，见 §3 索引）
 > 范围：14 项专业 AI 修图能力 + 七个统一底层引擎 + 阶段 1–6 交付
 > 状态：**工程交付完成**；**人工视觉验收未进行**（必须由真人完成，不是本报告的结论）
 
@@ -46,11 +46,11 @@
 | 1 | 真实可用的 UI | ✅ | 左栏六组（精修/AI 修复/人像美化/光影与天空/色彩与滤镜/批量处理），每个条目对应真实面板；所有面板调用真实命令（`invoke` → Rust），无占位按钮。面板渲染冒烟覆盖：一键精修/手动调整/人像美化/智能调色/局部调色/主体选区/AI 修复/天空/历史记录/批量工作区（`src/components/slim/render.test.ts`，含「不暴露技术术语」黑名单断言；本轮修掉三处 `蒙版` 术语泄漏与智能调色面板在极端状态下的空渲染）。唯一遗留：`Inspector` 旧树仍为不可达死代码（不显示、不参与构建逻辑）。 |
 | 2 | 真实的后端算法 | ✅ | 七引擎：Mask（`ai_engine/mask/`）、Segmentation（`ai_engine/segmentation/engine.rs`）、Inpainting（`ai_engine/inpaint/`）、LocalAdjust（`ai_engine/local_adjust/`）、Color（`image_engine/color*.rs` + `preset.rs`）、History（`image_engine/history.rs`，前端快照历史在跑）、Render（`image_engine/pipeline.rs` + `render_target.rs`）。 |
 | 3 | 执行状态与错误处理 | ✅ | 美肤新增**覆盖率置信度降级**：蒙版皮肤占比 <30% 时按比例降低处理量并在报告 `skin_coverage/coverage_scale/notes` 中如实说明（`tests/coverage_degradation.rs` 3 项）；每个后端对象都有状态字段：`InpaintQuality.degraded/method_used`、`SkyReport.mode/warnings`、`RelightReport.skipped_reason`、`TeethReport.detected/skipped_reason`、`ColorMatchReport.notes`、`BatchTask.error`；UI 逐条展示（如「未检测到可用牙齿区域」「参考图不可用」）。 |
-| 4 | 单元测试 + 集成测试 | ✅ | `cargo test --lib` **714 passed / 3 ignored**；集成测试文件：`local_adjust_layers`(7)、`local_adjust_subject`(5)、`color_match_pipeline`(5)、`sky_stage4`(5)、`repair_pipeline`(3)、`repair_service`(5)、`stage3_beauty`(5)、`stage3_failure_scenarios`(3)、`teeth_real_case`、`render_consistency`(**8**，含蒙版型阶段)、`stage5_evidence`(4)、`stage6_perf`(3) 等；前端 `vitest` **223 passed / 1 skipped**。 |
+| 4 | 单元测试 + 集成测试 | ✅ | `cargo test --lib` **714 passed / 3 ignored**；集成测试文件：`local_adjust_layers`(7)、`local_adjust_subject`(5)、`color_match_pipeline`(5)、`sky_stage4`(5)、`repair_pipeline`(3)、`repair_service`(5)、`stage3_beauty`(5)、`stage3_failure_scenarios`(3)、`teeth_real_case`、`render_consistency`(**9**：同尺寸逐字节、缩放容差、蒙版型阶段、**默认参数恒等护栏**)、`stage5_evidence`(4)、`stage6_perf`(3) 等；前端 `vitest` **223 passed / 1 skipped**。 |
 | 5 | 真实照片前后对比 | ⚠️ 部分 | 已产出证据见 §1 末列与 `docs/assets/ai_suite/**`（含阶段 3 困难/失败场景取证 `stage3_failure_scenarios`：戴眼镜×2、强光、暗光侧脸，结构扫描 introduced=0、低覆盖率如实降级）；**但没有人眼盲评结论**。人工验收流程、素材索引与逐项记录表见 `docs/AI_SUITE_V1_REVIEW_KIT.md`（含 14 项 × 正常/困难/失败场景对照图与填写方式）。素材来自 Wikimedia Commons（逐张许可与 SHA256 见 `docs/SKIN_ENGINE_V3_IMAGE_SOURCES.md`、`test-assets/ai-suite/SOURCES.md`，`test-assets/` 不入库）。 |
 | 6 | 不破坏选区外内容 | ✅（有断言） | 修复：`max_outside_delta == 0` 且逐像素断言；局部调色：选区外逐字节不变；天空：非天空区仅环境光 tint 且有高光/肤色保护；牙齿/中性灰：蒙版外逐像素不变。 |
 | 7 | 撤销 / 重做 | ✅（前端快照） | 所有新功能参数都在统一 `EditParams` 内，走 `editorStore` 的 `apply/updateParams`（同一撤销栈，上限 100，600ms 合并）；新增 `editorStore.test.ts` **6** 个往返测试覆盖天空/局部调色/追色/人像美化/修复图层/**主体选区笔触**（改→撤销→重做），另有复制/粘贴测试。；新增「批量处理 → 历史记录」面板（`src/components/slim/HistoryPanel.tsx`）：列出参数快照步骤、点击任意一步跳回（`editorStore.jumpHistory` + `history.jumpHistory`，跳转后仍可重做）、撤销/重做按钮与步数统计；`history.test.ts` 3 个跳转语义用例 + `editorStore.test.ts` 3 个跳转用例 + 渲染冒烟（SSR 下 zustand 只取初始快照，动态历史由真实 store 用例验证）。**已知限制**：历史仍是前端快照（不含 RAW/导出/批量），阶段 1 的后端 History 栈未接 IPC。 |
-| 8 | 预览与导出一致 | ✅（同管线） | 预览与导出共用 `pipeline::render_with_report`；`render_consistency` **8** 个集成测试覆盖同尺寸逐字节一致与缩放后差异上限，并新增「蒙版型阶段」用例（主体/背景局部调色 + 修复图层：同尺寸逐字节一致、缩放后 mean_abs_delta<0.04）。**新增**：项目文件（.lumi）往返测试 `project_roundtrip_new_features` **8** 个用例，覆盖天空/修复图层/局部调色图层/主体蒙版/中性灰/牙齿/补光及旧项目缺字段/未知字段保留；导出阶段也会在预览等效分辨率上做结构扫描并把警告带回前端（见 #9）。**分辨率归一化**：天空边缘羽化、修复图层羽化、局部调色图层羽化统一按 1600px 预览基准随工作分辨率等比缩放（`sky/tests`、`layers.rs::scaled_feather`、`repair/mod.rs`），避免「预览软、导出硬」；`sky_stage4` 新增 3x/12px 等比用例与 feather=0 用例。**质量指标跨分辨率口径**：`over_smooth_risk`/纹理保留率的阈值按 1600px 标定，ROI 长边超过 1600px 时 `quality::evaluate_canonical` 先把 before/after/蒙版/保护区面积平均归一到 1600px 基准再评估（只改评估口径，不改处理结果），使 24/40MP 导出与预览的风险值可比；真实照片 1600 vs 3200 实测 Δrisk ≤0.039、Δ纹理保留 ≤0.016（`quality_metric_resolution` 取证测试，慢速已 `#[ignore]`），剩余差异来自 3200 可见细节更多、磨皮效果本身略有不同。 |
+| 8 | 预览与导出一致 | ✅（同管线） | 预览与导出共用 `pipeline::render_with_report`；`render_consistency` **9** 个集成测试覆盖同尺寸逐字节一致与缩放后差异上限，并新增「蒙版型阶段」用例（主体/背景局部调色 + 修复图层：同尺寸逐字节一致、缩放后 mean_abs_delta<0.04）。**新增**：项目文件（.lumi）往返测试 `project_roundtrip_new_features` **8** 个用例，覆盖天空/修复图层/局部调色图层/主体蒙版/中性灰/牙齿/补光及旧项目缺字段/未知字段保留；导出阶段也会在预览等效分辨率上做结构扫描并把警告带回前端（见 #9）。**分辨率归一化**：天空边缘羽化、修复图层羽化、局部调色图层羽化统一按 1600px 预览基准随工作分辨率等比缩放（`sky/tests`、`layers.rs::scaled_feather`、`repair/mod.rs`），避免「预览软、导出硬」；`sky_stage4` 新增 3x/12px 等比用例与 feather=0 用例。**质量指标跨分辨率口径**：`over_smooth_risk`/纹理保留率的阈值按 1600px 标定，ROI 长边超过 1600px 时 `quality::evaluate_canonical` 先把 before/after/蒙版/保护区面积平均归一到 1600px 基准再评估（只改评估口径，不改处理结果），使 24/40MP 导出与预览的风险值可比；真实照片 1600 vs 3200 实测 Δrisk ≤0.039、Δ纹理保留 ≤0.016（`quality_metric_resolution` 取证测试，慢速已 `#[ignore]`），剩余差异来自 3200 可见细节更多、磨皮效果本身略有不同。 |
 | 9 | 无接缝/色块/光晕/伪影 | ⚠️ 结构指标通过（统一伪影扫描，1600px 基线） | 天空边缘羽化、修复羽化、局部调色软边均有测试；天空「深色结构保护 + edge_risk」（裸枝实测风险 0.327、暗部抬升 2.47%）。新增 `image_engine/artifact.rs` 统一伪影扫描：每次渲染对比「输入→输出」，量化 **接缝/硬边**（输入平滑、输出出现强梯度的像素）、**8px 块状伪影**（块边界/块内梯度比）、**过度抹平**（纹理几乎消失比例），超阈值写入用户可见警告；结果经 `PipelineReport.artifacts`（`basis=structuralOnly@1600`，管线内统一缩放到 1600px 基线；1200px 交互预览只算指标、不抛警告）随预览返回。真实照片组合用例（天空+修复+局部调色+主体蒙版）：变更 53.1%、新增强边 0、块状比 1.00、过度抹平 2.4%，无警告；硬边/块状/抹平三类问题有合成正样本单测。**导出路径同样扫描**：`artifact::scan_scaled` 在预览等效分辨率（1600）上扫描导出结果，`basis=structuralOnly@1600`，警告随 `ExportResult.warnings` 返回并在导出成功提示后追加显示——不因已写出文件就隐藏风险。**仍不声明「无伪影」**：指标是结构代理，必须人工放大检查。 |
 | 10 | Apple Silicon 本地运行 | ✅ | 全部推理在 CPU（tract-onnx），无云端依赖；release 实测：全功能预览 1160ms / 导出 3739ms（16GB Memory 机器），峰值 RSS 在 40MP 场景约 3.2GB（阶段 6/性能报告）。 |
 
@@ -68,7 +68,9 @@
 | 5 | 智能调色 / 局部调色 / AI 追色 2.0 / 滤镜预设 | `9a44dbc`、`0183f55`、`369e61d`、`19d7397` | `docs/AI_SUITE_V1_STAGE5_REPORT.md` |
 | 6 | 批量 / 对比 / 复制 / 预设管理 / 性能 / 左侧分组 | `9226f81`、`3ae9081`、`3288fb2`、`93462b7` | `docs/AI_SUITE_V1_STAGE6_REPORT.md` |
 | 收尾 | 真实照片证据包、批量设置持久化、交互式预览 | `1dea8f9`、`a0c2ce9` | 本报告 |
-| UI 补齐 | 主体选区入口（人像美化）；专业参数收进可展开「高级设置」（天空：地平线/羽化/环境光；主体选区：边缘处理）；批量结果逐张定位 + 打开输出目录 | `dcbc24d`、`a00d123`、本轮 | 阶段 6 报告 §5 |
+| UI 补齐 | 主体选区入口（人像美化）；专业参数收进可展开「高级设置」；批量结果逐张定位 + 打开输出目录；历史记录面板（撤销栈可视化 + 跳转）；面板渲染冒烟与术语清理 | `dcbc24d`、`a00d123`、`96916bd`、`c25614c` | 阶段 6 报告 §5、本报告 §2 #1/#7 |
+| 真实困难场景 | 戴眼镜×2 / 强光 / 暗光侧脸的补光与美肤结构取证，低覆盖率如实降级 | `78e7c46` | 阶段 3 报告 §3.3 |
+| 分辨率与基线 | 伪影扫描统一 1600px 基线；质量指标 `evaluate_canonical`；羽化分辨率归一化；皮肤覆盖率置信度降级；牙齿搜索带自适应加宽 | `f81b01f`、`ec85a31`、`96842ea`、`7e9557b`、`0b9aa0b`、`a6c8b22` | 本报告 §2 #8/#9 |
 
 ---
 
@@ -96,10 +98,10 @@
 3. 人工视觉盲评：14 项功能的正常/困难/失败场景，用真实照片与导出文件做 A/B；**在上述完成前不得对外称「专业级」**。
 
 **工程剩余（可继续做，不阻塞验收）**
-4. 批量引擎并行（当前单 worker 顺序队列）、分割推理预热；
-5. 前后对比「差异模式」接入 UI（后端取证已有）；
-6. 后端 History 栈接 IPC（当前撤销/重做仍为前端快照）；
-7. RAW 文件菜单入口、批量设置跨机器同步（P2）。
+4. 批量引擎并行（评估后主动不做：单 worker 顺序队列 + 每张前清全尺寸缓存，避免多张 40MP 缓冲并存；实测 40MP 场景峰值 RSS 约 3.2GB，并行会成倍放大内存。需要的是「50+ 张批量耗时」时再按需做，且必须配内存上限）。
+5. 后端 History 栈接 IPC（当前撤销/重做/历史面板都用前端快照，已覆盖全部参数与 6 组往返测试；接 IPC 的收益是跨会话/持久化历史，不是功能缺失）。
+6. RAW 文件菜单入口（受 LibRaw 许可阻塞）、批量设置跨机器同步（P2，超出单机本地应用范围）。
+7. 前后对比差异模式已接入 UI（`CanvasStage` 的 `stage-diff` 画布，三态循环 关闭→分屏→差异），此前列在此处的「未接入」已过时。
 
 ---
 

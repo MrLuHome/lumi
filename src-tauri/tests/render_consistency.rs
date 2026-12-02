@@ -74,6 +74,30 @@ fn render(image: &Image16, params: &EditParams, target: RenderTarget) -> Image16
 }
 
 #[test]
+fn default_params_are_byte_identical_and_emit_no_warnings() {
+    // 回归护栏：所有新功能的默认值必须是「什么都不做」。
+    // 任何新增参数若默认非中性，会在这里直接暴露（避免用户导入照片就被偷偷加效果）。
+    use lumi_retouch_lib::image_engine::pipeline::render_with_report;
+
+    let image = gradient_image(256, 192);
+    let cancel = CancelToken::default();
+    let (output, report) =
+        render_with_report(&image, &EditParams::default(), &[], &cancel, &mut |_, _| {})
+            .expect("默认参数渲染不应失败");
+
+    assert_eq!(output.dimensions(), image.dimensions());
+    for (a, b) in image.pixels().zip(output.pixels()) {
+        assert_eq!(a, b, "默认参数不得改变任何像素");
+    }
+    assert!(report.warnings.is_empty(), "默认参数不应产生警告");
+    assert!(report.repair.is_empty(), "默认参数不应执行修复");
+    assert!(report.local_adjust.is_empty(), "默认参数不应执行局部调色");
+    assert!(report.sky.is_none(), "默认参数不应执行换天空");
+    assert!(report.relight.is_none(), "默认参数不应执行补光");
+    assert!(report.artifacts.is_none(), "中性参数提前返回时不扫描伪影");
+}
+
+#[test]
 fn preview_and_export_are_identical_at_same_resolution() {
     let image = gradient_image(320, 240);
     let params = pixel_independent_params();
