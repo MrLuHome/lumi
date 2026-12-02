@@ -66,6 +66,22 @@ fn real_face_parsing_separates_hair_brows_lips_and_eyes() {
         }
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/assets/ai_engine/stage1");
         std::fs::create_dir_all(&dir).unwrap();
+        // 缓存：第一次（可能推理）后，同图同脸再取应命中且结果一致。
+        let first = face_parsing::parse_face_cached(&image, &frame).expect("缓存解析");
+        let started = std::time::Instant::now();
+        let second = face_parsing::parse_face_cached(&image, &frame).expect("缓存解析");
+        let cached_ms = started.elapsed().as_millis();
+        let (hits, misses, bytes, entries) = face_parsing::cache_stats();
+        eprintln!("[faceparse] cache hit={int} misses={misses} bytes={bytes} entries={entries} second_call={cached_ms}ms", int = hits);
+        assert!(first.is_some() && second.is_some(), "缓存后仍应返回解析结果");
+        assert_eq!(
+            first.as_ref().unwrap().skin.alpha,
+            second.as_ref().unwrap().skin.alpha,
+            "缓存命中结果应与首次一致"
+        );
+        assert!(cached_ms < 800, "缓存命中应远快于推理，实际 {cached_ms}ms");
+        assert!(hits >= 1, "至少命中一次");
+
         let out_path = dir.join(format!("faceparsing_{}.png", name.replace('/', "_").replace(".jpg", "")));
         out.save(&out_path).unwrap();
         eprintln!("[faceparse] saved {}", out_path.display());

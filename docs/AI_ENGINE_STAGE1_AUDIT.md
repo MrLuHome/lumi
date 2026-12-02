@@ -135,4 +135,5 @@ cargo test --test perception_full_parsing -- --nocapture   # 约 3 分钟（debu
   - `acne-side-02`：ROI 633×659，皮肤 61.3%、头发 25.9%、唇 0.6%、嘴内 0.5%（confidence 1.000，**debug 8.0s**）；
   - `teeth_smile_01`：ROI 526×526，皮肤 32.2%、头发 16.0%、眉毛 0.9%、眼睛 0.4%、唇 0.9%、嘴内 0.4%（debug 6.5s）。
   - 可视化：`docs/assets/ai_engine/stage1/faceparsing_*.png`（左原图 / 右分区色块），人眼核对：发际线、眉毛、眼睛、上下唇、嘴内、颈部均分区正确，明显细于现有 6 类整图解析。
-- 尚未接入默认蒙版：接入需要重跑全部磨皮/牙齿真实照片基线并处理性能（debug 每脸 6–8s 太慢，需缓存 + release 实测）。下一轮做接入与 A/B 对比，再决定是否替换 `skin_segmentation::build_skin_mask` 的近似蒙版。
+- 缓存：`parse_face_cached(image, face)` 按「图像尺寸 + ROI 跨步采样 FNV 指纹 + 量化人脸几何」缓存到 96MB LRU（`cache_stats()/clear_cache()`），实测同图同脸第二次调用 **0ms**、两条目占 19.4MB（`tests/face_parsing_real.rs`）。缓存本身不解决首次推理的 6–8s（debug），release 实测后决定是否常驻。
+- 尚未接入默认蒙版：接入需要重跑全部磨皮/牙齿真实照片基线。下一轮做接入与 A/B 对比（新区块蒙版 vs 旧 6 类+几何椭圆，看发际线/唇缘误差与伪影），再决定是否替换 `skin_segmentation::build_skin_mask` 的近似路径。

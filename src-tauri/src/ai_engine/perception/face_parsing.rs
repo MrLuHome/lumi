@@ -12,8 +12,9 @@
 //! 训练数据集为 CelebAMask-HQ（原许可限研究用途）。产品决定「本地可用优先」，
 //! 该模型**不随版本库分发**、由用户脚本下载，文档中如实记录来源。
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tract_onnx::prelude::*;
 
@@ -120,6 +121,206 @@ fn clamp_to_image(value: f32, limit: f32) -> u32 {
     value.round().clamp(0.0, limit).max(0.0) as u32
 }
 
+/// 人脸分区缓存：同一图像 + 同一张人脸只推理一次。
+///
+/// 分区是可选增强，单次推理在 debug 下要 6–8s；缓存键用「图像尺寸 + ROI 跨步采样
+/// 指纹 + 量化后的人脸几何」，不依赖文件路径，因此重新解码同一张图也能命中。
+pub const FACE_PARSE_CACHE_BUDGET_BYTES: usize = 96 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ParseKey {
+    image_w: u32,
+    image_h: u32,
+    face: [u32; 4],
+    sample_hash: u64,
+}
+
+struct ParseEntry {
+    key: ParseKey,
+    parsing: Arc<FaceParsing>,
+    bytes: usize,
+    used: u64,
+}
+
+struct ParseCache {
+    entries: VecDeque<ParseEntry>,
+    bytes: usize,
+    budget: usize,
+    clock: u64,
+    hits: u64,
+    misses: u64,
+}
+
+impl ParseCache {
+    fn new(budget: usize) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            bytes: 0,
+            budget,
+            clock: 0,
+            hits: 0,
+            misses: 0,
+        }
+    }
+
+    fn get(&mut self, key: &ParseKey) -> Option<Arc<FaceParsing>> {
+        self.clock += 1;
+        let position = self.entries.iter().position(|entry| entry.key == *key)?;
+        let mut entry = self.entries.remove(position)?;
+        entry.used = self.clock;
+        let parsing = entry.parsing.clone();
+        self.entries.push_back(entry);
+        self.hits += 1;
+        Some(parsing)
+    }
+
+    fn put(&mut self, key: ParseKey, parsing: Arc<FaceParsing>, bytes: usize) {
+        self.clock += 1;
+        // 单条超过预算一半的解析不入缓存，避免把缓存挤空（40MP 近景脸可能很大）。
+        if bytes > self.budget / 2 {
+            return;
+        }
+        while self.bytes + bytes > self.budget {
+            match self.entries.pop_front() {
+                Some(entry) => self.bytes = self.bytes.saturating_sub(entry.bytes),
+                None => break,
+            }
+        }
+        self.bytes += bytes;
+        self.entries.push_back(ParseEntry {
+            key,
+            parsing,
+            bytes,
+            used: self.clock,
+        });
+    }
+
+    fn stats(&self) -> (u64, u64, usize, usize) {
+        (self.hits, self.misses, self.bytes, self.entries.len())
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
+
+static CACHE: OnceLock<Mutex<ParseCache>> = OnceLock::new();
+
+fn cache() -> &'static Mutex<ParseCache> {
+    CACHE.get_or_init(|| Mutex::new(ParseCache::new(FACE_PARSE_CACHE_BUDGET_BYTES)))
+}
+
+fn hash_samples(image: &Image16, x0: u32, y0: u32, width: u32, height: u32) -> u64 {
+    // FNV-1a：每个方向 16 个采样点，共 256 个像素；对尺寸/缩放的敏感性足够，
+    // 且强度远低于逐像素哈希（后者在 1600px 上也要 1ms 级别）。
+    let mut hash = 0xcbf29ce484222325u64;
+    let steps = 16u32;
+    for row in 0..steps {
+        let y = y0 + (row * height / steps).min(height.saturating_sub(1));
+        for column in 0..steps {
+            let x = x0 + (column * width / steps).min(width.saturating_sub(1));
+            let pixel = image.get_pixel(x, y).0;
+            for channel in 0..3 {
+                hash ^= pixel[channel] as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+        }
+    }
+    hash
+}
+
+fn parse_key(image: &Image16, face: &FaceFrame, roi: (u32, u32, u32, u32)) -> ParseKey {
+    let (image_w, image_h) = image.dimensions();
+    let quantize = |value: f32| -> u32 { (value * 4096.0).round().clamp(0.0, 1.0e9) as u32 };
+    ParseKey {
+        image_w,
+        image_h,
+        face: [
+            quantize(face.x),
+            quantize(face.y),
+            quantize(face.width),
+            quantize(face.height),
+        ],
+        sample_hash: hash_samples(image, roi.0, roi.1, roi.2, roi.3),
+    }
+}
+
+fn parsing_bytes(parsing: &FaceParsing) -> usize {
+    let mask_bytes = |mask: &Mask| mask.alpha.len() * std::mem::size_of::<f32>();
+    mask_bytes(&parsing.skin)
+        + mask_bytes(&parsing.hair)
+        + mask_bytes(&parsing.lips)
+        + mask_bytes(&parsing.mouth_inner)
+        + mask_bytes(&parsing.eyes)
+        + mask_bytes(&parsing.brows)
+        + mask_bytes(&parsing.head)
+        + std::mem::size_of::<FaceParsing>()
+}
+
+/// 人脸分区裁剪框：以人脸框中心为中心、边长 = 人脸框长边 × 1.25 的正方形（再夹到图内）。
+fn face_roi(image: &Image16, face: &FaceFrame) -> (u32, u32, u32, u32) {
+    let (image_w, image_h) = image.dimensions();
+    let image_w_f = image_w as f32;
+    let image_h_f = image_h as f32;
+    let face_w = (face.width * image_w_f).max(1.0);
+    let face_h = (face.height * image_h_f).max(1.0);
+    let center_x = (face.x + face.width * 0.5) * image_w_f;
+    let center_y = (face.y + face.height * 0.5) * image_h_f;
+    let side = (face_w.max(face_h) * 1.25).max(24.0);
+    let x0 = clamp_to_image(center_x - side * 0.5, (image_w_f - 1.0).max(0.0));
+    let y0 = clamp_to_image(center_y - side * 0.5, (image_h_f - 1.0).max(0.0));
+    let x1 = clamp_to_image(center_x + side * 0.5, image_w_f)
+        .max(x0 + 1)
+        .min(image_w);
+    let y1 = clamp_to_image(center_y + side * 0.5, image_h_f)
+        .max(y0 + 1)
+        .min(image_h);
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// 带缓存的人脸分区。模型缺失返回 `Ok(None)`；失败原因仍如实返回错误。
+pub fn parse_face_cached(
+    image: &Image16,
+    face: &FaceFrame,
+) -> Result<Option<Arc<FaceParsing>>, String> {
+    if !available() {
+        return Ok(None);
+    }
+    let roi = face_roi(image, face);
+    let key = parse_key(image, face, roi);
+    {
+        let mut guard = cache().lock().map_err(|_| "人脸分区缓存锁异常".to_string())?;
+        if let Some(parsing) = guard.get(&key) {
+            return Ok(Some(parsing));
+        }
+        guard.misses += 1;
+    }
+    let Some(parsing) = parse_face(image, face)? else {
+        return Ok(None);
+    };
+    let parsing = Arc::new(parsing);
+    let bytes = parsing_bytes(&parsing);
+    if let Ok(mut guard) = cache().lock() {
+        guard.put(key, parsing.clone(), bytes);
+    }
+    Ok(Some(parsing))
+}
+
+/// 缓存统计：(命中, 未命中, 占用字节, 条目数)。
+pub fn cache_stats() -> (u64, u64, usize, usize) {
+    match cache().lock() {
+        Ok(guard) => guard.stats(),
+        Err(_) => (0, 0, 0, 0),
+    }
+}
+
+pub fn clear_cache() {
+    if let Ok(mut guard) = cache().lock() {
+        guard.clear();
+    }
+}
+
 /// 解析一张人脸。模型缺失/推理失败返回 `Ok(None)`（调用方回退），
 /// 只有「模型存在但通道/形状异常」才返回错误，便于如实报告。
 pub fn parse_face(image: &Image16, face: &FaceFrame) -> Result<Option<FaceParsing>, String> {
@@ -131,18 +332,8 @@ pub fn parse_face(image: &Image16, face: &FaceFrame) -> Result<Option<FaceParsin
     if image_w == 0 || image_h == 0 {
         return Ok(None);
     }
-    // 人脸裁剪：以人脸框中心为中心、边长 = 人脸框长边 × 1.25 的正方形（再夹到图内）。
-    let face_w = (face.width * image_w as f32).max(1.0);
-    let face_h = (face.height * image_h as f32).max(1.0);
-    let center_x = (face.x + face.width * 0.5) * image_w as f32;
-    let center_y = (face.y + face.height * 0.5) * image_h as f32;
-    let side = (face_w.max(face_h) * 1.25).max(24.0);
-    let x0 = clamp_to_image(center_x - side * 0.5, (image_w as f32 - 1.0).max(0.0));
-    let y0 = clamp_to_image(center_y - side * 0.5, (image_h as f32 - 1.0).max(0.0));
-    let x1 = clamp_to_image(center_x + side * 0.5, image_w as f32).max(x0 + 1).min(image_w);
-    let y1 = clamp_to_image(center_y + side * 0.5, image_h as f32).max(y0 + 1).min(image_h);
-    let roi_w = x1 - x0;
-    let roi_h = y1 - y0;
+    let (x0, y0, roi_w, roi_h) = face_roi(image, face);
+    let (x1, y1) = (x0 + roi_w, y0 + roi_h);
 
     // 预处理：最近邻 + 双线性缩小到 512×512，RGB，ImageNet 均值/方差归一化。
     let mut plane = vec![0f32; 3 * INPUT_SIDE * INPUT_SIDE];
