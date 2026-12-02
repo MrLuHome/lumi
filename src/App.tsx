@@ -4,27 +4,14 @@ import { ArrowLeft } from "lucide-react";
 import { TopBar } from "./components/TopBar";
 import { LibraryRail } from "./components/LibraryRail";
 import { CanvasStage } from "./components/CanvasStage";
-import { SmartPanel } from "./components/SmartPanel";
-import { PresetPanel } from "./components/PresetPanel";
 import { BatchWorkspace } from "./components/BatchWorkspace";
 import { SlimRail } from "./components/slim/SlimRail";
 import { RawPanel } from "./components/RawPanel";
-import { ColorPanel } from "./components/ColorPanel";
-import { PerformancePanel } from "./components/PerformancePanel";
-import { AiPortraitPanel } from "./components/AiPortraitPanel";
 import { ModelHubPanel } from "./components/ModelHubPanel";
 import { OneClickPanel } from "./components/slim/OneClickPanel";
 import { ManualPanel } from "./components/slim/ManualPanel";
-import { RepairPanel } from "./components/slim/RepairPanel";
-import { BeautyPolishPanel } from "./components/slim/BeautyPolishPanel";
-import { SkyPanel } from "./components/slim/SkyPanel";
-import { SubjectMaskPanel } from "./components/SubjectMaskPanel";
-import { LocalAdjustPanel } from "./components/slim/LocalAdjustPanel";
-import { SmartColorPanel } from "./components/slim/SmartColorPanel";
-import { HistoryPanel } from "./components/slim/HistoryPanel";
 import { StatusBar } from "./components/StatusBar";
 import { Toast } from "./components/ui/Toast";
-import { LEGACY_PANELS_ENABLED } from "./components/slim/featureFlags";
 import { usePreviewRenderer } from "./hooks/usePreviewRenderer";
 import {
   detectFaces,
@@ -601,9 +588,6 @@ export default function App() {
     };
   }, [handleImport, handleExport, handleSaveProject, handleOpenProject]);
 
-  // 开关只在需要整体回滚时关掉：旧面板不再渲染，右栏始终回到双入口。
-  const showLegacy = LEGACY_PANELS_ENABLED && workspace !== "edit";
-
   return (
     <div className={`app ${platformClass()}`}>
       <TopBar
@@ -637,58 +621,26 @@ export default function App() {
           onEntry={setSlimEntry}
           onLegacyWorkspace={setWorkspace}
         />
-        {showLegacy && workspace === "batch" ? (
+        {workspace === "batch" ? (
           <LegacyHost label="批量处理" wide onBack={() => setSlimEntry(slimEntry)}>
             <BatchWorkspace />
+          </LegacyHost>
+        ) : workspace === "raw" ? (
+          <LegacyHost label="RAW 显影" onBack={() => setSlimEntry(slimEntry)}>
+            <RawPanel />
+          </LegacyHost>
+        ) : workspace === "models" ? (
+          <LegacyHost label="模型状态" onBack={() => setSlimEntry(slimEntry)}>
+            <ModelHubPanel />
           </LegacyHost>
         ) : (
           <>
             <LibraryRail photos={photos} activeId={activeId} onImport={handleImport} />
             <CanvasStage photo={photo} effectUrl={effectUrl} onImport={handleImport} />
-            {!showLegacy ? (
-              slimEntry === "oneclick" ? (
-                <OneClickPanel photo={photo} />
-              ) : slimEntry === "repair" ? (
-                <RepairPanel photo={photo} />
-              ) : slimEntry === "beauty" ? (
-                <BeautyPolishPanel photo={photo} />
-              ) : slimEntry === "subject" ? (
-                <SubjectMaskPanel photo={photo} />
-              ) : slimEntry === "sky" ? (
-                <SkyPanel photo={photo} />
-              ) : slimEntry === "local" ? (
-                <LocalAdjustPanel photo={photo} />
-              ) : slimEntry === "color" ? (
-                <SmartColorPanel photo={photo} />
-              ) : slimEntry === "history" ? (
-                <HistoryPanel photo={photo} />
-              ) : slimEntry === "presets" ? (
-                <PresetPanel />
-              ) : (
-                <ManualPanel photo={photo} />
-              )
+            {slimEntry === "manual" ? (
+              <ManualPanel photo={photo} />
             ) : (
-              <LegacyHost
-                label={workspace === "raw" ? "RAW 显影" : "这个功能"}
-                onBack={() => setSlimEntry(slimEntry)}
-              >
-                {/* 旧面板代码全部保留，只是从主入口隐藏（见 featureFlags）。 */}
-                {workspace === "smart" ? (
-                  <SmartPanel />
-                ) : workspace === "presets" ? (
-                  <PresetPanel />
-                ) : workspace === "raw" ? (
-                  <RawPanel />
-                ) : workspace === "color" ? (
-                  <ColorPanel />
-                ) : workspace === "performance" ? (
-                  <PerformancePanel />
-                ) : workspace === "ai" ? (
-                  <AiPortraitPanel photo={photo} />
-                ) : workspace === "models" ? (
-                  <ModelHubPanel />
-                ) : null}
-              </LegacyHost>
+              <OneClickPanel photo={photo} />
             )}
           </>
         )}

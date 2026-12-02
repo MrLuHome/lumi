@@ -5,19 +5,17 @@
  * 旧面板代码**不删**，只用这里控制可达性，便于回滚与老用户找回能力。
  */
 
-/** 主界面是否使用双入口（false 时回退到旧的九工作区切换）。 */
-export const SLIM_UI_ENABLED = true;
-
-/** 旧面板（批量 / RAW / 预设 / 色彩 / 性能 / AI 人像 / 组件仓库）是否编译进产物。 */
-export const LEGACY_PANELS_ENABLED = true;
-
 /**
- * 「文件」菜单里保留的旧能力入口（主理人裁决 Q3：能力不删，但不能出现在主入口）。
- * 批量处理与 RAW 影楼/专业用户还在用，所以留菜单入口；其余旧面板彻底隐藏。
+ * 「文件」菜单里保留的基础能力入口。
+ *
+ * 产品精简（核心引擎优先）：普通界面只保留导入 / 一键精修 / 手动调整（磨皮、
+ * 瘦脸、瘦身、基础调整）/ 对比 / 导出；批量、RAW、模型状态属于基础能力，
+ * 放在「文件」菜单里，不占主界面入口。
  */
-export const LEGACY_MENU_ITEMS: { workspace: "batch" | "raw"; label: string }[] = [
+export const LEGACY_MENU_ITEMS: { workspace: "batch" | "raw" | "models"; label: string }[] = [
   { workspace: "batch", label: "批量处理…" },
   { workspace: "raw", label: "RAW 显影…" },
+  { workspace: "models", label: "模型状态…" },
 ];
 
 /**

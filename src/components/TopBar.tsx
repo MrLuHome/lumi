@@ -4,7 +4,7 @@ import { Menu } from "./ui/Menu";
 import { compareActionLabel } from "../lib/compareModes";
 import type { CompareMode } from "../state/editorStore";
 import { isDesktopRuntime } from "../lib/platform";
-import { LEGACY_MENU_ITEMS, LEGACY_PANELS_ENABLED } from "./slim/featureFlags";
+import { LEGACY_MENU_ITEMS } from "./slim/featureFlags";
 
 async function closeWindow() {
   if (!isDesktopRuntime()) return;
@@ -85,16 +85,12 @@ export function TopBar({
             "separator",
             { label: "导出当前照片…", shortcut: "⌘E", disabled: !photo, onSelect: onExport },
             "separator",
-            ...(LEGACY_PANELS_ENABLED
-              ? [
-                  ...LEGACY_MENU_ITEMS.map((item) => ({
-                    label: item.label,
-                    disabled: !photo,
-                    onSelect: () => onLegacyWorkspace(item.workspace),
-                  })),
-                  "separator" as const,
-                ]
-              : []),
+            ...LEGACY_MENU_ITEMS.map((item) => ({
+              label: item.label,
+              disabled: !photo,
+              onSelect: () => onLegacyWorkspace(item.workspace),
+            })),
+            "separator" as const,
             ...(isDesktopRuntime()
               ? [{ label: "退出 LUMI RETOUCH", onSelect: () => void closeWindow() }]
               : []),

@@ -61,6 +61,10 @@ describe("双入口界面冒烟", () => {
     expect(html).toContain("一键精修");
     expect(html).toContain("手动调整");
     expect(html).toContain("导入");
+    // 产品精简：普通界面不再出现非核心入口。
+    for (const hidden of ["AI 修复", "光影与天空", "局部调色", "智能调色", "滤镜预设", "主体选区", "历史记录"]) {
+      expect(html).not.toContain(hidden);
+    }
     for (const word of BANNED) expect(html).not.toContain(word);
   });
 

@@ -16,13 +16,14 @@ function render(entry: SlimEntry, workspace: Workspace): string {
   );
 }
 
-describe("左侧功能分组", () => {
-  it("渲染任务书要求的全部分组与真实入口", () => {
+describe("左侧功能分组（核心引擎优先）", () => {
+  it("普通界面只保留精修两个入口与批量基础能力", () => {
     const html = render("oneclick", "edit");
-    for (const label of [
-      "精修",
-      "一键精修",
-      "手动调整",
+    for (const label of ["精修", "一键精修", "手动调整", "基础能力", "批量处理"]) {
+      expect(html).toContain(label);
+    }
+    // 精简：非核心入口不得出现在普通界面。
+    for (const hidden of [
       "AI 修复",
       "人像美化",
       "光影与天空",
@@ -30,15 +31,16 @@ describe("左侧功能分组", () => {
       "局部调色",
       "智能调色",
       "滤镜预设",
-      "批量处理",
+      "主体选区",
+      "历史记录",
     ]) {
-      expect(html).toContain(label);
+      expect(html).not.toContain(hidden);
     }
   });
 
   it("当前入口高亮且唯一", () => {
-    const html = render("beauty", "edit");
-    expect(html).toContain("人像美化");
+    const html = render("manual", "edit");
+    expect(html).toContain("手动调整");
     expect(html).toContain('aria-pressed="true"');
     // 只有一个按钮处于按下状态。
     expect(html.match(/aria-pressed="true"/g)?.length).toBe(1);

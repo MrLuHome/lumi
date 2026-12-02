@@ -1,4 +1,4 @@
-import { Cloud, Eraser, Hand, History, Layers, Palette, ScanFace, SlidersHorizontal, Sparkles, Wand2 } from "lucide-react";
+import { Hand, Layers, Sparkles } from "lucide-react";
 import type { SlimEntry } from "../../state/editorStore";
 import type { Workspace } from "../../types";
 
@@ -23,10 +23,14 @@ interface RailGroup {
 }
 
 /**
- * 左侧功能分组（任务书 §6）。
+ * 左侧功能分组（核心引擎优先版）。
  *
- * 分组固定为：精修 / AI 修复 / 人像美化 / 光影与天空 / 色彩与滤镜 / 批量处理。
- * 每个条目都对应真实面板（不是占位按钮）；批量处理进入独立宽工作区。
+ * 普通界面只保留两个入口：
+ * - 一键精修：整图自动分析 + 统一强度；
+ * - 手动调整：磨皮、瘦脸、瘦身、基础曝光与色彩（都在同一个面板里，逐项展开）。
+ *
+ * 其余功能（AI 修复 / 换天空 / 局部调色 / 智能调色 / 滤镜预设 / 主体选区 /
+ * 历史面板）代码暂时保留，但不出现在普通界面；批量处理放在「文件」菜单。
  */
 export function SlimRail({ entry, workspace, onEntry, onLegacyWorkspace }: SlimRailProps) {
   const isEdit = workspace === "edit";
@@ -51,84 +55,8 @@ export function SlimRail({ entry, workspace, onEntry, onLegacyWorkspace }: SlimR
       ],
     },
     {
-      title: "AI 修复",
+      title: "基础能力",
       items: [
-        {
-          key: "repair",
-          label: "AI 修复",
-          icon: <Eraser size={14} />,
-          active: isEdit && entry === "repair",
-          onSelect: () => onEntry("repair"),
-        },
-      ],
-    },
-    {
-      title: "人像美化",
-      items: [
-        {
-          key: "beauty",
-          label: "人像美化",
-          icon: <Wand2 size={14} />,
-          active: isEdit && entry === "beauty",
-          onSelect: () => onEntry("beauty"),
-        },
-        {
-          key: "subject",
-          label: "主体选区",
-          icon: <ScanFace size={14} />,
-          active: isEdit && entry === "subject",
-          onSelect: () => onEntry("subject"),
-        },
-      ],
-    },
-    {
-      title: "光影与天空",
-      items: [
-        {
-          key: "sky",
-          label: "光影与天空",
-          icon: <Cloud size={14} />,
-          active: isEdit && entry === "sky",
-          onSelect: () => onEntry("sky"),
-        },
-      ],
-    },
-    {
-      title: "色彩与滤镜",
-      items: [
-        {
-          key: "local",
-          label: "局部调色",
-          icon: <SlidersHorizontal size={14} />,
-          active: isEdit && entry === "local",
-          onSelect: () => onEntry("local"),
-        },
-        {
-          key: "color",
-          label: "智能调色",
-          icon: <Palette size={14} />,
-          active: isEdit && entry === "color",
-          onSelect: () => onEntry("color"),
-        },
-        {
-          key: "presets",
-          label: "滤镜预设",
-          icon: <Sparkles size={14} />,
-          active: isEdit && entry === "presets",
-          onSelect: () => onEntry("presets"),
-        },
-      ],
-    },
-    {
-      title: "批量处理",
-      items: [
-        {
-          key: "history",
-          label: "历史记录",
-          icon: <History size={14} />,
-          active: isEdit && entry === "history",
-          onSelect: () => onEntry("history"),
-        },
         {
           key: "batch",
           label: "批量处理",

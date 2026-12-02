@@ -788,16 +788,7 @@ export interface ExportResult {
 
 /* ------------------------- 第六轮：智能精修 / 预设 / 批量 ------------------------- */
 
-export type Workspace =
-  | "edit"
-  | "smart"
-  | "presets"
-  | "batch"
-  | "raw"
-  | "color"
-  | "performance"
-  | "ai"
-  | "models";
+export type Workspace = "edit" | "batch" | "raw" | "models";
 
 /** 第七轮：RAW 显影参数，与 Rust `RawDevelopParams` 对应。 */
 export type WbMode = "camera" | "auto" | "custom";
