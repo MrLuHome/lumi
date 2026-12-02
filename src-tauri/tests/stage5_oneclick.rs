@@ -96,6 +96,7 @@ fn one_click_plan_slims_body_without_manual_mask_on_real_photo() -> AppResult<()
         "subject-1",
         SlimStyle::Natural,
         100.0,
+        None,
     );
     eprintln!(
         "[stage5] 自动瘦身计划 skipped={} shape={:?} notes={:?}",
@@ -200,6 +201,7 @@ fn one_click_body_plan_is_neutral_when_no_person_is_found() {
         "subject-1",
         SlimStyle::Natural,
         100.0,
+        None,
     );
     assert!(plan.skipped, "没有人物时必须跳过而不是乱瘦");
     assert!(plan.shape.is_neutral());

@@ -258,6 +258,12 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
         }
         let bodyWrites: NonNullable<typeof plan.body> = [];
         const subjectMask = current.subjectMask;
+        // 画面构成：交给后端判断「自动瘦身」是否可信（近景/多人不自动瘦）。
+        const faceCount = faces.faces.length;
+        const maxFaceHeightRatio = faces.faces.reduce(
+          (max, face) => Math.max(max, face.height / Math.max(1, faces.imageHeight)),
+          0,
+        );
         if (strength > 0) {
           try {
             // 没有手绘人物选区时，后端会回退到自动人物近似解析；
@@ -268,6 +274,7 @@ export function OneClickPanel({ photo }: { photo: PhotoAsset | null }) {
               "subject-1",
               mode,
               strength,
+              { faceCount, maxFaceHeightRatio },
             );
             if (!bodyPlan.skipped) {
               bodyWrites = [{ subjectId: bodyPlan.subjectId, shape: bodyPlan.shape }];

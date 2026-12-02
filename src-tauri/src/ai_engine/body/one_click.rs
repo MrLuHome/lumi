@@ -22,13 +22,34 @@ pub struct BodyShapePlan {
     pub skipped: bool,
 }
 
+/// 画面构成提示（由人脸检测结果换算），用于判断「自动瘦身」是否可信。
+///
+/// 只影响**没有手绘人物选区**时的自动回退；用户手绘选区一律按用户意图执行。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyComposition {
+    /// 检出的人脸数量。
+    pub face_count: usize,
+    /// 最大人脸占画面高度的比例（0..1）。
+    pub max_face_height_ratio: f32,
+}
+
+/// 自动瘦身的安全上限：人物蒙版覆盖率超过该值，说明画面被人挡住大半，
+/// 看不到足够的腰腿，自动瘦身容易把肩膀/胸口挤变形。
+pub const AUTO_BODY_MAX_COVERAGE: f32 = 0.55;
+/// 人脸占画面高度超过该值，视为近景人像（半身/大头照），不自动瘦身。
+pub const AUTO_BODY_MAX_FACE_HEIGHT_RATIO: f32 = 0.32;
+
 /// 由预览图 + 人物选区（可为空）生成瘦身计划。
+///
+/// `composition` 来自人脸检测；`None` 表示调用方拿不到检测结果，此时只做
+/// 蒙版覆盖率检查（保持向后兼容）。
 pub fn plan_body_shape_with_auto_mask(
     working: &Image16,
     mask: &SubjectMaskParams,
     subject_id: &str,
     style: SlimStyle,
     strength: f32,
+    composition: Option<BodyComposition>,
 ) -> BodyShapePlan {
     let mut notes: Vec<String> = Vec::new();
     let subject = if mask.has_content() {
@@ -42,6 +63,46 @@ pub fn plan_body_shape_with_auto_mask(
                 confidence: 0.0,
                 notes: vec![
                     "未绘制人物选区，且自动人物识别未找到可用人物；请手绘人物选区后再试".into(),
+                ],
+                skipped: true,
+            };
+        }
+        if let Some(info) = composition {
+            if info.face_count >= 2 {
+                return BodyShapePlan {
+                    subject_id: subject_id.into(),
+                    shape: BodyShape::default(),
+                    confidence: 0.0,
+                    notes: vec![
+                        "检测到多张人脸：自动瘦身只支持单人照片，已跳过；请手绘人物选区后在「瘦身」里手动调整"
+                            .into(),
+                    ],
+                    skipped: true,
+                };
+            }
+            if info.max_face_height_ratio > AUTO_BODY_MAX_FACE_HEIGHT_RATIO {
+                return BodyShapePlan {
+                    subject_id: subject_id.into(),
+                    shape: BodyShape::default(),
+                    confidence: 0.0,
+                    notes: vec![
+                        "近景人像（人脸占画面较大），身体不可见，已跳过自动瘦身（避免只拍到上半身时被挤变形）；如需瘦身请手绘人物选区"
+                            .into(),
+                    ],
+                    skipped: true,
+                };
+            }
+        }
+        let pixels = (auto.alpha.len() as f32).max(1.0);
+        let coverage = auto.alpha.iter().filter(|value| **value > 0.5).count() as f32 / pixels;
+        if coverage > AUTO_BODY_MAX_COVERAGE {
+            return BodyShapePlan {
+                subject_id: subject_id.into(),
+                shape: BodyShape::default(),
+                confidence: 0.0,
+                notes: vec![
+                    "人物占满画面大部分区域，看不到足够的腰腿，已跳过自动瘦身（避免只拍到上半身时被挤变形）；如需瘦身请手绘人物选区"
+                        .into(),
                 ],
                 skipped: true,
             };

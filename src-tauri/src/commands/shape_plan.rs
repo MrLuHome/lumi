@@ -106,7 +106,16 @@ pub async fn plan_body_shape(
     subject_id: String,
     style: String,
     strength: f32,
+    face_count: Option<usize>,
+    max_face_height_ratio: Option<f32>,
 ) -> AppResult<BodyShapePlan> {
+    let composition = match (face_count, max_face_height_ratio) {
+        (Some(count), Some(ratio)) => Some(crate::ai_engine::body::one_click::BodyComposition {
+            face_count: count,
+            max_face_height_ratio: ratio,
+        }),
+        _ => None,
+    };
     let style = parse_style(&style);
     let cache = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -118,6 +127,7 @@ pub async fn plan_body_shape(
             &subject_id,
             style,
             strength,
+            composition,
         ))
     })
     .await

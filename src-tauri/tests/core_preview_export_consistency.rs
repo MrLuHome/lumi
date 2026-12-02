@@ -82,6 +82,7 @@ fn params_for(image: &Image16, faces: &[FaceFrame]) -> EditParams {
         "subject-1",
         SlimStyle::Natural,
         100.0,
+        None,
     );
     if !plan.skipped {
         let mut adjust = BodyAdjust::new("subject-1");

@@ -353,6 +353,7 @@ export async function planBodyShape(
   subjectId: string,
   style: "natural" | "refined" | "advanced",
   strength: number,
+  composition?: { faceCount: number; maxFaceHeightRatio: number },
 ): Promise<BodyShapePlan> {
   if (!isDesktopRuntime()) throw new Error("瘦身计划需要在桌面端运行");
   return invoke<BodyShapePlan>("plan_body_shape", {
@@ -361,6 +362,8 @@ export async function planBodyShape(
     subjectId,
     style,
     strength,
+    faceCount: composition?.faceCount ?? null,
+    maxFaceHeightRatio: composition?.maxFaceHeightRatio ?? null,
   });
 }
 

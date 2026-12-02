@@ -88,6 +88,7 @@ fn one_click_params(image: &Image16, faces: &[FaceFrame]) -> EditParams {
         "subject-1",
         SlimStyle::Natural,
         100.0,
+        None,
     );
     let mut body = Vec::new();
     if !body_plan.skipped {
