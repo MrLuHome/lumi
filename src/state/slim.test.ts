@@ -733,6 +733,12 @@ describe("旧调整清理", () => {
           manual: { enabled: false, strokes: [] },
         },
       ],
+      body: [
+        {
+          ...defaultBodyAdjust("subject-1"),
+          shape: { ...defaultBodyShape(), waist: 25 },
+        },
+      ],
       faces: [
         {
           faceId: 1,
@@ -744,13 +750,16 @@ describe("旧调整清理", () => {
     };
     const found = auditLegacyAdjustments(legacy);
     const ids = found.map((item) => item.id);
-    expect(ids).toContain("reshape");
     expect(ids).toContain("lut");
     expect(ids).toContain("hsl");
     expect(ids).toContain("legacySkinSmooth");
     expect(ids).toContain("legacyLines");
+    expect(ids).not.toContain("reshape");
+    expect(ids).not.toContain("body");
 
     const cleared = clearLegacyAdjustments(legacy);
+    expect(cleared.reshape).toEqual(legacy.reshape);
+    expect(cleared.body).toEqual(legacy.body);
     expect(auditLegacyAdjustments(cleared)).toEqual([]);
     expect(cleared.skinSmooth).toBe(0);
     expect(cleared.faces[0]?.beauty.foreheadLines).toBe(0);
@@ -915,7 +924,7 @@ describe("store 契约（手动六项）", () => {
     expect(store.getState().history["a"]?.past).toHaveLength(3);
   });
 
-  it("老项目（既有 .lumi 结构）里的塑形/身材/背景/分色/滤镜在加载后仍能被发现并清除", () => {
+  it("老项目里的核心瘦脸/瘦身参数在加载和清理旧调整后仍然保留", () => {
     // 用项目层真实往返一次：写盘 → 读盘 → 审计。clampParams 若丢了这些字段，
     // 「旧调整清理」就会失效，用户再也关不掉看不到的改动。
     const source = createEditorStore();
@@ -955,8 +964,6 @@ describe("store 契约（手动六项）", () => {
     const found = auditLegacyAdjustments(restored.getState().params["a"]!).map((item) => item.id);
     expect(found).toEqual(
       expect.arrayContaining([
-        "reshape",
-        "body",
         "background",
         "hsl",
         "lut",
@@ -965,8 +972,12 @@ describe("store 契约（手动六项）", () => {
       ]),
     );
 
+    const beforeClear = restored.getState().params["a"]!;
     restored.getState().clearLegacyAdjustments();
-    expect(auditLegacyAdjustments(restored.getState().params["a"]!)).toEqual([]);
+    const afterClear = restored.getState().params["a"]!;
+    expect(auditLegacyAdjustments(afterClear)).toEqual([]);
+    expect(afterClear.reshape).toEqual(beforeClear.reshape);
+    expect(afterClear.body).toEqual(beforeClear.body);
   });
 });
 
