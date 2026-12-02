@@ -322,16 +322,37 @@ pub fn apply_repair_layers(
             feather_px,
         };
         match repair(image, &request, cancel) {
-            Ok(outcome) => reports.push(RepairLayerReport {
-                layer_id: layer.id,
-                feature: feature.id(),
-                method_used: Some(outcome.quality.method_used),
-                filled_px: outcome.quality.filled_px,
-                region_pixels: outcome.region_pixels,
-                coverage: outcome.coverage,
-                degraded: outcome.quality.degraded.map(|degrade| degrade.id()),
-                note: None,
-            }),
+            Ok(outcome) => {
+                let image_pixels = (image.width() as u64) * (image.height() as u64);
+                let large_region = outcome.region_pixels as f32 > image_pixels as f32 * 0.006;
+                let note = if large_region
+                    && matches!(feature, RepairFeature::Tattoo | RepairFeature::Beard)
+                {
+                    Some(
+                        "选区较大：当前没有纹理修复模型，大面积祛纹身/去胡渣只能用近似填充（可能发糊、不自然），建议缩小选区或等待模型接入"
+                            .to_string(),
+                    )
+                } else if large_region && matches!(feature, RepairFeature::Passerby | RepairFeature::Object)
+                    && outcome.quality.degraded.is_some()
+                {
+                    Some(
+                        "选区较大且没有找到可用的相似纹理来源，已退化为扩散填充；建议缩小选区或换用手动涂抹更贴合的区域"
+                            .to_string(),
+                    )
+                } else {
+                    None
+                };
+                reports.push(RepairLayerReport {
+                    layer_id: layer.id,
+                    feature: feature.id(),
+                    method_used: Some(outcome.quality.method_used),
+                    filled_px: outcome.quality.filled_px,
+                    region_pixels: outcome.region_pixels,
+                    coverage: outcome.coverage,
+                    degraded: outcome.quality.degraded.map(|degrade| degrade.id()),
+                    note,
+                });
+            }
             Err(AppError::InvalidInput(message)) => reports.push(RepairLayerReport {
                 layer_id: layer.id,
                 feature: feature.id(),
@@ -366,6 +387,47 @@ pub fn selection_from_stroke(points: &[(f32, f32)], radius: f32) -> RepairSelect
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn noise_image(width: u32, height: u32) -> Image16 {
+        let mut image = Image16::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let seed = (x as u32).wrapping_mul(2654435761) ^ (y as u32).wrapping_mul(40503);
+                let value = 40000 + (seed % 8000) as u16;
+                image.put_pixel(x, y, image::Rgba([value, value, value, 65535]));
+            }
+        }
+        image
+    }
+
+    #[test]
+    fn large_tattoo_region_carries_honest_limitation_note() {
+        let mut image = noise_image(800, 600);
+        let layer = RepairLayer {
+            id: 7,
+            feature: RepairFeatureKind::Tattoo,
+            method: RepairMethodKind::Auto,
+            enabled: true,
+            strokes: Vec::new(),
+            points: vec![RepairPoint {
+                x: 0.5,
+                y: 0.5,
+                radius: 0.15,
+            }],
+            invert: false,
+            strength: 1.0,
+            feather_px: 2,
+        };
+        let reports =
+            apply_repair_layers(&mut image, &[layer], &CancelToken::default()).expect("repair");
+        let report = &reports[0];
+        assert!(report.filled_px > 0);
+        let note = report.note.as_deref().unwrap_or_default();
+        assert!(
+            note.contains("纹理修复模型") && note.contains("建议缩小选区"),
+            "大面积祛纹身必须如实提示限制，实际 note={note:?}"
+        );
+    }
 
     #[test]
     fn capability_table_is_honest_about_auto_detection() {

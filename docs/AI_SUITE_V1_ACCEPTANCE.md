@@ -23,8 +23,8 @@
 | # | 功能 | 状态 | UI 入口 | 后端实现 | 真实照片证据 |
 |---|------|------|---------|----------|--------------|
 | 1 | AI 去路人 | Partial | 「AI 修复」→ 去路人 | `ai_engine/repair/` + `ai_engine/inpaint/`（Patch 平移合成 / 扩散填充），管线 0.01 阶段 | `docs/assets/ai_suite/stage2/street_scene_01_remove_passerby.png`（含真实失败降级案例） |
-| 2 | AI 祛纹身 | Partial | 「AI 修复」→ 祛纹身 | 同上（皮肤蒙版 + 手动涂抹 + 纹理补丁） | 能力表 UI 如实标注 autoDetect=false |
-| 3 | AI 去胡渣 | Partial | 「AI 修复」→ 去胡渣 | 同上（皮肤邻域纹理补丁） | 不宣称 AI 自动去胡渣（UI 文案说明） |
+| 2 | AI 祛纹身 | Partial | 「AI 修复」→ 祛纹身 | 手动涂抹 + Patch/Fill；**真实照片实测：大面积纹身得到模糊抹痕，不可交付**（`stage2_visuals.rs`） | 能力表 UI 如实标注 autoDetect=false；选区 >0.6% 图像自动 warning「效果有限，建议缩小选区」 |
+| 3 | AI 去胡渣 | Partial | 「AI 修复」→ 去胡渣 | 同上；真实照片实测大面积狐渣/胡渣区域被模糊抹平、嘴唇受损，不可交付 | 不宣称 AI 自动去胡渣；大选区自动 warning；只有小面积可用 |
 | 4 | AI 消除穿帮 | Partial | 「AI 修复」→ 消除穿帮 | 同上；选区外逐像素保护有测试断言 | `test-assets/ai-suite/clutter_object_01.jpg` 回归 |
 | 5 | AI 补光 | Partial | 「人像美化」→ 补光四模式 | `ai_engine/retouch/relight.rs`，管线 0.51 阶段 | `docs/assets/ai_suite/stage3/*_relight*.png`（5 张真人照） |
 | 6 | 换天空 | Partial | 「光影与天空」→ 六个预设 + 自定义图 | `ai_engine/sky/`（梯度+连通性选区、程序化渐变/自定义素材、环境光协调、边缘羽化），管线 0.53 阶段 | `docs/assets/ai_suite/stage4/sky_island_dusk_01_sky_sunset.png`（成功）；`sky_trees_01_*.png`（强遮挡兜底：coverage 0.696、mode=occluded、非 AI 明示） |
