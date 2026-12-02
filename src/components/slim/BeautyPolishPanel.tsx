@@ -103,7 +103,7 @@ export function BeautyPolishPanel({ photo }: { photo: PhotoAsset | null }) {
             }
           />
           <p className="beauty-polish-hint">
-            只匀化低频明暗，高频纹理保留；需要真实皮肤蒙版，没检测到人脸时不会执行。
+            只匀化低频明暗，高频纹理保留；需要真实的皮肤选区，没检测到人脸时不会执行。
           </p>
         </div>
 

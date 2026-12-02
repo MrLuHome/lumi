@@ -6,6 +6,9 @@ import { OneClickNotices, OneClickPanel, toNormalizedFace } from "./OneClickPane
 import { ManualNotice, ManualPanel } from "./ManualPanel";
 import { SubjectMaskPanel } from "../SubjectMaskPanel";
 import { SkyPanel } from "./SkyPanel";
+import { BeautyPolishPanel } from "./BeautyPolishPanel";
+import { SmartColorPanel } from "./SmartColorPanel";
+import { LocalAdjustPanel } from "./LocalAdjustPanel";
 import { RepairPanel } from "./RepairPanel";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { HistoryPanel } from "./HistoryPanel";
@@ -91,6 +94,38 @@ describe("双入口界面冒烟", () => {
     expect(html).toContain("画面中的白色圆圈就是笔刷作用范围");
     expect(html).toContain("画笔大小");
     expect(html).toContain("repair-canvas");
+    for (const word of BANNED) expect(html).not.toContain(word);
+  });
+
+
+  it("人像美化面板渲染中性灰/牙齿/补光三组操作，且不暴露技术术语", () => {
+    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
+    const html = renderToStaticMarkup(createElement(BeautyPolishPanel, { photo: photo() }));
+    expect(html).toContain("人像美化");
+    expect(html).toContain("中性灰磨皮");
+    expect(html).toContain("牙齿美白");
+    expect(html).toContain("补光");
+    for (const word of BANNED) expect(html).not.toContain(word);
+  });
+
+  it("智能调色面板渲染影调/追色/分色入口，且不暴露技术术语", () => {
+    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
+    const html = renderToStaticMarkup(createElement(SmartColorPanel, { photo: photo() }));
+    expect(html).toContain("智能调色");
+    expect(html).toContain("AI 追色 2.0");
+    expect(html).toContain("HSL 分色");
+    for (const word of BANNED) expect(html).not.toContain(word);
+  });
+
+  it("局部调色面板渲染画笔/线性/径向与主体/背景入口，且不暴露技术术语", () => {
+    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
+    const html = renderToStaticMarkup(createElement(LocalAdjustPanel, { photo: photo() }));
+    expect(html).toContain("局部调色");
+    expect(html).toContain("画笔");
+    expect(html).toContain("线性");
+    expect(html).toContain("径向");
+    expect(html).toContain("主体");
+    expect(html).toContain("背景");
     for (const word of BANNED) expect(html).not.toContain(word);
   });
 

@@ -7,7 +7,7 @@ import {
   type EditParams,
   type HslKey,
 } from "../../state/params";
-import { selectEffectUrl, useEditorStore } from "../../state/editorStore";
+import { selectActiveParams, selectEffectUrl, useEditorStore } from "../../state/editorStore";
 import { importColorReference, suggestColorAdjustments } from "../../lib/backend";
 import { isDesktopRuntime } from "../../lib/platform";
 import { Slider } from "../ui/Slider";
@@ -69,7 +69,7 @@ function neutralHslChannel() {
 /** 智能调色面板（阶段 5）：专业影调/色彩参数 + 统计式智能建议。 */
 export function SmartColorPanel({ photo }: { photo: PhotoAsset | null }) {
   const effectUrl = useEditorStore(selectEffectUrl);
-  const params = useEditorStore((state) => (state.activeId ? state.params[state.activeId] : null));
+  const params = useEditorStore(selectActiveParams);
   const updateParam = useEditorStore((state) => state.updateParam);
   const updateParams = useEditorStore((state) => state.updateParams);
   const updateHsl = useEditorStore((state) => state.updateHsl);
@@ -85,7 +85,7 @@ export function SmartColorPanel({ photo }: { photo: PhotoAsset | null }) {
   const [matchMessage, setMatchMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  if (!params) return null;
+  if (!photo || !params) return null;
 
   const channel = params.hsl[hslChannel];
 

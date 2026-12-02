@@ -344,7 +344,7 @@ export function LocalAdjustPanel({ photo }: { photo: PhotoAsset | null }) {
 
       <label className="repair-checkbox">
         <input type="checkbox" checked={editing.invert} onChange={(event) => setEditing((current) => ({ ...current, invert: event.target.checked }))} />
-        反选蒙版
+        反选选区
       </label>
 
       <div className="repair-actions">

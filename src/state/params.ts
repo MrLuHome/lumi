@@ -531,8 +531,8 @@ export const LOCAL_MASK_KINDS: LocalMaskKindOption[] = [
   { key: "brush", label: "画笔", hint: "手动涂抹要调整的区域" },
   { key: "linear", label: "线性", hint: "沿一条线做渐变的局部调整" },
   { key: "radial", label: "径向", hint: "以椭圆为中心的局部调整" },
-  { key: "subject", label: "主体", hint: "需要先在人物蒙版里涂抹主体（本地手动蒙版，不是 AI 分割）" },
-  { key: "background", label: "背景", hint: "主体蒙版的反选，需要先有主体蒙版" },
+  { key: "subject", label: "主体", hint: "需要先在人物选区里涂抹主体（本地手动选区，不是 AI 自动抠图）" },
+  { key: "background", label: "背景", hint: "主体选区的反选，需要先画好主体选区" },
 ];
 
 export interface LocalLinearMask {
