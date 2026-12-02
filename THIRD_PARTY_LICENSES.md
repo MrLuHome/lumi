@@ -54,7 +54,7 @@
 | 名称 | 版本或 commit | 来源链接 | 许可证 | 是否允许商用 | 分发/再分发方式 | 备注（附加条款、CLA、引用要求） |
 | --- | --- | --- | --- | --- | --- | --- |
 | YuNet face detection ONNX | 2023mar | https://huggingface.co/opencv/face_detection_yunet（镜像自 OpenCV Zoo） | MIT | 是（MIT 允许商业使用与再分发） | 打包进 Tauri `bundle.resources`，路径 `resources/models/yunet/` | 文件：`face_detection_yunet_2023mar.onnx`；SHA256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`；大小 232,589 字节；输入 `1×3×640×640` float32 BGR（0..255）；输出 12 个张量：`cls_8/16/32`、`obj_8/16/32`、`bbox_8/16/32`、`kps_8/16/32`；CPU 推理（tract）。必须随包保留 MIT LICENSE 原文（`resources/models/yunet/LICENSE`） |
-| 皮肤区域分割权重（第三轮） | — | — | — | 未打包 | 不随包分发 | **当前没有可确认允许商用的权重，因此未打包任何分割模型。** 评估过 BiSeNet Face Parsing / CelebAMask-HQ 系权重、InsightFace 系解析模型与 MediaPipe Face Mesh：前两者的训练数据（CelebAMask-HQ 等）与权重条款多限制研究用途，仓库代码许可证不能推断权重可商用；MediaPipe Face Mesh 为 Apache-2.0，但 tflite→ONNX 转换后的权重分发与 tract 算子兼容性尚未完成法律与技术验证。第三轮实际使用自研关键点几何蒙版（YuNet 5 点 + 肤色似然），未使用任何未审查授权的权重。`skin_segmentation/model.rs` 保留注册表与商用许可闸门，后续拿到书面商用授权后按 SHA256 与许可证白名单校验加载。 |
+| MediaPipe Selfie Multiclass 256×256 皮肤解析 ONNX | 256x256 / ONNX 转换版 | https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite（官方源）；转换说明见 `src-tauri/resources/models/skin/CONVERSION.md` | Apache-2.0（随包 LICENSE） | 权重许可允许；训练数据来源未披露，需法务复核 | 随 Tauri `bundle.resources` 分发，`resources/models/skin/` | 文件 `selfie_multiclass_256x256.onnx`；大小 16,453,400 B；SHA256 `485774fe148451ca3f6c53626654b9a5ea34d291fa07ddac53725aa35ec07587`。输入 `[1,3,256,256]` RGB [-1,1]；输出 `[1,6,256,256]` logits。权重/商业使用/再分发按随包 Apache-2.0 LICENSE 与 `docs/MODEL_LICENSE_REGISTER.md` 记录为 Allowed；训练数据集未披露（Unverified），不得宣称整条数据链路已完全清洁。转换产物数值一致性需独立复现。 |
 | 用户自备 ONNX（第八轮） | — | 用户本地文件 | 用户声明（LUMI 固定标记 `UserUnverified`） | 不由 LUMI 判断 | 不随包分发，不进入 `bundle.resources` | 导入后仅复制到 `<app_data>/face-models/<id>/`，SHA256 写入 manifest；不把“用户声明可商用”当作事实，也不包装为官方商业能力。 |
 | 人像/通用分割候选（第五轮评估） | — | — | — | 不引入 | 不下载、不打包 | BiRefNet 权重授权与训练数据条款未完整核验；SAM 2 依赖与桌面分发成本未验证；MediaPipe Pose / `.task` 桌面分发未定且与 tract 不兼容；RVM 为 GPL-3.0。以上均不进入正式版本，详见 `docs/ROUND5_MODEL_LICENSES.md`。第五轮人物蒙版、身材与背景全部为本地确定性算法，未新增权重。 |
 
@@ -84,5 +84,5 @@
 
 - 代码依赖：已登记主要直接依赖，未发现 GPL / AGPL 传染性许可。
 - 模型代码与权重：YuNet 2023mar 已登记来源、版本、SHA256、输入输出格式与 MIT 许可证；模型仅通过官方镜像获取，未做任何微调或再量化。
-- 皮肤分割：**未打包任何第三方分割权重**。本轮使用自研关键点几何蒙版与 YCbCr 肤色似然；`ai_engine::skin_segmentation::model` 中的注册表为空，加载前会校验许可证白名单与 SHA256，非商用权重会被拒绝。
+- 皮肤分割：已随包登记 MediaPipe Selfie Multiclass 256×256 ONNX，代码通过模型注册表、许可闸门与 SHA256 校验后推理；训练数据集未披露（Unverified），许可风险仍需法务复核。加载/推理失败会回退几何蒙版。
 - 数据：自动化测试照片集仅用于本地测试，来源授权待确认；第三轮新增测试全部使用程序生成的合成图，不含真实肖像；未引入训练数据集。
