@@ -118,6 +118,7 @@ pub fn run() {
         .manage(gpu::ComputeEngine::new())
         .invoke_handler(tauri::generate_handler![
             commands::library::pick_images,
+            commands::file_ops::reveal_in_file_manager,
             commands::library::load_images,
             commands::render::render_preview,
             commands::render::cancel_render,

@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Copy,
   FolderOpen,
+  FolderSearch,
   Pause,
   Play,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
   batchStatus,
   pickBatchOutputDir,
   subscribeBatchProgress,
+  revealInFileManager,
 } from "../lib/backend";
 import {
   COPY_GROUPS,
@@ -219,6 +221,18 @@ export function BatchWorkspace() {
       notify("error", toMessage(failure));
     }
   }, [setOutputDir, notify]);
+
+  const handleReveal = useCallback(
+    async (path: string | null | undefined) => {
+      if (!path) return;
+      try {
+        await revealInFileManager(path);
+      } catch (failure) {
+        notify("error", toMessage(failure));
+      }
+    },
+    [notify],
+  );
 
   const handleStart = useCallback(async () => {
     if (!outputDir) {
@@ -651,6 +665,15 @@ export function BatchWorkspace() {
                 >
                   <Trash2 size={13} /> 清理完成
                 </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!outputDir}
+                  onClick={() => void handleReveal(outputDir)}
+                  title="在系统文件管理器中打开输出目录"
+                >
+                  <FolderSearch size={13} /> 打开输出文件夹
+                </button>
               </div>
               <div className="batch-task-list">
                 {snapshot.tasks.map((task) => (
@@ -664,9 +687,14 @@ export function BatchWorkspace() {
                       <span style={{ width: `${Math.round(task.progress * 100)}%` }} />
                     </span>
                     {task.outputPath ? (
-                      <span className="task-output" title={task.outputPath}>
+                      <button
+                        type="button"
+                        className="task-output task-output-btn"
+                        title={`在文件管理器中显示：${task.outputPath}`}
+                        onClick={() => void handleReveal(task.outputPath)}
+                      >
                         {task.outputPath.split(/[\\/]/).pop()}
-                      </span>
+                      </button>
                     ) : (
                       <span className="task-output muted">—</span>
                     )}

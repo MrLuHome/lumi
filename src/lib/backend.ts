@@ -377,6 +377,12 @@ export async function segmentationCapability(): Promise<SegmentationCapability> 
   return invoke<SegmentationCapability>("segmentation_capability");
 }
 
+/** 在系统文件管理器中打开输出目录 / 定位文件（本地应用里的「下载」动作）。 */
+export async function revealInFileManager(path: string): Promise<void> {
+  if (!isDesktopRuntime()) throw new Error("打开文件夹需要在桌面端运行");
+  await invoke("reveal_in_file_manager", { path });
+}
+
 /** 生成手动蒙版预览；`mode` 为 overlay（红色遮罩）或 alpha（黑白）。 */
 export async function previewSubjectMask(
   path: string,

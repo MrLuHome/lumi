@@ -7,6 +7,7 @@ pub mod color;
 pub mod color_match;
 pub mod color_suggest;
 pub mod face_intelligence;
+pub mod file_ops;
 pub mod faces;
 pub mod gpu;
 pub mod library;

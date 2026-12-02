@@ -3057,6 +3057,22 @@
   opacity: 0.4;
 }
 
+.task-output-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-3);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.task-output-btn:hover {
+  color: var(--accent, #7dd3fc);
+}
+
 .task-error {
   grid-column: 1 / -1;
   display: flex;
