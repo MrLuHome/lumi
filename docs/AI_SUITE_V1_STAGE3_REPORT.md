@@ -63,6 +63,18 @@
 - 追加真实露牙素材 `test-assets/ai-suite/teeth_smile_01.jpg`（Wikimedia Commons `File:Young_men_smiling_with_teeth,_studio_portrait.jpg`，Knopik-som，CC BY-SA 4.0；本地缩放至 1099×1600）：`detected=true`、`whitened=621 px`、`meanΔ=0.0266`、嘴角外侧亮度差 **0.0000**；
 - 证据图：`docs/assets/ai_suite/stage3/teeth_real/teeth_smile_01_teeth.png`（左原图/右美白后）——真实照片上牙齿去黄变白、唇与牙龈不变。
 
+### 3.3 真实困难场景取证（`stage3_failure_scenarios`）
+
+| 场景 | 素材 | 实测 |
+|---|---|---|
+| 戴眼镜（正脸） | `glasses-frontal-11-bangladesh.jpg` | 覆盖率 0.624；中性灰 60 执行；牙齿未检出→如实跳过；结构扫描 introduced=0、blockiness=1.005；**镜框未被破坏** |
+| 戴眼镜（老人、低覆盖率） | `glasses-elderly-16-rooster.jpg` | 覆盖率 **0.279** → 自动降级到位 0.969，notes 写明「皮肤区域占比较低（28%，可能侧脸或遮挡）：美肤强度已自动降为 97%」；牙齿未检出→跳过；introduced=0、blockiness=0.994 |
+| 强光 | `hardlight-06-rice.jpg` | 自然补光 60：高光保护像素 **27,171**、皮肤区平均变化 0.026；中性灰 40；introduced=0、blockiness=1.004、无接缝警告 |
+| 暗光侧脸 | `lowlight-profile-12-gnuckx.jpg` | 磨皮 60 + 逆光补光 50：高光保护 21、皮肤区变化仅 **0.0032**；introduced=0、blockiness=1.002 |
+
+输出：`docs/assets/ai_suite/stage3/failure/<name>_orig_vs_effect.png`（本地生成，`docs/assets/` 不进版本库）。
+本轮同时修正一处文案 bug：覆盖率降级 note 曾输出「28%%」（格式串 `%%` 与参数同时用），已改为「28%」。
+
 ## 4. 已知限制 / 未验证
 
 1. 牙齿识别基于 YuNet 5 点关键点 + 颜色/连通域，不是语义分割；自适应加宽只是让「露牙多」不被几何漏掉，

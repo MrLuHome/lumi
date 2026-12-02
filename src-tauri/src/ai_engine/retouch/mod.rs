@@ -213,7 +213,7 @@ pub fn apply_face_retouch(
     report.notes = out.quality.notes.clone();
     if scale < 0.999 {
         report.notes.push(format!(
-            "皮肤区域占比较低（{}%%，可能侧脸或遮挡）：美肤强度已自动降为 {}%",
+            "皮肤区域占比较低（{}%，可能侧脸或遮挡）：美肤强度已自动降为 {}%",
             (coverage * 100.0).round() as u32,
             (scale * 100.0).round() as u32
         ));
