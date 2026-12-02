@@ -1039,6 +1039,8 @@ pub enum SkyPresetKind {
     Golden,
     /// 夜空。
     Night,
+    /// 雷雨（暗色乌云渐变）。
+    Storm,
     /// 自定义素材（本地图片路径见 `SkyParams::custom_image`）。
     Custom,
 }
@@ -1052,6 +1054,7 @@ impl SkyPresetKind {
             Self::Overcast => "overcast",
             Self::Golden => "golden",
             Self::Night => "night",
+            Self::Storm => "storm",
             Self::Custom => "custom",
         }
     }
@@ -1064,6 +1067,7 @@ impl SkyPresetKind {
             Self::Overcast => "阴天",
             Self::Golden => "黄金时刻",
             Self::Night => "夜空",
+            Self::Storm => "雷雨",
             Self::Custom => "自定义图片",
         }
     }
@@ -1076,6 +1080,7 @@ impl SkyPresetKind {
             "overcast" => Self::Overcast,
             "golden" => Self::Golden,
             "night" => Self::Night,
+            "storm" => Self::Storm,
             "custom" => Self::Custom,
             _ => return None,
         })

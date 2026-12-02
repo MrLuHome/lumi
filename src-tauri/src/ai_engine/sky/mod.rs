@@ -66,6 +66,11 @@ impl SkyPresetKind {
                 horizon: [0.10, 0.14, 0.28],
                 haze: [0.18, 0.22, 0.36],
             },
+            Self::Storm => SkyColors {
+                top: [0.13, 0.15, 0.19],
+                horizon: [0.34, 0.37, 0.40],
+                haze: [0.44, 0.47, 0.50],
+            },
             Self::Custom => SkyColors {
                 top: [0.20, 0.30, 0.50],
                 horizon: [0.70, 0.80, 0.90],
@@ -703,6 +708,39 @@ pub fn apply_sky(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn six_gradient_presets_are_distinct_and_roundtrip() {
+        let presets = [
+            SkyPresetKind::Sunset,
+            SkyPresetKind::Blue,
+            SkyPresetKind::Overcast,
+            SkyPresetKind::Golden,
+            SkyPresetKind::Night,
+            SkyPresetKind::Storm,
+        ];
+        assert_eq!(presets.len(), 6, "任务书要求六种天空预设");
+        let mut seen_top: Vec<[f32; 3]> = Vec::new();
+        for preset in presets {
+            assert_eq!(SkyPresetKind::from_id(preset.id()), Some(preset));
+            assert!(!preset.label().is_empty());
+            let colors = preset.colors();
+            assert!(
+                !seen_top.contains(&colors.top),
+                "{:?} 的天空顶部颜色与其它预设重复",
+                preset
+            );
+            seen_top.push(colors.top);
+            // 每个预设的顶部必须比地平线更暗（自然天空的明暗关系）。
+            let top_luma = colors.top.iter().sum::<f32>();
+            let horizon_luma = colors.horizon.iter().sum::<f32>();
+            assert!(
+                top_luma < horizon_luma,
+                "{:?} 的顶部不应比地平线更亮",
+                preset
+            );
+        }
+    }
 
     fn sky_ground_image(w: u32, h: u32) -> Image16 {
         let mut image = Image16::new(w, h);

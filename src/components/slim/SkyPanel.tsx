@@ -12,7 +12,7 @@ import {
 import { Slider } from "../ui/Slider";
 import { OriginalViewControls } from "../OriginalViewControls";
 
-const PRESET_KEYS: SkyPresetKind[] = ["sunset", "blue", "overcast", "golden", "night"];
+const PRESET_KEYS: SkyPresetKind[] = ["sunset", "blue", "overcast", "golden", "night", "storm"];
 
 /** 预设的示意色卡（只用于 UI 预览，渲染由后端渐变生成）。 */
 const PRESET_SWATCH: Record<string, string> = {
@@ -21,6 +21,7 @@ const PRESET_SWATCH: Record<string, string> = {
   overcast: "linear-gradient(180deg,#a9adb3 0%,#d8dadd 70%,#eceeef 100%)",
   golden: "linear-gradient(180deg,#5b7fbf 0%,#f0c56a 60%,#f7e1a8 100%)",
   night: "linear-gradient(180deg,#070d24 0%,#14244f 70%,#2c3a63 100%)",
+  storm: "linear-gradient(180deg,#1f2329 0%,#4c5259 65%,#70767c 100%)",
 };
 
 function readFileAsDataUrl(file: File): Promise<string> {

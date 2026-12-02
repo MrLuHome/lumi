@@ -647,6 +647,7 @@ export type SkyPresetKind =
   | "overcast"
   | "golden"
   | "night"
+  | "storm"
   | "custom";
 
 export const SKY_PRESETS: { key: SkyPresetKind; label: string; hint: string }[] = [
@@ -655,6 +656,7 @@ export const SKY_PRESETS: { key: SkyPresetKind; label: string; hint: string }[] 
   { key: "overcast", label: "阴天", hint: "低对比灰白天空，适合柔和光线" },
   { key: "golden", label: "黄金时刻", hint: "暖金色调，适合日出后与日落前" },
   { key: "night", label: "夜空", hint: "深蓝夜空，适合夜景与氛围片" },
+  { key: "storm", label: "雷雨", hint: "暗色乌云渐变，适合阴郁氛围与戏剧感" },
 ];
 
 /** 阶段 4：天空替换参数（无分割模型时为颜色梯度辅助选区的真实降级实现）。 */
@@ -1418,6 +1420,7 @@ export function clampParams(input: EditParams): EditParams {
     "overcast",
     "golden",
     "night",
+    "storm",
     "custom",
   ];
   const preset = skyPresetKeys.includes(sky?.preset as SkyPresetKind)
