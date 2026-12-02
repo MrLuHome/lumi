@@ -685,6 +685,27 @@ export function defaultSky(): SkyParams {
   };
 }
 
+/** 阶段 5：AI 追色 2.0 参数（LAB 统计匹配 + 光影迁移）。 */
+export interface ColorMatchParams {
+  enabled: boolean;
+  referencePath: string | null;
+  strength: number;
+  lightTransfer: number;
+  protectSkin: boolean;
+  protectHighlights: boolean;
+}
+
+export function defaultColorMatch(): ColorMatchParams {
+  return {
+    enabled: false,
+    referencePath: null,
+    strength: 60,
+    lightTransfer: 50,
+    protectSkin: true,
+    protectHighlights: true,
+  };
+}
+
 export interface EditParams {
   exposure: number;
   contrast: number;
@@ -727,6 +748,8 @@ export interface EditParams {
   localAdjustLayers: LocalAdjustLayer[];
   /** 阶段 4：天空替换参数。 */
   sky: SkyParams;
+  /** 阶段 5：AI 追色参数。 */
+  colorMatch: ColorMatchParams;
   hsl: HslParams;
   curves: CurveSet;
   lut: LutSettings | null;
@@ -922,6 +945,7 @@ export function defaultParams(): EditParams {
     relightAmount: 0,
     localAdjustLayers: [],
     sky: defaultSky(),
+    colorMatch: defaultColorMatch(),
     hsl: neutralHsl(),
     curves: emptyCurves(),
     lut: null,
@@ -1409,6 +1433,19 @@ export function clampParams(input: EditParams): EditParams {
     strength: clampValue(sky?.strength, 0, 100),
   };
 
+  const colorMatch = (source.colorMatch ?? {}) as Partial<ColorMatchParams>;
+  next.colorMatch = {
+    enabled: colorMatch.enabled === true,
+    referencePath:
+      typeof colorMatch.referencePath === "string" && colorMatch.referencePath.trim().length > 0
+        ? colorMatch.referencePath
+        : null,
+    strength: clampValue(colorMatch.strength, 0, 100),
+    lightTransfer: clampValue(colorMatch.lightTransfer, 0, 100),
+    protectSkin: colorMatch.protectSkin !== false,
+    protectHighlights: colorMatch.protectHighlights !== false,
+  };
+
   const hsl = source.hsl as Partial<HslParams> | undefined;
   for (const channel of HSL_CHANNELS) {
     const value = hsl?.[channel.key];
@@ -1488,6 +1525,14 @@ export function activeParamCount(params: EditParams): number {
     if (layer.enabled) count += 1;
   }
   if (params.neutralGray > 0.001) count += 1;
+  if (
+    params.colorMatch.enabled &&
+    params.colorMatch.strength > 0.001 &&
+    typeof params.colorMatch.referencePath === "string" &&
+    params.colorMatch.referencePath.length > 0
+  ) {
+    count += 1;
+  }
   if (params.sky.enabled && params.sky.strength > 0.001 && params.sky.preset !== "original") {
     count += 1;
   }

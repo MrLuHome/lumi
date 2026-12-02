@@ -110,6 +110,14 @@ export async function repairCapabilities(): Promise<RepairCapability[]> {
   return invoke<RepairCapability[]>("repair_capabilities");
 }
 
+/** 阶段 5：把前端读出的 data URL 存为本地参考图，返回路径（EditParams 只存路径）。 */
+export async function importColorReference(dataUrl: string): Promise<string> {
+  if (!isDesktopRuntime()) {
+    throw new Error("浏览器模式不支持导入追色参考图，请在桌面端使用");
+  }
+  return invoke<string>("import_color_reference", { dataUrl });
+}
+
 /** 阶段 5：智能调色建议（确定性直方图/色彩统计，不是 AI 模型）。 */
 export async function suggestColorAdjustments(path: string): Promise<ColorSuggestion> {
   if (!isDesktopRuntime()) {

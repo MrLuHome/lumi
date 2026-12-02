@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ai_engine::color_match::ColorMatchParams;
 use crate::ai_engine::local_adjust::LocalAdjustments;
 
 /// HSL 八色通道。色相偏移单位为度（-30..30 由 -100..100 映射），
@@ -1300,6 +1301,9 @@ pub struct EditParams {
     /// 阶段 2：AI 修复图层（去路人/祛纹身/去胡渣/消除穿帮），可撤销、可随项目保存。
     #[serde(default)]
     pub repair_layers: Vec<RepairLayer>,
+    /// 阶段 5：AI 追色 2.0（LAB 统计匹配 + 光影迁移）。
+    #[serde(default)]
+    pub color_match: ColorMatchParams,
     /// 阶段 5：局部调色图层（画笔/线性/径向/主体/背景共用统一引擎）。
     #[serde(default)]
     pub local_adjust_layers: Vec<LocalAdjustLayer>,
@@ -1352,6 +1356,7 @@ impl Default for EditParams {
             manual_mask: ManualMask::default(),
             repair_points: Vec::new(),
             repair_layers: Vec::new(),
+            color_match: ColorMatchParams::default(),
             local_adjust_layers: Vec::new(),
             neutral_gray: 0.0,
             teeth_whiten: 0.0,
@@ -1473,6 +1478,11 @@ impl EditParams {
             }
         }
         self.repair_layers.retain(|layer| !layer.is_empty());
+        self.color_match.strength = self.color_match.strength.clamp(0.0, 100.0);
+        self.color_match.light_transfer = self.color_match.light_transfer.clamp(0.0, 100.0);
+        if !self.color_match.is_active() {
+            self.color_match.enabled = false;
+        }
         self.local_adjust_layers.truncate(12);
         for layer in self.local_adjust_layers.iter_mut() {
             layer.opacity = layer.opacity.clamp(0.0, 1.0);
@@ -1581,6 +1591,7 @@ impl EditParams {
             && !clamped.background.is_active()
             && clamped.repair_layers.iter().all(|layer| !layer.is_active())
             && !clamped.has_local_adjust()
+            && !clamped.color_match.is_active()
             && clamped.hsl.is_neutral()
             && clamped.curves.is_neutral()
             && clamped.lut.is_none()
@@ -1641,6 +1652,11 @@ impl EditParams {
     }
 
     /// 是否存在需要执行的 AI 修复图层。
+    /// 阶段 5：是否启用了 AI 追色。
+    pub fn has_color_match(&self) -> bool {
+        self.color_match.is_active()
+    }
+
     /// 阶段 5：是否存在需要执行的局部调色图层。
     pub fn has_local_adjust(&self) -> bool {
         self.local_adjust_layers

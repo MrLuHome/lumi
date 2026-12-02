@@ -214,6 +214,22 @@ export interface ColorSuggestion {
   analyzedPixels: number;
 }
 
+/** 与 Rust `ColorMatchReport` 对应：AI 追色 2.0 执行明细。 */
+export interface ColorMatchReport {
+  applied: boolean;
+  strength: number;
+  lightTransfer: number;
+  sampledPixels: number;
+  appliedPixels: number;
+  sourceMeanLab: [number, number, number];
+  referenceMeanLab: [number, number, number];
+  protectedSkinPixels: number;
+  protectedHighlightPixels: number;
+  clampedPixels: number;
+  elapsedMs: number;
+  notes: string[];
+}
+
 export interface RenderResult {
   requestId: number;
   previewUrl: string;
@@ -235,6 +251,7 @@ export interface RenderResult {
   relight?: RelightReport | null;
   /** 阶段 4：天空替换执行明细；未启用时为 null。 */
   sky?: SkyReport | null;
+  colorMatch?: ColorMatchReport | null;
   /** 阶段 5：局部调色图层执行明细。 */
   localAdjust?: LocalAdjustLayerReport[];
   /** 阶段 E：统一质量报告（结构指标 + 视觉代理指标）。美肤未执行时为 null（未评估）。 */

@@ -115,6 +115,7 @@ pub fn run() {
             commands::render::cancel_render,
             commands::render::export_image,
             commands::repair::repair_capabilities,
+            commands::color_match::import_color_reference,
             commands::color_suggest::suggest_color_adjustments,
             commands::sky::import_sky_image,
             commands::project::save_project,

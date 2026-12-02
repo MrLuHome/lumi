@@ -128,6 +128,9 @@ pub struct RenderResult {
     /// 阶段 3：补光执行明细（模式/强度/高光保护像素数）。
     #[serde(default)]
     pub relight: Option<crate::ai_engine::retouch::relight::RelightReport>,
+    /// 阶段 5：AI 追色执行明细。
+    #[serde(default)]
+    pub color_match: Option<crate::ai_engine::color_match::ColorMatchReport>,
     /// 阶段 5：局部调色图层执行明细。
     #[serde(default)]
     pub local_adjust: Vec<crate::ai_engine::local_adjust::layers::LocalAdjustLayerReport>,
@@ -269,6 +272,7 @@ pub async fn render_preview(
             repair: report.repair,
             relight: report.relight,
             local_adjust: report.local_adjust,
+            color_match: report.color_match,
             sky: report.sky,
             qc: report.qc,
             warnings: report.warnings,
@@ -413,6 +417,7 @@ mod tests {
             repair: Vec::new(),
             relight: None,
             local_adjust: Vec::new(),
+            color_match: None,
             sky: None,
             qc: None,
             warnings: Vec::new(),

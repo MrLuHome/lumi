@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AlertTriangle, Palette, RotateCcw, Sparkles } from "lucide-react";
 import type { PhotoAsset } from "../../types";
 import {
@@ -8,7 +8,7 @@ import {
   type HslKey,
 } from "../../state/params";
 import { selectEffectUrl, useEditorStore } from "../../state/editorStore";
-import { suggestColorAdjustments } from "../../lib/backend";
+import { importColorReference, suggestColorAdjustments } from "../../lib/backend";
 import { isDesktopRuntime } from "../../lib/platform";
 import { Slider } from "../ui/Slider";
 
@@ -81,6 +81,9 @@ export function SmartColorPanel({ photo }: { photo: PhotoAsset | null }) {
   const [suggesting, setSuggesting] = useState(false);
   const [suggestionNotes, setSuggestionNotes] = useState<string[]>([]);
   const [suggestionError, setSuggestionError] = useState<string | null>(null);
+  const [matchBusy, setMatchBusy] = useState(false);
+  const [matchMessage, setMatchMessage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!params) return null;
 
@@ -138,6 +141,41 @@ export function SmartColorPanel({ photo }: { photo: PhotoAsset | null }) {
       "重置调色参数",
     );
     setSuggestionNotes([]);
+  };
+
+  const pickReference = async (file: File | null) => {
+    if (!file) return;
+    setMatchBusy(true);
+    setMatchMessage(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("读取参考图失败"));
+        reader.readAsDataURL(file);
+      });
+      const path = await importColorReference(dataUrl);
+      updateParams(
+        (current: EditParams) => ({
+          ...current,
+          colorMatch: { ...current.colorMatch, enabled: true, referencePath: path },
+        }),
+        "AI 追色参考图",
+      );
+      setMatchMessage(`已载入参考图：${file.name}`);
+    } catch (error) {
+      setMatchMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setMatchBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const updateColorMatch = (patch: Partial<EditParams["colorMatch"]>, label: string) => {
+    updateParams(
+      (current: EditParams) => ({ ...current, colorMatch: { ...current.colorMatch, ...patch } }),
+      label,
+    );
   };
 
   return (
@@ -201,6 +239,79 @@ export function SmartColorPanel({ photo }: { photo: PhotoAsset | null }) {
           ))}
         </div>
       ))}
+
+      <div className="smart-color-group">
+        <div className="smart-color-title">AI 追色 2.0</div>
+        <p className="slim-subtitle">
+          用一张参考图的色温与影调，把当前照片的 LAB 统计分布对齐到参考图；高光与肤色自动降权保护。
+        </p>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          style={{ display: "none" }}
+          onChange={(event) => void pickReference(event.target.files?.[0] ?? null)}
+        />
+        <div className="slim-inline-actions">
+          <button
+            type="button"
+            className="repair-tool"
+            disabled={!desktop || matchBusy}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Sparkles size={13} /> {matchBusy ? "导入中…" : params.colorMatch.referencePath ? "更换参考图" : "选择参考图"}
+          </button>
+          <button
+            type="button"
+            className={`repair-tool ${params.colorMatch.enabled ? "is-active" : ""}`}
+            disabled={!params.colorMatch.referencePath}
+            onClick={() =>
+              updateColorMatch({ enabled: !params.colorMatch.enabled }, "AI 追色开关")
+            }
+          >
+            {params.colorMatch.enabled ? "已启用" : "已停用"}
+          </button>
+        </div>
+        {matchMessage ? <div className="repair-status">{matchMessage}</div> : null}
+        <Slider
+          label="色彩匹配强度"
+          value={params.colorMatch.strength}
+          min={0}
+          max={100}
+          step={1}
+          defaultValue={60}
+          onChange={(value) => updateColorMatch({ strength: value }, "追色强度")}
+        />
+        <Slider
+          label="光影迁移"
+          value={params.colorMatch.lightTransfer}
+          min={0}
+          max={100}
+          step={1}
+          defaultValue={50}
+          onChange={(value) => updateColorMatch({ lightTransfer: value }, "光影迁移")}
+        />
+        <label className="repair-checkbox">
+          <input
+            type="checkbox"
+            checked={params.colorMatch.protectSkin}
+            onChange={(event) =>
+              updateColorMatch({ protectSkin: event.target.checked }, "肤色保护")
+            }
+          />
+          保护肤色（避免整脸偏色）
+        </label>
+        <label className="repair-checkbox">
+          <input
+            type="checkbox"
+            checked={params.colorMatch.protectHighlights}
+            onChange={(event) =>
+              updateColorMatch({ protectHighlights: event.target.checked }, "高光保护")
+            }
+          />
+          保护高光（避免亮部溢出）
+        </label>
+      </div>
 
       <div className="smart-color-group">
         <div className="smart-color-title">HSL 分色</div>

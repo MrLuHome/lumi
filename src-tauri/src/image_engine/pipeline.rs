@@ -77,6 +77,9 @@ pub struct PipelineReport {
     /// 阶段 3：补光执行明细（模式 / 强度 / 高光保护像素数）。
     #[serde(default)]
     pub relight: Option<RelightReport>,
+    /// 阶段 5：AI 追色执行明细（未启用或参考图不可用时为 None）。
+    #[serde(default)]
+    pub color_match: Option<crate::ai_engine::color_match::ColorMatchReport>,
     /// 阶段 5：局部调色图层执行明细。
     #[serde(default)]
     pub local_adjust: Vec<crate::ai_engine::local_adjust::layers::LocalAdjustLayerReport>,
@@ -431,6 +434,54 @@ pub fn render_with_report(
     if params.vignette > 0.0 {
         progress.report(0.90, "暗角");
         detail::add_vignette(&mut output, params.vignette / 100.0);
+    }
+
+    if params.has_color_match() {
+        progress.report(0.91, "AI 追色");
+        if let Some(reference_path) = params.color_match.reference_path.clone() {
+            match crate::ai_engine::color_match::load_reference(&reference_path) {
+                Ok(reference) => {
+                    let mut skin_for_match: Option<crate::ai_engine::mask::MaskBuffer> = None;
+                    if params.color_match.protect_skin {
+                        if let Some(face) = faces.iter().find(|face| face.is_usable()) {
+                            match crate::ai_engine::skin_segmentation::build_skin_mask(
+                                &output,
+                                face,
+                                &params.manual_mask,
+                            ) {
+                                Ok(mask) => {
+                                    skin_for_match =
+                                        Some(crate::ai_engine::mask::MaskBuffer::from(&mask));
+                                }
+                                Err(error) => report.warnings.push(format!(
+                                    "AI 追色未能建立肤色保护蒙版：{error}；将只保护高光"
+                                )),
+                            }
+                        }
+                    }
+                    let matched = crate::ai_engine::color_match::match_colors(
+                        &mut output,
+                        &reference,
+                        &params.color_match,
+                        skin_for_match.as_ref(),
+                        cancel,
+                    )?;
+                    report.warnings.push(format!(
+                        "AI 追色：{} 像素被调整（采样 {} 点，{:.0}ms）",
+                        matched.applied_pixels, matched.sampled_pixels, matched.elapsed_ms
+                    ));
+                    report.color_match = Some(matched);
+                    cancel.check()?;
+                }
+                Err(error) => report
+                    .warnings
+                    .push(format!("AI 追色参考图不可用：{error}")),
+            }
+        } else {
+            report
+                .warnings
+                .push("AI 追色已启用但没有参考图，已跳过".into());
+        }
     }
 
     if params.has_local_adjust() {
