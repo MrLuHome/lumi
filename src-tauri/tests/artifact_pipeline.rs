@@ -3,6 +3,7 @@
 //! 只验证「指标接上了管线、口径合理、真实照片上不误报大面积内容」，
 //! 不用于替代人工视觉验收（报告里 `basis = structuralOnly`）。
 
+use lumi_retouch_lib::image_engine::artifact;
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::image_engine::params::{
@@ -287,4 +288,55 @@ fn feathered_masked_features_do_not_introduce_hard_edges() {
             artifacts.warnings
         );
     }
+}
+
+#[test]
+fn export_scan_is_bounded_to_preview_scale_and_catches_seam() {
+    // 导出路径在大图上扫描：必须先缩到预览等效分辨率，否则阈值口径与预览不一致，
+    // 40MP 导出还会多付一次全图遍历。
+    let before = gradient_scene(3200, 2400);
+    let mut after = before.clone();
+    for y in 1000..1120 {
+        for x in 1400..1620 {
+            after.put_pixel(x, y, image::Rgba([39321, 39321, 39321, 65535]));
+        }
+    }
+    let cancel = CancelToken::default();
+
+    let bounded = artifact::scan_scaled(&before, &after, 1600, &cancel).expect("缩放扫描失败");
+    assert_eq!(
+        bounded.basis, "structuralOnly@1600",
+        "大图必须标注为缩放后扫描"
+    );
+    assert!(
+        bounded.introduced_edge_pixels > 0,
+        "贴入的硬边必须被识别为新增接缝：{}",
+        bounded.introduced_edge_pixels
+    );
+
+    let full = artifact::scan(&before, &after, &cancel).expect("全图扫描失败");
+    assert!(
+        full.introduced_edge_pixels > 0,
+        "全图扫描同样应识别硬边"
+    );
+
+    // 小于上限的图不被缩放，保持原始口径。
+    let small_before = gradient_scene(320, 240);
+    let mut small_after = small_before.clone();
+    for y in 100..140 {
+        for x in 120..160 {
+            small_after.put_pixel(x, y, image::Rgba([39321, 39321, 39321, 65535]));
+        }
+    }
+    let small = artifact::scan_scaled(&small_before, &small_after, 1600, &cancel).unwrap();
+    assert_eq!(small.basis, "structuralOnly");
+    assert!(small.introduced_edge_pixels > 0);
+}
+
+#[test]
+fn export_scan_rejects_mismatched_dimensions() {
+    let a = gradient_scene(64, 48);
+    let b = gradient_scene(32, 24);
+    let cancel = CancelToken::default();
+    assert!(artifact::scan_scaled(&a, &b, 1600, &cancel).is_err());
 }

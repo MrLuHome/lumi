@@ -776,6 +776,10 @@ export interface ExportResult {
   height: number;
   format: string;
   elapsedMs: number;
+  /** 导出图的结构性伪影扫描（预览等效分辨率口径）。 */
+  artifacts?: ArtifactReport | null;
+  /** 结构性警告（接缝/块状/过度抹平），导出后应提示用户放大检查。 */
+  warnings: string[];
 }
 
 /* ------------------------- 第六轮：智能精修 / 预设 / 批量 ------------------------- */

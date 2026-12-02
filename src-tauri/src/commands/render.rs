@@ -302,6 +302,12 @@ pub struct ExportResult {
     pub height: u32,
     pub format: String,
     pub elapsed_ms: u64,
+    /// 导出图的结构性伪影扫描（在预览等效分辨率上扫描，口径与预览一致）。
+    #[serde(default)]
+    pub artifacts: Option<crate::image_engine::artifact::ArtifactReport>,
+    /// 结构性警告（接缝/块状/过度抹平），导出后提示用户放大检查。
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[tauri::command]
@@ -384,6 +390,19 @@ pub async fn export_image(
             },
         )?;
         cancel.check()?;
+        // 导出是最终产物：在预览等效分辨率上再扫一次结构伪影，
+        // 让导出阶段的接缝/块状/抹平风险与预览使用同一口径并可见。
+        let artifacts = crate::image_engine::artifact::scan_scaled(
+            &working,
+            &rendered,
+            crate::image_engine::render_target::DEFAULT_PREVIEW_EDGE,
+            &cancel,
+        )
+        .ok();
+        let export_warnings = artifacts
+            .as_ref()
+            .map(|report| report.warnings.clone())
+            .unwrap_or_default();
         emit_progress(&app, request_id, "写出文件", 0.96);
         let outcome = export::write(&target, &original, &rendered, settings, depth, Some(&color))?;
         emit_progress(&app, request_id, "完成", 1.0);
@@ -395,6 +414,8 @@ pub async fn export_image(
             height: rendered.height(),
             format: outcome.format,
             elapsed_ms: started.elapsed().as_millis() as u64,
+            artifacts,
+            warnings: export_warnings,
         })
     })
     .await

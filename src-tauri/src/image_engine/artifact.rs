@@ -56,6 +56,38 @@ impl ArtifactReport {
     }
 }
 
+/// 在「预览等效分辨率」上扫描大图（导出路径用）。
+///
+/// 与 [`scan`] 的区别：长边超过 `max_edge` 时先把两张图等比缩到 `max_edge`
+/// 再扫描，让导出的伪影口径与预览一致（阈值是按 1600px 标定的），同时避免
+/// 40MP 导出为了扫描再付出一次全图遍历。`basis` 会带上 `@max_edge` 后缀，
+/// 明确这是「缩放后扫描」，不是原尺寸结论。
+pub fn scan_scaled(
+    before: &Image16,
+    after: &Image16,
+    max_edge: u32,
+    cancel: &CancelToken,
+) -> AppResult<ArtifactReport> {
+    if before.dimensions() != after.dimensions() {
+        return Err(AppError::InvalidInput(
+            "伪影扫描要求输入与输出尺寸一致".into(),
+        ));
+    }
+    let (width, height) = before.dimensions();
+    let longest = width.max(height);
+    if max_edge == 0 || longest <= max_edge {
+        return scan(before, after, cancel);
+    }
+    let scale = max_edge as f32 / longest as f32;
+    let target_w = ((width as f32 * scale).round() as u32).max(1);
+    let target_h = ((height as f32 * scale).round() as u32).max(1);
+    let before_small = crate::image_engine::buffer::resize(before, target_w, target_h);
+    let after_small = crate::image_engine::buffer::resize(after, target_w, target_h);
+    let mut report = scan(&before_small, &after_small, cancel)?;
+    report.basis = format!("structuralOnly@{max_edge}");
+    Ok(report)
+}
+
 /// 扫描一次「输入 → 输出」的结构性伪影。
 ///
 /// 两张图必须尺寸一致；没有像素被修改时返回全零指标（不需要警告）。

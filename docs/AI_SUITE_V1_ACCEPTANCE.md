@@ -50,8 +50,8 @@
 | 5 | 真实照片前后对比 | ⚠️ 部分 | 已产出证据见 §1 末列与 `docs/assets/ai_suite/**`；**但没有人眼盲评结论**。人工验收流程、素材索引与逐项记录表见 `docs/AI_SUITE_V1_REVIEW_KIT.md`（含 14 项 × 正常/困难/失败场景对照图与填写方式）。素材来自 Wikimedia Commons（逐张许可与 SHA256 见 `docs/SKIN_ENGINE_V3_IMAGE_SOURCES.md`、`test-assets/ai-suite/SOURCES.md`，`test-assets/` 不入库）。 |
 | 6 | 不破坏选区外内容 | ✅（有断言） | 修复：`max_outside_delta == 0` 且逐像素断言；局部调色：选区外逐字节不变；天空：非天空区仅环境光 tint 且有高光/肤色保护；牙齿/中性灰：蒙版外逐像素不变。 |
 | 7 | 撤销 / 重做 | ✅（前端快照） | 所有新功能参数都在统一 `EditParams` 内，走 `editorStore` 的 `apply/updateParams`（同一撤销栈，上限 100，600ms 合并）；新增 `editorStore.test.ts` **6** 个往返测试覆盖天空/局部调色/追色/人像美化/修复图层/**主体选区笔触**（改→撤销→重做），另有复制/粘贴测试。**已知限制**：历史仍是前端快照（不含 RAW/导出/批量），阶段 1 的后端 History 栈未接 IPC。 |
-| 8 | 预览与导出一致 | ✅（同管线） | 预览与导出共用 `pipeline::render_with_report`；`render_consistency` **8** 个集成测试覆盖同尺寸逐字节一致与缩放后差异上限，并新增「蒙版型阶段」用例（主体/背景局部调色 + 修复图层：同尺寸逐字节一致、缩放后 mean_abs_delta<0.04）。**已知限制**：质量指标按 1600px 标定，跨分辨率口径不完全可比（阶段 5 报告已列）。 |
-| 9 | 无接缝/色块/光晕/伪影 | ⚠️ 结构指标通过（新增统一伪影扫描） | 天空边缘羽化、修复羽化、局部调色软边均有测试；天空「深色结构保护 + edge_risk」（裸枝实测风险 0.327、暗部抬升 2.47%）。新增 `image_engine/artifact.rs` 统一伪影扫描：每次渲染对比「输入→输出」，量化 **接缝/硬边**（输入平滑、输出出现强梯度的像素）、**8px 块状伪影**（块边界/块内梯度比）、**过度抹平**（纹理几乎消失比例），超阈值写入用户可见警告；结果经 `PipelineReport.artifacts`（`basis=structuralOnly`）随预览返回。真实照片组合用例（天空+修复+局部调色+主体蒙版）：变更 53.1%、新增强边 0、块状比 1.00、过度抹平 2.4%，无警告；硬边/块状/抹平三类问题有合成正样本单测。**仍不声明「无伪影」**：指标是结构代理，必须人工放大检查。 |
+| 8 | 预览与导出一致 | ✅（同管线） | 预览与导出共用 `pipeline::render_with_report`；`render_consistency` **8** 个集成测试覆盖同尺寸逐字节一致与缩放后差异上限，并新增「蒙版型阶段」用例（主体/背景局部调色 + 修复图层：同尺寸逐字节一致、缩放后 mean_abs_delta<0.04）。**新增**：项目文件（.lumi）往返测试 `project_roundtrip_new_features` **8** 个用例，覆盖天空/修复图层/局部调色图层/主体蒙版/中性灰/牙齿/补光及旧项目缺字段/未知字段保留；导出阶段也会在预览等效分辨率上做结构扫描并把警告带回前端（见 #9）。**已知限制**：质量指标按 1600px 标定，跨分辨率口径不完全可比（阶段 5 报告已列）。 |
+| 9 | 无接缝/色块/光晕/伪影 | ⚠️ 结构指标通过（新增统一伪影扫描） | 天空边缘羽化、修复羽化、局部调色软边均有测试；天空「深色结构保护 + edge_risk」（裸枝实测风险 0.327、暗部抬升 2.47%）。新增 `image_engine/artifact.rs` 统一伪影扫描：每次渲染对比「输入→输出」，量化 **接缝/硬边**（输入平滑、输出出现强梯度的像素）、**8px 块状伪影**（块边界/块内梯度比）、**过度抹平**（纹理几乎消失比例），超阈值写入用户可见警告；结果经 `PipelineReport.artifacts`（`basis=structuralOnly`）随预览返回。真实照片组合用例（天空+修复+局部调色+主体蒙版）：变更 53.1%、新增强边 0、块状比 1.00、过度抹平 2.4%，无警告；硬边/块状/抹平三类问题有合成正样本单测。**导出路径同样扫描**：`artifact::scan_scaled` 在预览等效分辨率（1600）上扫描导出结果，`basis=structuralOnly@1600`，警告随 `ExportResult.warnings` 返回并在导出成功提示后追加显示——不因已写出文件就隐藏风险。**仍不声明「无伪影」**：指标是结构代理，必须人工放大检查。 |
 | 10 | Apple Silicon 本地运行 | ✅ | 全部推理在 CPU（tract-onnx），无云端依赖；release 实测：全功能预览 1160ms / 导出 3739ms（16GB Memory 机器），峰值 RSS 在 40MP 场景约 3.2GB（阶段 6/性能报告）。 |
 
 ---
@@ -115,7 +115,9 @@ cargo test --test color_match_pipeline             # 追色 5 passed
 cargo test --test sky_stage4                       # 天空 5 passed
 cargo test --test stage3_beauty                    # 人像美化 5 passed
 cargo test --test teeth_real_case                  # 牙齿真实案例
-cargo test --test render_consistency               # 预览/导出一致性 4 passed
+cargo test --test render_consistency               # 预览/导出一致性 8 passed
+cargo test --test artifact_pipeline                # 伪影扫描/接缝检测 7 passed
+cargo test --test project_roundtrip_new_features   # 项目保存→重开参数无损 8 passed
 cargo test --test stage5_evidence -- --nocapture --test-threads=1   # 重新生成 18 张预设/调色/对比证据（约 173s）
 
 # 前端

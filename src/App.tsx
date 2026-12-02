@@ -205,6 +205,15 @@ export default function App() {
             result.elapsedMs,
           )}`,
         );
+      // 导出是最终产物：若结构扫描发现接缝/块状/过度抹平，必须让用户看到，
+      // 不能只在预览警告里出现。这里不阻断导出，也不假装「无问题」。
+      if (result.warnings.length > 0) {
+        const shown = result.warnings.slice(0, 2).join("；");
+        const rest = result.warnings.length > 2 ? `（另有 ${result.warnings.length - 2} 条提示）` : "";
+        useEditorStore
+          .getState()
+          .notify("info", `导出完成，但检测到结构提示：${shown}${rest}。请放大检查。`);
+      }
     } catch (error) {
       const message = toMessage(error);
       // 用户在保存对话框点取消，不弹错误。
