@@ -40,6 +40,7 @@ import {
 } from "../state/paramGroups";
 import { useEditorStore } from "../state/editorStore";
 import { formatDuration, formatFileSize } from "../lib/format";
+import { batchEstimateLabel, estimateBatch } from "../lib/batchEstimate";
 
 function toMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -131,6 +132,20 @@ export function BatchWorkspace() {
     () => photos.filter((photo) => selection.includes(photo.id)),
     [photos, selection],
   );
+
+  // 开始前的预检摘要（张数/源大小/总像素/大图提示），只提示不阻挡。
+  const batchEstimate = useMemo(
+    () =>
+      estimateBatch(
+        selectedPhotos.map((photo) => ({
+          width: photo.width,
+          height: photo.height,
+          fileSize: photo.fileSize,
+        })),
+      ),
+    [selectedPhotos],
+  );
+  const batchEstimateText = batchEstimateLabel(batchEstimate);
 
   // 首次进入或删除照片后，保证选择集合合法；为空且有待处理照片时默认全选。
   useEffect(() => {
@@ -571,6 +586,11 @@ export function BatchWorkspace() {
               </label>
             ) : null}
           </div>
+          {batchEstimateText ? (
+            <p className="batch-estimate" role="status">
+              {batchEstimateText}
+            </p>
+          ) : null}
           <button
             type="button"
             className="btn btn-accent batch-start"

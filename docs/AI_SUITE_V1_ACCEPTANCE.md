@@ -33,7 +33,7 @@
 | 9 | 局部调色 | Partial | 「色彩与滤镜」→ 局部调色（画笔/线性/径向/主体/背景）；**「人像美化」→ 主体选区**可手绘主体，主体/背景图层直接可用 | `ai_engine/local_adjust/layers.rs`，管线 0.92 阶段；`tests/local_adjust_subject.rs` 5 项（主体内/外、背景内/外逐字节隔离、无选区如实跳过） | `docs/assets/ai_suite/stage5/local_{linear,radial,brush}_<photo>_orig_vs_local.png`（applied 111 万/49 万/6.1 万 px）；主体/背景见测试报告 §2.5 |
 | 10 | AI 追色 2.0 | Partial | 「色彩与滤镜」→ 智能调色 → AI 追色卡片 | `ai_engine/color_match/`（LAB 统计匹配 + 光影迁移 + 肤色/高光保护），管线 0.91 阶段 | `docs/assets/ai_suite/stage5/rainer_warm_smile_colormatch.png`、`cheroot_dusk_colormatch.png` |
 | 11 | 滤镜预设 | Partial（后端 Verified） | 「色彩与滤镜」→ 滤镜预设 | `image_engine/preset.rs`（14 内置 + 自定义管理 + 当前照片真实渲染缩略图） | `docs/assets/ai_suite/stage5/preset_<key>_<photo>_orig_vs_preset.png` ×18（9 款 × 2 张真人照） |
-| 12 | 批量处理 | **Verified** | 左栏「批量处理」→ 宽工作区；结果清单可**逐张定位文件**、一键**打开输出文件夹**（本地应用的「下载」），每张导出前做 1600px 基准结构伪影扫描、结果行显示「⚠ 结构提示 N」（悬停看明细） | `commands/batch.rs`（队列/进度/暂停/取消/失败重试/冲突策略/原子写）+ `batchPrefs.ts` 设置持久化 + `commands/file_ops.rs`（reveal：校验路径后交给系统文件管理器） | `docs/AI_SUITE_V1_STAGE6_REPORT.md` §1 逐项证据与 14 个后端单测；`file_ops` 2 单测（缺失路径拒绝） |
+| 12 | 批量处理 | **Verified** | 左栏「批量处理」→ 宽工作区；结果清单可**逐张定位文件**、一键**打开输出文件夹**（本地应用的「下载」），每张导出前做 1600px 基准结构伪影扫描、结果行显示「⚠ 结构提示 N」（悬停看明细）；开始导出前显示本批**预检摘要**（张数/源大小/合计像素/其中多大图与预计峰值内存） | `commands/batch.rs`（队列/进度/暂停/取消/失败重试/冲突策略/原子写）+ `batchPrefs.ts` 设置持久化 + `commands/file_ops.rs`（reveal：校验路径后交给系统文件管理器） | `docs/AI_SUITE_V1_STAGE6_REPORT.md` §1 逐项证据与 14 个后端单测；`file_ops` 2 单测（缺失路径拒绝） |
 | 13 | 前后对比 | **Verified** | 画布按住看原图；顶栏「分屏对比」 | `CanvasStage.tsx`（按住原图 / 分屏滑块）；差异图后端取证 | `docs/assets/ai_suite/stage5/compare_split_*.png`、`compare_diff_*.png`（差分比 10.4%） |
 | 14 | 牙齿美白 | Partial | 「人像美化」→ 牙齿美白 | `ai_engine/retouch/teeth.rs` 三层门控（几何/颜色/连通结构）+ 搜索带自适应加宽（0.09→0.12→0.15 眼距） | `docs/assets/ai_suite/stage3/teeth_real/teeth_smile_01_teeth.png`（真实露牙照：621px、Δluma 0.0266、唇 Δ0） |
 
@@ -111,7 +111,7 @@
 ```bash
 # 后端
 cd src-tauri
-cargo test --lib                                   # 714 passed / 3 ignored
+cargo test --lib                                   # 723 passed / 3 ignored
 cargo test --test one_click_regression             # 产品回归 4 passed
 cargo test --test local_adjust_layers              # 局部调色 7 passed
 cargo test --test color_match_pipeline             # 追色 5 passed
@@ -134,7 +134,7 @@ npx vitest run                                     # 223 passed / 1 skipped
 pnpm run build
 
 # release 模式回归（优化构建下行为一致）
-cargo test --release --lib                         # 714 passed / 3 ignored
+cargo test --release --lib                         # 见 §7 说明（新增单测后需重跑）
 cargo test --release --test one_click_regression    # 4 passed
 cargo test --release --test all_features_combined   # 4 passed
 cargo test --release --test render_consistency      # 9 passed
@@ -157,7 +157,7 @@ cargo test --release --test stage6_perf -- --ignored --nocapture --test-threads=
 
 | 套件 | 结果 | 耗时 |
 |---|---|---|
-| `cargo test --lib` | 714 passed / 3 ignored | 51.2s |
+| `cargo test --lib` | 723 passed / 3 ignored | 31.9s |
 | `artifact_pipeline` | 7 passed | 31.9s |
 | `render_consistency` | 8 passed | 5.0s |
 | `local_adjust_layers` | 9 passed | — |

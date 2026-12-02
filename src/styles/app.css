@@ -2954,6 +2954,13 @@
   color: var(--danger);
 }
 
+.batch-estimate {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
 .batch-start {
   margin-top: 12px;
   justify-content: center;
