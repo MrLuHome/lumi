@@ -74,6 +74,14 @@ pub fn run() {
                     resource,
                 ]);
             }
+            // 预热皮肤分割模型：权重加载一次性开销约百毫秒级，放到后台线程后
+            // 首帧预览/导出不必再等它（失败静默，命令层仍会按需重试）。
+            std::thread::Builder::new()
+                .name("lumi-model-warmup".into())
+                .spawn(|| {
+                    let _ = ai_engine::skin_segmentation::onnx::load();
+                })
+                .ok();
             // 关闭窗口前检查未保存修改：确认后才真正退出。
             let guard = app
                 .state::<commands::project::UnsavedGuard>()
