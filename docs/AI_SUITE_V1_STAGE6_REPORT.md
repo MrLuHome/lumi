@@ -83,7 +83,7 @@ cargo test --release --test stage6_perf -- --ignored --nocapture --test-threads=
 ## 4. 正确性验证
 
 - 预览与导出共用 `pipeline::render_for_target`（`src-tauri/src/image_engine/render_target.rs`），阶段 5 的 `render_consistency` 测试已断言：同分辨率预览与导出逐字节一致；缩放导出与预览的像素无关参数（曝光/磨皮/局部等）差异经缩放对齐后 < 2%（仅分辨率相关噪点差异）。
-- 本阶段性能优化均为「同算法、逐像素独立循环并行化」，不改变算法与输出（splat 累加保持串行，保证确定性）；优化后回归：`cargo test --lib` **693 passed / 3 ignored**、`stage3_beauty` **5 passed**、`one_click_regression` **4 passed**、`tsc --noEmit` 通过、`vitest run` **194 passed / 1 skipped**。
+- 像素路径：本阶段所有并行循环都是「逐像素独立写、只读输入」的重排（双边网格的 splat 与粒度归约保持串行），因此输出像素与优化前一致；质量报告的四个区域累加由串行 f64 改为线程局部 fold 后归并，理论上有 1e-12 量级顺序差异，不影响指标口径与任何阈值判定。优化后回归：`cargo test --lib` **693 passed / 3 ignored**、`stage3_beauty` **5 passed**、`one_click_regression` **4 passed**、`tsc --noEmit` 通过、`vitest run` **194 passed / 1 skipped**。
 - 真实照片证据：`docs/assets/ai_suite/stage5/rainer_warm_smile_colormatch.png`（AI 追色真实前后）、`stage4/sky_island_dusk_01_sky_sunset.png`（天空替换真实前后）、`stage3/teeth_real/teeth_smile_01_teeth.png`（牙齿美白真实前后）。
 
 ## 5. 已知限制（如实）
