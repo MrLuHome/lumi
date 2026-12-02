@@ -28,6 +28,9 @@ const TEXTURED_BEFORE: f32 = 0.05;
 /// 输出梯度低于此值视为「纹理被抹平」。
 const FLAT_AFTER: f32 = 0.02;
 
+/// 结构性伪影扫描的规范分辨率基线：指标与阈值都按 1600px 长边标定。
+pub const CANONICAL_EDGE: u32 = 1600;
+
 /// 伪影扫描结果。`basis` 固定为 `structuralOnly`，明确这不是视觉质量结论。
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +57,25 @@ impl ArtifactReport {
     pub fn is_clean(&self) -> bool {
         self.warnings.is_empty()
     }
+}
+
+/// 管线内统一扫掠口径：长边 >= [`CANONICAL_EDGE`] 时先缩放到 1600px 再扫，
+/// 与导出扫描、全质量预览使用同一分辨率基线；长边小于基线（例如 1200px
+/// 交互预览）仍计算指标，但**不产生用户可见警告**——阈值按 1600px 标定，
+/// 低分辨率下会误报，把接缝提示交给后续全质量渲染。
+pub fn scan_for_pipeline(
+    before: &Image16,
+    after: &Image16,
+    cancel: &CancelToken,
+) -> AppResult<ArtifactReport> {
+    let long_edge = before.width().max(before.height());
+    if long_edge >= CANONICAL_EDGE {
+        return scan_scaled(before, after, CANONICAL_EDGE, cancel);
+    }
+    let mut report = scan(before, after, cancel)?;
+    report.basis = format!("structuralOnly@{long_edge}");
+    report.warnings.clear();
+    Ok(report)
 }
 
 /// 在「预览等效分辨率」上扫描大图（导出路径用）。
@@ -368,5 +390,61 @@ mod tests {
         assert_eq!(report.changed_pixels, 0);
         assert!(report.is_clean());
         assert_eq!(report.basis, "structuralOnly");
+    }
+    #[test]
+    fn pipeline_scan_uses_canonical_edge_and_reports_basis() {
+        // 3200px 大图：管线内扫描应缩放到 1600px 基线，与导出口径一致。
+        let before = solid(3200, 2400, [30000, 30000, 30000]);
+        let mut after = before.clone();
+        for y in 0..2400u32 {
+            for x in 1600..3200u32 {
+                after.put_pixel(x, y, Rgba([60000, 60000, 60000, u16::MAX]));
+            }
+        }
+        let report = scan_for_pipeline(&before, &after, &CancelToken::default()).expect("scan");
+        assert_eq!(report.basis, "structuralOnly@1600");
+        assert!(report.introduced_edge_pixels >= 64);
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("接缝")));
+
+        // 导出口径（scan_scaled 到默认 1800 之上的 1600）应与管线扫描一致。
+        let exported = scan_scaled(&before, &after, CANONICAL_EDGE, &CancelToken::default())
+            .expect("scan_scaled");
+        assert_eq!(report.changed_pixels, exported.changed_pixels);
+        assert_eq!(report.introduced_edge_pixels, exported.introduced_edge_pixels);
+    }
+
+    #[test]
+    fn low_resolution_pipeline_scan_suppresses_warnings() {
+        // 1200px 交互预览：阈值按 1600 标定，低分辨率下不向用户抛接缝警告，
+        // 但指标仍计算，留给全质量渲染给出结论。
+        let before = solid(640, 480, [30000, 30000, 30000]);
+        let mut after = before.clone();
+        for y in 0..480u32 {
+            for x in 320..640u32 {
+                after.put_pixel(x, y, Rgba([60000, 60000, 60000, u16::MAX]));
+            }
+        }
+        let report = scan_for_pipeline(&before, &after, &CancelToken::default()).expect("scan");
+        assert_eq!(report.basis, "structuralOnly@640");
+        assert!(report.introduced_edge_pixels > 0, "指标仍应计算");
+        assert!(report.warnings.is_empty(), "低分辨率下不应出现用户可见警告");
+    }
+
+    #[test]
+    fn low_resolution_clean_preview_has_no_warnings() {
+        let mut before = Image16::new(640, 480);
+        for y in 0..480u32 {
+            for x in 0..640u32 {
+                let value = if (x * 7 + y * 13) % 5 == 0 { 40800u16 } else { 39200u16 };
+                before.put_pixel(x, y, Rgba([value, value, value, u16::MAX]));
+            }
+        }
+        let after = blur3(&before);
+        let report = scan_for_pipeline(&before, &after, &CancelToken::default()).expect("scan");
+        assert!(report.is_clean(), "警告：{:?}", report.warnings);
+        assert_eq!(report.basis, "structuralOnly@640");
     }
 }

@@ -522,7 +522,7 @@ pub fn render_with_report(
     // 阶段 E：结构性伪影扫描。对比「输入图 → 最终输出」，量化接缝/块状/过度抹平，
     // 超阈值时写入用户可见警告；只做结构代理，不替代人工视觉验收。
     progress.report(0.96, "伪影扫描");
-    match crate::image_engine::artifact::scan(image, &output, cancel) {
+    match crate::image_engine::artifact::scan_for_pipeline(image, &output, cancel) {
         Ok(scan) => {
             for warning in &scan.warnings {
                 report.warnings.push(warning.clone());

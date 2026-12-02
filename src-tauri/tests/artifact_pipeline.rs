@@ -95,7 +95,7 @@ fn synthetic_sky_replacement_reports_structural_artifacts() {
     };
     let (_, report) = render(&image, &params);
     let artifacts = report.artifacts.expect("伪影扫描应执行");
-    assert_eq!(artifacts.basis, "structuralOnly");
+    assert_eq!(artifacts.basis, "structuralOnly@320");
     assert!(artifacts.changed_pixels > 0);
     assert!(artifacts.changed_ratio > 0.05);
     assert!(artifacts.max_introduced_gradient.is_finite());
