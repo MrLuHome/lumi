@@ -4429,6 +4429,23 @@
 .sky-panel { gap: 10px; }
 .sky-preview { border-radius: 10px; overflow: hidden; background: var(--bg-elevated); }
 .sky-preview img { display: block; width: 100%; height: auto; user-select: none; }
+.sky-mask-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.sky-mask-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.sky-mask-toggle:hover:not(:disabled) { color: var(--text-primary); border-color: var(--border-strong); }
+.sky-mask-toggle:disabled { opacity: 0.6; cursor: default; }
+.sky-mask-toggle.is-active { color: #0ea5e9; border-color: color-mix(in srgb, #0ea5e9 45%, transparent); }
+.sky-mask-caption { font-size: 10px; color: var(--text-muted); }
 .sky-notice {
   display: flex;
   gap: 8px;

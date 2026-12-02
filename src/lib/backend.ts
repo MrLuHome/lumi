@@ -30,6 +30,7 @@ import type {
   GpuBenchmarkResult,
   GpuStatus,
   MaskPreview,
+  SkyMaskPreview,
   MeshPreview,
   PhotoAsset,
   PresetList,
@@ -310,6 +311,12 @@ export async function analyzeBeauty(path: string): Promise<BeautyAnalysis> {
 }
 
 /** 生成与渲染完全一致的皮肤蒙版可视化（用于蒙版显示与手动微调）。 */
+/** 天空选区预览（真实执行 detect_sky，返回蒙版叠加图 data URL）。 */
+export async function previewSkyMask(path: string): Promise<SkyMaskPreview> {
+  if (!isDesktopRuntime()) throw new Error("天空选区预览需要在桌面端运行");
+  return invoke<SkyMaskPreview>("preview_sky_mask", { path });
+}
+
 export async function previewSkinMask(path: string, params: EditParams): Promise<MaskPreview> {
   if (!isDesktopRuntime()) throw new Error("皮肤蒙版预览需要在桌面端运行");
   return invoke<MaskPreview>("preview_skin_mask", { path, params });

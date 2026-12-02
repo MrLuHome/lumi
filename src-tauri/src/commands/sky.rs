@@ -67,3 +67,56 @@ pub fn import_sky_image(app: AppHandle, data_url: String) -> AppResult<String> {
         .map_err(|error| AppError::Encode(format!("天空素材保存失败：{error}")))?;
     Ok(path.to_string_lossy().into_owned())
 }
+
+/// 天空选区预览（「查看选区」按钮）：真实执行同一套 `detect_sky`，
+/// 把候选蒙版与地平线画出来，便于用户在替换前确认选区范围。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkyMaskPreview {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+    /// "gradient" 或 "occluded"（强遮挡辅助候选）；都不是 AI 语义分割。
+    pub mode: String,
+    pub sky_ratio: f32,
+    pub horizon_y: u32,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn preview_sky_mask(
+    state: tauri::State<'_, crate::state::ImageCache>,
+    path: String,
+) -> AppResult<SkyMaskPreview> {
+    let cache = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let cached = cache.load(std::path::Path::new(&path))?;
+        let cancel = crate::image_engine::cancel::CancelToken::default();
+        let detection = crate::ai_engine::sky::detect_sky(&cached.preview, &cancel)?;
+        let image = crate::ai_engine::sky::visualization(&cached.preview, &detection);
+        let encoded = crate::image_engine::preview::encode_canvas(&image, cached.has_alpha)?;
+        let mut warnings = detection.notes.clone();
+        if detection.occluded {
+            warnings.push(
+                "强遮挡天空：当前为颜色+边缘辅助候选（不是 AI 语义分割），细枝可能被替换，请人工检查"
+                    .to_string(),
+            );
+        }
+        Ok(SkyMaskPreview {
+            url: encoded.url,
+            width: encoded.width,
+            height: encoded.height,
+            mode: if detection.occluded {
+                "occluded".to_string()
+            } else {
+                "gradient".to_string()
+            },
+            sky_ratio: detection.mask.coverage(),
+            horizon_y: detection.horizon_y,
+            warnings,
+        })
+    })
+    .await
+    .map_err(|error| AppError::Task(error.to_string()))?
+}

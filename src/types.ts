@@ -173,6 +173,16 @@ export interface RelightReport {
 
 /** 与 Rust `RenderResult` 对应。 */
 /** 阶段 4：天空替换报告（无分割模型时 mode 为 "gradient" 的诚实降级）。 */
+export interface SkyMaskPreview {
+  url: string;
+  width: number;
+  height: number;
+  mode: "gradient" | "occluded";
+  skyRatio: number;
+  horizonY: number;
+  warnings: string[];
+}
+
 export interface SkyReport {
   applied: boolean;
   mode: "gradient" | "disabled" | string;

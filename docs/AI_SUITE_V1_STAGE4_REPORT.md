@@ -53,7 +53,7 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/components/slim/SkyPanel.tsx`（新增） | 五档预设色卡 + 自定义素材（`<input type=file>` → dataURL → `import_sky_image`）、替换强度/地平线偏移/边缘羽化/环境光协调滑杆、还原原天空、渲染状态与 warnings；面板顶部固定红字说明「不是 AI 语义分割」 |
+| `src/components/slim/SkyPanel.tsx`（新增） | 六档预设色卡（日落/晴空/阴天/黄金时刻/夜空/雷雨）+ 自定义素材（`<input type=file>` → dataURL → `import_sky_image`）、替换强度/地平线偏移/边缘羽化/环境光协调滑杆、还原原天空、渲染状态与 warnings；**「查看选区」按钮**：真实调用 `detect_sky` 生成蒙版叠加图（候选区染青、地平线橙线、显示覆盖率与候选模式），用户在替换前可确认选区；面板顶部固定红字说明「不是 AI 语义分割」 |
 | `src/state/params.ts` | `SkyPresetKind`、`SKY_PRESETS`、`SkyParams`、`EditParams.sky`、默认值、normalize/clamp、参与 `activeParamCount` |
 | `src/lib/backend.ts` | `importSkyImage(dataUrl)` 包装（浏览器模式显式报错） |
 | `src/types.ts` | `SkyReport` 接口 + `RenderResult.sky` |

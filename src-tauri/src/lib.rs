@@ -126,6 +126,7 @@ pub fn run() {
             commands::color_match::import_color_reference,
             commands::color_suggest::suggest_color_adjustments,
             commands::sky::import_sky_image,
+            commands::sky::preview_sky_mask,
             commands::project::save_project,
             commands::project::set_unsaved_changes,
             commands::project::apply_project_changeset,

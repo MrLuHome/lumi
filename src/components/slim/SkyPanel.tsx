@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Cloud, ImagePlus, Upload } from "lucide-react";
-import type { PhotoAsset } from "../../types";
-import { importSkyImage } from "../../lib/backend";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Cloud, ImagePlus, ScanSearch, Upload } from "lucide-react";
+import type { PhotoAsset, SkyMaskPreview } from "../../types";
+import { importSkyImage, previewSkyMask } from "../../lib/backend";
 import { isDesktopRuntime } from "../../lib/platform";
 import { selectActiveParams, selectEffectUrl, useEditorStore } from "../../state/editorStore";
 import {
@@ -51,6 +51,10 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [showMask, setShowMask] = useState(false);
+  const [maskPreview, setMaskPreview] = useState<SkyMaskPreview | null>(null);
+  const [maskLoading, setMaskLoading] = useState(false);
+  const [maskError, setMaskError] = useState<string | null>(null);
 
   const set = useCallback(
     (updater: (current: EditParams) => EditParams, label: string) => {
@@ -118,6 +122,33 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
   const previewUrl = effectUrl ?? photo.previewUrl;
   const active = params.sky.enabled && params.sky.preset !== "original";
 
+  // 「查看选区」：真实调用后端 detect_sky，把候选蒙版与地平线画出来。
+  const loadMaskPreview = useCallback(async () => {
+    if (!photo || !isDesktopRuntime()) {
+      setMaskError("浏览器模式不支持选区预览，请在桌面端使用");
+      return;
+    }
+    setMaskLoading(true);
+    setMaskError(null);
+    try {
+      const preview = await previewSkyMask(photo.path);
+      setMaskPreview(preview);
+    } catch (error) {
+      setMaskError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setMaskLoading(false);
+    }
+  }, [photo]);
+
+  useEffect(() => {
+    if (!showMask) return;
+    void loadMaskPreview();
+  }, [showMask, loadMaskPreview]);
+
+  const toggleMask = () => {
+    setShowMask((current) => !current);
+  };
+
   return (
     <aside className="slim-panel sky-panel">
       <header className="slim-panel-head">
@@ -129,8 +160,34 @@ export function SkyPanel({ photo }: { photo: PhotoAsset | null }) {
       </header>
 
       <div className="sky-preview">
-        <img src={previewUrl} alt="天空替换预览" draggable={false} />
+        <img
+          src={showMask && maskPreview ? maskPreview.url : previewUrl}
+          alt={showMask ? "天空选区预览" : "天空替换预览"}
+          draggable={false}
+        />
       </div>
+
+      <div className="sky-mask-bar">
+        <button
+          type="button"
+          className={`sky-mask-toggle${showMask ? " is-active" : ""}`}
+          onClick={toggleMask}
+          disabled={maskLoading}
+        >
+          <ScanSearch size={13} />
+          <span>{maskLoading ? "分析选区…" : showMask ? "隐藏选区" : "查看选区"}</span>
+        </button>
+        {showMask && maskPreview ? (
+          <span className="sky-mask-caption">
+            候选 {Math.round(maskPreview.skyRatio * 100)}% · 地平线 y={maskPreview.horizonY} ·{" "}
+            {maskPreview.mode === "occluded" ? "强遮挡辅助" : "梯度候选"}
+          </span>
+        ) : null}
+      </div>
+      {showMask && maskPreview && maskPreview.warnings.length > 0 ? (
+        <p className="sky-hint">{maskPreview.warnings.join("；")}</p>
+      ) : null}
+      {maskError ? <p className="sky-error">{maskError}</p> : null}
 
       <OriginalViewControls compact />
 

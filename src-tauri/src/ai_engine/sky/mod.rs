@@ -93,6 +93,50 @@ pub struct SkyDetection {
     pub notes: Vec<String>,
 }
 
+/// 天空选区可视化：整体压暗，天空候选区染成青色，地平线画成橙色边框线。
+///
+/// 供 UI「查看选区」使用——让用户先确认「颜色梯度辅助候选」到底选中了什么，
+/// 而不是直接替换后才发现选错（这是非 AI 分割的诚实配套交互）。
+pub fn visualization(image: &Image16, detection: &SkyDetection) -> Image16 {
+    let (width, height) = image.dimensions();
+    let mut output = Image16::new(width, height);
+    let horizon = detection.horizon_y.min(height.saturating_sub(1)) as i64;
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = image.get_pixel(x, y).0;
+            let alpha = detection.mask.alpha[y as usize * width as usize + x as usize];
+            let dim = 0.45f32;
+            let mut rgb = [
+                pixel[0] as f32 / CHANNEL_MAX * dim,
+                pixel[1] as f32 / CHANNEL_MAX * dim,
+                pixel[2] as f32 / CHANNEL_MAX * dim,
+            ];
+            if alpha > 0.0 {
+                let tint = [0.05f32, 0.72, 0.95];
+                let weight = (alpha * 0.75).clamp(0.0, 1.0);
+                for channel in 0..3 {
+                    rgb[channel] = rgb[channel] * (1.0 - weight) + tint[channel] * weight;
+                }
+            }
+            let near_horizon = (y as i64 - horizon).abs() <= 1;
+            if near_horizon && alpha > 0.1 {
+                rgb = [0.98, 0.55, 0.10];
+            }
+            output.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    (rgb[0].clamp(0.0, 1.0) * CHANNEL_MAX) as u16,
+                    (rgb[1].clamp(0.0, 1.0) * CHANNEL_MAX) as u16,
+                    (rgb[2].clamp(0.0, 1.0) * CHANNEL_MAX) as u16,
+                    pixel[3],
+                ]),
+            );
+        }
+    }
+    output
+}
+
 /// 天空替换的真实报告（进 PipelineReport）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -708,6 +752,29 @@ pub fn apply_sky(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visualization_marks_sky_region_and_horizon() {
+        let image = sky_ground_image(120, 80);
+        let detection =
+            detect_sky(&image, &CancelToken::default()).expect("detect_sky");
+        assert!(detection.mask.active_pixels(0.2) > 0);
+        let overlay = visualization(&image, &detection);
+        assert_eq!(overlay.dimensions(), image.dimensions());
+        // 天空区应明显偏青（绿蓝高、红低），地面区保持偏暗。
+        let sky_pixel = overlay.get_pixel(60, 5).0;
+        let ground_pixel = overlay.get_pixel(60, 75).0;
+        assert!(
+            sky_pixel[1] > sky_pixel[0] && sky_pixel[2] > sky_pixel[0],
+            "天空候选区应染青，实际 {:?}",
+            sky_pixel
+        );
+        assert!(
+            ground_pixel[0] < 40000 && ground_pixel[1] < 40000,
+            "地面区应被压暗，实际 {:?}",
+            ground_pixel
+        );
+    }
 
     #[test]
     fn six_gradient_presets_are_distinct_and_roundtrip() {
