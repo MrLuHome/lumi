@@ -643,6 +643,8 @@ export default function App() {
                 <LocalAdjustPanel photo={photo} />
               ) : slimEntry === "color" ? (
                 <SmartColorPanel photo={photo} />
+              ) : slimEntry === "presets" ? (
+                <PresetPanel />
               ) : (
                 <ManualPanel photo={photo} />
               )

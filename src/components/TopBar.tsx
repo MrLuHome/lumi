@@ -200,6 +200,15 @@ export function TopBar({
           <Palette size={13} />
           色彩与滤镜
         </button>
+        <button
+          type="button"
+          className={`slim-switch-btn ${!legacyWorkspace && entry === "presets" ? "is-active" : ""}`}
+          aria-pressed={!legacyWorkspace && entry === "presets"}
+          onClick={() => onEntry("presets")}
+        >
+          <Sparkles size={13} />
+          滤镜预设
+        </button>
       </nav>
 
       <div className="topbar-actions">
