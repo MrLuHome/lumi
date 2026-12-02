@@ -284,3 +284,37 @@ fn real_photos_run_detection_without_fabricating_ai() {
     }
     assert!(checked >= 2, "至少应可读取两张真实照片用于天空流程");
 }
+
+#[test]
+fn edge_feather_scales_with_resolution_for_preview_export_consistency() {
+    // 预览与导出的羽化必须按同一相对宽度：用户看到的软边不应在导出放大后变硬。
+    let cancel = CancelToken::default();
+    let mut small = synthetic_scene(800, 600);
+    let mut large = synthetic_scene(3200, 2400);
+    let mut params = render_params();
+    params.sky.feather_px = 6;
+
+    let small_report = apply_sky(&mut small, &params.sky, None, &cancel).expect("小图 apply_sky");
+    let large_report = apply_sky(&mut large, &params.sky, None, &cancel).expect("大图 apply_sky");
+
+    // 800 长边 → 0.5 倍；3200 → 2 倍。
+    assert_eq!(small_report.edge_feather_px, 3);
+    assert_eq!(large_report.edge_feather_px, 12);
+
+    // 比例应接近分辨率比例（允许取整误差）。
+    let ratio = large_report.edge_feather_px as f32 / small_report.edge_feather_px as f32;
+    assert!(
+        (ratio - 4.0).abs() <= 0.5,
+        "羽化应随分辨率等比放大：ratio={ratio}"
+    );
+}
+
+#[test]
+fn zero_feather_stays_zero_at_any_resolution() {
+    let cancel = CancelToken::default();
+    let mut image = synthetic_scene(1600, 1200);
+    let mut params = render_params();
+    params.sky.feather_px = 0;
+    let report = apply_sky(&mut image, &params.sky, None, &cancel).expect("apply_sky");
+    assert_eq!(report.edge_feather_px, 0);
+}

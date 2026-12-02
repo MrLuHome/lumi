@@ -633,7 +633,17 @@ pub fn apply_sky(
     } else if offset < 0 {
         detection.mask = detection.mask.erode((-offset) as u32);
     }
-    let feather = params.feather_px.min(32);
+    // 羽化按分辨率缩放：用户参数以 1600px 预览为基准，导出更大图时同比例放大，
+    // 否则同一套参数在 40MP 上只剩极细窄带，预览看着自然、导出却出现硬边。
+    const FEATHER_BASELINE_EDGE: f32 = 1600.0;
+    let requested_feather = params.feather_px.min(32);
+    let feather_scale = ((width.max(height) as f32) / FEATHER_BASELINE_EDGE).clamp(0.5, 6.0);
+    let feather = ((requested_feather as f32) * feather_scale).round() as u32;
+    let feather = if requested_feather > 0 {
+        feather.max(1).min(width.min(height) / 8)
+    } else {
+        0
+    };
     if feather > 0 {
         detection.mask = detection.mask.feather(feather.max(1));
     }

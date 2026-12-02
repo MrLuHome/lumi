@@ -39,6 +39,16 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// 图层羽化跟随分辨率缩放：参数按 1600px 预览口径保存，导出更大图时同比例放大。
+/// 与修复图层、天空边缘使用同一口径，避免「预览软、导出硬」。
+fn scaled_feather(feather_px: u32, width: u32) -> u32 {
+    if feather_px == 0 {
+        return 0;
+    }
+    let scale = (width as f32 / 1600.0).clamp(0.5, 6.0);
+    ((feather_px as f32) * scale).round().max(1.0) as u32
+}
+
 fn brush_mask(width: u32, height: u32, strokes: &[MaskStroke], feather_px: u32) -> Result<MaskBuffer, &'static str> {
     if strokes.iter().all(|stroke| stroke.points.is_empty()) {
         return Err("画笔选区为空：请先在图像上涂抹");
@@ -174,8 +184,9 @@ pub fn build_mask(
     subject: &SubjectMaskParams,
 ) -> Result<MaskBuffer, &'static str> {
     let (width, height) = image.dimensions();
+    let feather_px = scaled_feather(layer.feather_px, width);
     let mut mask = match layer.kind {
-        LocalMaskKind::Brush => brush_mask(width, height, &layer.strokes, layer.feather_px)?,
+        LocalMaskKind::Brush => brush_mask(width, height, &layer.strokes, feather_px)?,
         LocalMaskKind::Linear => linear_mask(width, height, layer)?,
         LocalMaskKind::Radial => radial_mask(width, height, layer)?,
         LocalMaskKind::Subject => {
@@ -184,8 +195,8 @@ pub fn build_mask(
                 return Err("主体选区不可用：没有可用的主体蒙版（请在「人物蒙版」里涂抹主体，当前为本地手动蒙版，不是 AI 分割）");
             }
             let mut buffer = MaskBuffer::from(&subject_mask);
-            if layer.feather_px > 0 {
-                buffer = buffer.feather(layer.feather_px);
+            if feather_px > 0 {
+                buffer = buffer.feather(feather_px);
             }
             buffer
         }
@@ -204,8 +215,8 @@ pub fn build_mask(
                 subject_mask.alpha.clone(),
             )
             .invert();
-            if layer.feather_px > 0 {
-                buffer = buffer.feather(layer.feather_px);
+            if feather_px > 0 {
+                buffer = buffer.feather(feather_px);
             }
             buffer
         }

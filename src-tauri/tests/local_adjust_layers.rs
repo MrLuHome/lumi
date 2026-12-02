@@ -4,7 +4,7 @@
 //! 主体/背景在缺少主体蒙版时如实跳过、报告字段可用于 UI 展示。
 
 use image::{ImageBuffer, Rgba};
-use lumi_retouch_lib::ai_engine::local_adjust::layers::apply_layers;
+use lumi_retouch_lib::ai_engine::local_adjust::layers::{apply_layers, build_mask};
 use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::image_engine::buffer::Image16;
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
@@ -219,4 +219,79 @@ fn neutral_params_keep_pixels_identical() {
     .unwrap();
     assert!(report.local_adjust.is_empty());
     assert_eq!(rendered.as_raw(), image.as_raw());
+}
+
+#[test]
+fn brush_feather_scales_with_resolution() {
+    // 同一套归一化笔触 + feather=6（1600px 口径）在两种分辨率下应得到
+    // 「相对宽度相同」的软边，而不是 4 倍差距 —— 否则预览看着自然、导出变硬。
+    let layer = LocalAdjustLayer {
+        id: 1,
+        kind: LocalMaskKind::Brush,
+        enabled: true,
+        feather_px: 6,
+        strokes: vec![MaskStroke {
+            erase: false,
+            radius: 0.08,
+            points: vec![MaskPoint { x: 0.5, y: 0.2 }, MaskPoint { x: 0.5, y: 0.8 }],
+        }],
+        ..Default::default()
+    };
+    let subject = SubjectMaskParams::default();
+
+    let band = |width: u32, height: u32| -> f32 {
+        let image: Image16 =
+            ImageBuffer::from_fn(width, height, |_, _| Rgba([30000u16, 32000u16, 34000u16, 65535u16]));
+        let mask = build_mask(&image, &layer, &subject).expect("构建画笔蒙版失败");
+        // 取穿过笔触中心的一行，统计过渡带像素数（0.05 < alpha < 0.95）。
+        let y = height / 2;
+        let mut count = 0u32;
+        for x in 0..width {
+            let alpha = mask.at(x as i32, y as i32);
+            if alpha > 0.05 && alpha < 0.95 {
+                count += 1;
+            }
+        }
+        count as f32
+    };
+
+    let small = band(800, 600);
+    let large = band(3200, 2400);
+    assert!(small > 0.0, "小图过渡带不应为空：{small}");
+    let ratio = large / small;
+    assert!(
+        (ratio - 4.0).abs() < 1.6,
+        "羽化应随分辨率等比放大：800px 过渡带={small}px，3200px 过渡带={large}px，ratio={ratio}"
+    );
+}
+
+#[test]
+fn zero_feather_layer_is_hard_edged_but_still_applies() {
+    let layer = LocalAdjustLayer {
+        id: 2,
+        kind: LocalMaskKind::Brush,
+        enabled: true,
+        feather_px: 0,
+        strokes: vec![MaskStroke {
+            erase: false,
+            radius: 0.1,
+            points: vec![MaskPoint { x: 0.5, y: 0.5 }],
+        }],
+        adjustments: LocalAdjustments {
+            exposure: 30.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut image = flat_image();
+    let before = image.clone();
+    let outcome = apply_layers(&mut image, &[layer], &SubjectMaskParams::default(), &CancelToken::default())
+        .expect("apply_layers");
+    assert!(outcome.iter().any(|entry| entry.applied_pixels > 0));
+    let changed = before
+        .pixels()
+        .zip(image.pixels())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(changed > 0, "feather=0 时图层仍应真实生效");
 }
