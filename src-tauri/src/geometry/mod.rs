@@ -1,6 +1,6 @@
 //! G11 几何变形底座：统一局部控制点、保护蒙版、坐标映射与多区域合并。
 //!
-//! 设计与选型见 `docs/G11_GEOMETRY_FOUNDATION.md`。
+//! 设计与选型沿用 G11 几何底座定稿口径。
 //! 本模块**只提供描述与合成**，不直接改像素；像素内核仍是：
 //! - `face_reshape::warp`（Delaunay 网格）
 //! - `ai_engine::body`（GridField 位移场）

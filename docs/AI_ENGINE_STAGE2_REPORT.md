@@ -81,7 +81,7 @@ cargo test --test skin_stage2_baseline -- --nocapture --test-threads=1
 ## 7. 阶段 2 结论
 
 - 结构指标：通过（档位单调、纹理保留、无接缝/块状/过平滑告警、合成后痘印暗点减少 32–50%）。
-- 人工视觉验收：**未进行**（需真人按 `docs/AI_SUITE_V1_REVIEW_KIT.md` 的观察方法放大对照）。
+- 人工视觉验收：**未进行**（需真人放大对照，对照图见 `docs/assets/ai_engine/stage2/`）。
 - 该阶段未引入模型、未改生产算法；若真人验收判定「自然档改善不够明显」，下一轮可在「自适应 floor / 高频回注比例」上做有数据支撑的标定，而不是直接加大默认强度。
 
 ## 8. 蒙版 A/B 量测（阶段 2 深化，`tests/skin_mask_ab.rs`）

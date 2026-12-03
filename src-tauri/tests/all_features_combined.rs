@@ -8,7 +8,7 @@
 //! 4. 预览尺寸与半尺寸渲染下采样后差异在既有容差内（预览/导出一致性不因叠加而破坏）。
 //!
 //! 说明：这些是「结构证据」，不替代人工视觉验收；报告口径见
-//! `docs/AI_SUITE_V1_ACCEPTANCE.md`。
+//! `docs/AI_ENGINE_STAGE6_REPORT.md`。
 
 use std::path::{Path, PathBuf};
 

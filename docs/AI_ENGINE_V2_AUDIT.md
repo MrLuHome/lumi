@@ -451,7 +451,7 @@
 | 项 | 内容 |
 |---|---|
 | 起始 HEAD | `20adf0b4e919aa292ab3da8a82f0311939108d8f`（main，工作区干净） |
-| 本阶段新增 | `docs/LEGACY_AND_HISTORY_AUDIT.md`（上一轮技术债审计，未提交）<br>`src-tauri/tests/v2_phase0_baseline.rs`<br>`src-tauri/tests/v2_phase0_stage.rs`<br>`src-tauri/tests/v2_phase0_timing.rs`<br>`docs/AI_ENGINE_V2_AUDIT.md`（本文件） |
+| 本阶段新增 | 上一轮技术债审计（历史，已清理）<br>`src-tauri/tests/v2_phase0_baseline.rs`<br>`src-tauri/tests/v2_phase0_stage.rs`<br>`src-tauri/tests/v2_phase0_timing.rs`<br>`docs/AI_ENGINE_V2_AUDIT.md`（本文件） |
 | 生产代码改动 | **无** |
 | 产物目录 | `docs/assets/v2_audit/`（gitignore，64 MB） |
 
