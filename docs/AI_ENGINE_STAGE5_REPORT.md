@@ -26,7 +26,10 @@
 
 ## 2. 真实照片验收数据
 
-测试文件：`src-tauri/tests/stage5_oneclick.rs`（3 个用例，36.6s），素材为真实照片（`test-assets/`）。
+测试文件：`src-tauri/tests/stage5_oneclick.rs`（3 个用例，release 1.7s），素材为真实照片（`test-assets/`）。
+> 2026-12-03 一键精修配方重标定（`MODE_FACTOR.skin` 精修 0.70→0.65、高级 1.00→0.80，
+> 详见 [`AI_ENGINE_ONE_CLICK_CALIBRATION.md`](AI_ENGINE_ONE_CLICK_CALIBRATION.md)）；
+> 测试里的一键自然档参数已同步现行 `slim.ts` 公式，下行数据按新配方复测。
 
 ### 2.1 一键精修「自然」档：磨皮 + 瘦脸同时生效（`skin-v3/real/normal-frontal-15-beer.jpg`）
 
@@ -39,7 +42,7 @@
 | 瘦脸 applied_scale | 1.000（未被压强度） |
 | 瘦脸最大位移比 | 0.0524（可见但克制） |
 | 降级 | 否 |
-| 伪影扫描 | introduced=21、blockiness=1.016、无警告 |
+| 伪影扫描 | introduced=23、blockiness=1.013、无警告 |
 
 ### 2.2 一键精修「自然」档：无手绘蒙版也能瘦身（`ai-suite/body_standing_01.jpg`）
 
@@ -49,7 +52,7 @@
 | 计划来源 | `notes` 明示「自动近似解析（非手绘）」 |
 | 瘦身改到像素 | 193,586 |
 | 最大位移比 | 0.0044 |
-| 伪影扫描 | introduced=0、displaced=263、blockiness=1.020 |
+| 伪影扫描 | introduced=0、displaced=263、blockiness=1.017 |
 | 重复渲染 | 逐像素一致（测试断言） |
 
 ### 2.3 没有人物时必须跳过而不是乱瘦

@@ -374,7 +374,9 @@ describe("一键精修计划", () => {
       expect(MODE_FACTOR.natural[id]).toBeLessThan(MODE_FACTOR.refined[id]);
       expect(MODE_FACTOR.refined[id]).toBeLessThan(MODE_FACTOR.advanced[id]);
     }
-    for (const id of ["skin", "blemish", "eyes", "tone"] as SixItemId[]) {
+    // skin 档位按新蒙版纹理保留重标定（advanced=0.8），其余皮肤类仍为满档。
+    expect(MODE_FACTOR.advanced.skin).toBe(0.8);
+    for (const id of ["blemish", "eyes", "tone"] as SixItemId[]) {
       expect(MODE_FACTOR.advanced[id]).toBe(1);
     }
     // 曝光作用于全图，权重必须显著低于局部皮肤，否则观感只剩「稍微变亮」。
@@ -390,20 +392,20 @@ describe("一键精修计划", () => {
     // 建议 60 已到 skinSmooth 建议上限 55 → severity 封顶 1.15。
     const round1 = (v: number) => Math.round(v * 10) / 10; // 写入端保留一位小数
     expect(valueOf(natural, "skinSmooth")).toBe(round1(70 * 0.45 * 1.15));
-    expect(valueOf(refined, "skinSmooth")).toBe(round1(70 * 0.7 * 1.15));
-    expect(valueOf(advanced, "skinSmooth")).toBe(round1(70 * 1.15));
+    expect(valueOf(refined, "skinSmooth")).toBe(round1(70 * 0.65 * 1.15));
+    expect(valueOf(advanced, "skinSmooth")).toBe(round1(70 * 0.8 * 1.15));
     expect(valueOf(natural, "skinSmooth")).toBeLessThan(valueOf(refined, "skinSmooth"));
     expect(valueOf(refined, "skinSmooth")).toBeLessThan(valueOf(advanced, "skinSmooth"));
   });
 
-  it("典型 AI 建议下三档 skinSmooth 精确落在 31.5 / 49 / 70，不再只有手动满档的 20%", () => {
+  it("典型 AI 建议下三档 skinSmooth 精确落在 31.5 / 45.5 / 56，不再只有手动满档的 20%", () => {
     // 典型建议 27.5（分析器常见 22~33，上限 55）→ severity = 0.85 + 0.3×0.5 = 1.0。
     const typical = beautyAnalysis([suggestion(1, { skinSmooth: 27.5 })]);
     const valueOf = (mode: "natural" | "refined" | "advanced") =>
       buildOneClickPlan({ ...baseInput, mode, beauty: typical }).faces[0]?.beauty.skinSmooth ?? 0;
     expect(valueOf("natural")).toBeCloseTo(31.5, 1);
-    expect(valueOf("refined")).toBeCloseTo(49, 1);
-    expect(valueOf("advanced")).toBeCloseTo(70, 1);
+    expect(valueOf("refined")).toBeCloseTo(45.5, 1);
+    expect(valueOf("advanced")).toBeCloseTo(56, 1);
   });
 
   it("一键路径 exposure 相对锚点最多移动 ±8（手动路径不受限）", () => {

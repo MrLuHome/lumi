@@ -409,16 +409,22 @@ export const ADJUST_CAP: Partial<Record<AdjustmentKey, [number, number]>> = {
 
 /**
  * 三档系数。两种含义，不要混用：
- * - ①②③④（皮肤类）：作用在**满档剖面 ITEM_PROFILE**上的增益，0.45 / 0.70 / 1.0。
- *   skinSmooth 因此落在 31.5 / 49 / 70，而不是 AI 保守建议 × 0.55 后的 13.8。
+ * - ①②③④（皮肤类）：作用在**满档剖面 ITEM_PROFILE**上的增益。
+ *   skin 项按 V2 纹理保留锚（自然 0.70–0.72 / 精修 0.65–0.67 / 高级 0.62–0.65，
+ *   `AI_ENGINE_V2_PHASE_B_REPORT.md` §6.1）重标定为 0.45 / 0.65 / 0.80：
+ *   阶段 2 蒙版 ROI 展宽 + 分区细化后 `coverage_scale` 恒为 1.0（旧蒙版覆盖率低时
+ *   引擎会自动降级强度），同一 skinSmooth 实际作用更强，高级档 1.0 实测
+ *   纹理保留仅 0.54–0.58、over_smooth_risk 0.62–0.71，故收紧到 0.80。
+ *   skinSmooth 因此落在 31.5 / 45.5 / 56（不是 AI 保守建议 × 0.55 后的 13.8）。
+ *   blemish/eyes/tone 不产生纹理保留压力，保持 0.45 / 0.70 / 1.0。
  * - ⑤⑥（调光类）：作用在 AI 整图建议增量上的权重，刻意比皮肤弱得多——
  *   exposure 对**全图每个像素**生效，皮肤算法只在几何蒙版内，调光权重稍大就会
  *   把「修皮肤」观感压成「稍微变亮」。
  */
 export const MODE_FACTOR: Record<OneClickMode, Record<SixItemId, number>> = {
   natural: { skin: 0.45, blemish: 0.45, eyes: 0.45, tone: 0.45, light: 0.35, color: 0.25 },
-  refined: { skin: 0.7, blemish: 0.7, eyes: 0.7, tone: 0.7, light: 0.5, color: 0.4 },
-  advanced: { skin: 1, blemish: 1, eyes: 1, tone: 1, light: 0.65, color: 0.55 },
+  refined: { skin: 0.65, blemish: 0.7, eyes: 0.7, tone: 0.7, light: 0.5, color: 0.4 },
+  advanced: { skin: 0.8, blemish: 1, eyes: 1, tone: 1, light: 0.65, color: 0.55 },
 };
 
 /**

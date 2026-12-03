@@ -7,9 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use lumi_retouch_lib::ai_engine::body::one_click::plan_body_shape_with_auto_mask;
-use lumi_retouch_lib::ai_engine::face_frame::FaceFrame;
 use lumi_retouch_lib::ai::face::FaceEngine;
+use lumi_retouch_lib::ai_engine::body::one_click::plan_body_shape_with_auto_mask;
+use lumi_retouch_lib::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame};
 use lumi_retouch_lib::error::AppResult;
 use lumi_retouch_lib::face_reshape::ai_slim::{plan_face_slim, SlimStyle};
 use lumi_retouch_lib::face_reshape::contour::analyze_face_contour;
@@ -46,21 +46,26 @@ fn detect(image: &Image16) -> Vec<FaceFrame> {
         .faces
         .iter()
         .map(|face| FaceFrame::from_detected(face, w, h))
+        .filter(|face| is_trustworthy_detection(face))
         .collect()
 }
 
 /// 一键精修「自然」档写入的美肤值（与 `slim.ts` 同一套剖面 × 档位 × 强度）。
+///
+/// `ITEM_PROFILE` × `MODE_FACTOR.natural`(皮肤类 0.45)，纹理保护类 texture/detail
+/// 不乘档位、固定满档；问题严重度按 1.0 计。改 `slim.ts` 配方时同步更新。
 fn natural_beauty() -> BeautyParams {
     BeautyParams {
-        skin_smooth: 32.0,
-        texture: 58.5,
-        detail: 32.2,
+        skin_smooth: 31.5,
+        texture: 55.0,
+        detail: 28.0,
         blemish: 40.5,
         spots: 27.0,
         blackheads: 15.75,
-        tone_even: 22.5,
-        whitening: 18.0,
-        redness: 22.5,
+        tone_even: 29.25,
+        whitening: 22.5,
+        dullness: 20.25,
+        redness: 18.0,
         dark_circles: 40.5,
         eye_lines: 31.5,
         ..BeautyParams::default()
@@ -68,8 +73,14 @@ fn natural_beauty() -> BeautyParams {
 }
 
 fn render(image: &Image16, faces: &[FaceFrame], params: &EditParams) -> (Image16, PipelineReport) {
-    pipeline::render_with_report(image, params, faces, &CancelToken::default(), &mut |_, _| {})
-        .expect("渲染")
+    pipeline::render_with_report(
+        image,
+        params,
+        faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("渲染")
 }
 
 fn mean_abs_delta(left: &Image16, right: &Image16) -> f32 {
@@ -205,7 +216,11 @@ fn one_click_body_plan_is_neutral_when_no_person_is_found() {
     );
     assert!(plan.skipped, "没有人物时必须跳过而不是乱瘦");
     assert!(plan.shape.is_neutral());
-    assert!(plan.notes.iter().any(|note| note.contains("人物")), "{:?}", plan.notes);
+    assert!(
+        plan.notes.iter().any(|note| note.contains("人物")),
+        "{:?}",
+        plan.notes
+    );
 }
 
 // 占位：让 BodyShape 的调试输出可用（避免未使用告警）。

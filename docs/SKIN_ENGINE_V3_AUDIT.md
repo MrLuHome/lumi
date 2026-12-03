@@ -75,6 +75,10 @@ UI 一键：OneClickPanel.tsx:395-441（档位 natural/refined/advanced + 整体
 
 ### 2.2 三档（自然 31.5 / 精修 49 / 高级 70 的 skinSmooth）
 
+> 2026-12-03 注：一键精修配方随后按新蒙版重标定（`MODE_FACTOR.skin` 精修 0.70→0.65、
+> 高级 1.00→0.80，skinSmooth 变为 31.5 / 45.5 / 56），本节保留当时引擎标定记录，
+> 见 [`AI_ENGINE_ONE_CLICK_CALIBRATION.md`](AI_ENGINE_ONE_CLICK_CALIBRATION.md)。
+
 | 档 | ΔRGB | keep1 | keep4 |
 |---|---|---|---|
 | natural | 0.0088–0.0109 | 0.706–0.727 | 0.793–0.817 |

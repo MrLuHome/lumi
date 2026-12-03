@@ -158,6 +158,10 @@ level0 两遍都使用它；粗层第二遍由「满 `params.strength`」改为 
 
 ### 5.2 三档（自然 31.5 / 精修 49 / 高级 70）
 
+> 2026-12-03 注：一键精修配方已按新蒙版重标定为 `MODE_FACTOR.skin` 0.45/0.65/0.80
+> （skinSmooth 31.5/45.5/56），本节保留当时标定记录，见
+> [`AI_ENGINE_ONE_CLICK_CALIBRATION.md`](AI_ENGINE_ONE_CLICK_CALIBRATION.md)。
+
 | 样本 | 自然 Δ/keep1 | 精修 | 高级 |
 |---|---|---|---|
 | acne | 0.0051 / 0.764 | 0.0083 / 0.709 | 0.0134 / 0.653 |
