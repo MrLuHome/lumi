@@ -590,6 +590,9 @@ export default function App() {
 
   return (
     <div className={`app ${platformClass()}`}>
+      <div className="lumi-aurora" aria-hidden="true">
+        <span className="lumi-aurora-glow" />
+      </div>
       <TopBar
         photo={photo}
         canUndo={canUndo}
@@ -641,17 +644,8 @@ export default function App() {
         )}
       </div>
 
-      <StatusBar photo={photo} />
+      <StatusBar photo={photo} projectPath={projectPath} unsaved={unsaved} />
       <Toast />
-      {projectPath || unsaved ? (
-        <span
-          className={`project-indicator${unsaved ? " unsaved" : ""}`}
-          title={projectPath ?? "尚未保存到磁盘"}
-        >
-          {projectPath ? `项目：${baseName(projectPath)}` : "未命名项目"}
-          {unsaved ? " · 未保存" : ""}
-        </span>
-      ) : null}
     </div>
   );
 }

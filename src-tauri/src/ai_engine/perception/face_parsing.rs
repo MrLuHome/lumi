@@ -392,7 +392,6 @@ pub fn parse_face(image: &Image16, face: &FaceFrame) -> Result<Option<FaceParsin
             let tx = (dx as f32 * INPUT_SIDE as f32 / roi_w as f32).floor() as usize;
             let tx = tx.min(INPUT_SIDE - 1);
             let ty = ty.min(INPUT_SIDE - 1);
-            let base = ty * INPUT_SIDE + tx;
             let mut best_class = 0usize;
             let mut best_value = f32::NEG_INFINITY;
             for class in 0..FACE_CLASSES {

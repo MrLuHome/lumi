@@ -39,28 +39,48 @@ fn sha256_of(path: &Path) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// 递归收集 `resources/models/` 下的权重文件（排除 LICENSE / *.md 说明文件）。
+/// `tauri.conf.json` 的 `bundle.resources` 实际声明的文件（绝对路径）。
+///
+/// 只检查**真正随包**的权重：`resources/models/` 下可能存在本地可选增强模型
+/// （如 `face_parser/faceparser.onnx`，已被 `.gitignore` 且不在打包清单），
+/// 它们不属于随包资产，不能套用「随包必须登记许可」的规则。
+fn declared_bundle_files() -> BTreeSet<PathBuf> {
+    let conf = fs::read_to_string(manifest_root().join("tauri.conf.json")).expect("读取 tauri.conf.json");
+    let manifest: serde_json::Value = serde_json::from_str(&conf).expect("解析 tauri.conf.json");
+    manifest["bundle"]["resources"]
+        .as_array()
+        .expect("bundle.resources 必须是数组")
+        .iter()
+        .filter_map(|entry| entry.as_str())
+        // 通配项（如 `resources/libraw/*`）不参与权重登记校验。
+        .filter(|entry| !entry.contains('*'))
+        .map(|entry| manifest_root().join(entry))
+        .collect()
+}
+
+/// 收集**打包装载**的权重文件（排除 LICENSE / *.md 说明文件与本地可选模型）。
 fn bundled_weight_files() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let declared = declared_bundle_files();
+    fn walk(dir: &Path, declared: &BTreeSet<PathBuf>, out: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                walk(&path, out);
+                walk(&path, declared, out);
                 continue;
             }
             let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("");
             let lower = name.to_ascii_lowercase();
             let is_doc = lower == "license" || lower.starts_with("license.") || lower.ends_with(".md");
-            if !is_doc {
+            if !is_doc && declared.contains(&path) {
                 out.push(path.clone());
             }
         }
     }
     let mut out = Vec::new();
-    walk(&resources_root().join("models"), &mut out);
+    walk(&resources_root().join("models"), &declared, &mut out);
     out.sort();
     out
 }

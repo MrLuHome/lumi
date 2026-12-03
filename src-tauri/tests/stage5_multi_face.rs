@@ -6,7 +6,7 @@
 //! - 至少一半的脸真的改变了像素（小脸/侧脸允许因蒙版为空如实跳过）；
 //! - 关掉某张脸的开关时，只有那张脸不处理（真正的逐脸控制，不是一刀切）。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lumi_retouch_lib::ai::face::FaceEngine;
 use lumi_retouch_lib::ai_engine::face_frame::FaceFrame;

@@ -4,7 +4,7 @@
 //! 与 3200px（导出口径），再把 3200px 结果缩到 1600px 与预览结果逐像素比较。
 //! 只验证**视觉等价**（缩放后平均差 + 结构指标），不要求逐字节一致。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lumi_retouch_lib::ai::face::FaceEngine;
 use lumi_retouch_lib::ai_engine::body::one_click::plan_body_shape_with_auto_mask;

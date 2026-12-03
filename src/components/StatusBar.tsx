@@ -4,12 +4,20 @@ import { useEditorStore } from "../state/editorStore";
 import { formatFileSize, formatMegapixels, formatZoom } from "../lib/format";
 import { isDesktopRuntime } from "../lib/platform";
 
+/** 只取文件名，状态条上不放完整路径。 */
+function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
 interface StatusBarProps {
   photo: PhotoAsset | null;
+  /** 项目名与未保存标记并进状态条，避免浮动标签压住右侧面板。 */
+  projectPath: string | null;
+  unsaved: boolean;
 }
 
 /** 底部状态条：只说人话，不暴露算法名、耗时与内部配置。 */
-export function StatusBar({ photo }: StatusBarProps) {
+export function StatusBar({ photo, projectPath, unsaved }: StatusBarProps) {
   const zoom = useEditorStore((state) => state.zoom);
   const viewport = useEditorStore((state) => state.viewport);
   const fitZoom = useEditorStore((state) => state.fitZoom);
@@ -107,6 +115,15 @@ export function StatusBar({ photo }: StatusBarProps) {
       </div>
 
       <div className="status-right">
+        {projectPath || unsaved ? (
+          <span
+            className={`status-project${unsaved ? " is-unsaved" : ""}`}
+            title={projectPath ?? "尚未保存到磁盘"}
+          >
+            {projectPath ? `项目：${baseName(projectPath)}` : "未命名项目"}
+            {unsaved ? " · 未保存" : ""}
+          </span>
+        ) : null}
         {!isDesktopRuntime() && <span className="status-note">浏览器预览模式</span>}
         <span className={`proc proc-${error ? "error" : status}`} title={error ?? undefined}>
           {error ? (
