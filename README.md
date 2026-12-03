@@ -6,6 +6,7 @@
 - 版本：`0.1.0`（1.0 Beta）
 - 平台：macOS（Apple Silicon 已验收）；Windows 未验证，暂不发布
 - 项目文件：单文件 JSON（`.lumi`），不依赖数据库
+- 当前状态：核心引擎阶段 0–6 工程验收完成、自动化测试全绿；**真人视觉盲评尚未进行**（见 `docs/AI_ENGINE_STAGE6_REPORT.md`）
 
 ---
 
@@ -26,7 +27,9 @@
 ## 能力边界（如实说明）
 
 - 全部处理在本地完成，推理走 CPU（tract-onnx），没有云端服务。
-- 随包模型只有两个：**YuNet** 人脸检测（MIT）与 **MediaPipe Selfie Multiclass** 皮肤解析（Apache-2.0，官方未披露训练数据许可，已按 `Unverified` 如实登记）。见 `docs/AI_ENGINE_V2_ACCEPTANCE_REPORT.md`。
+- 随包模型只有两个：**YuNet** 人脸检测（MIT）与 **MediaPipe Selfie Multiclass** 皮肤解析（Apache-2.0，官方未披露训练数据许可，已按 `Unverified` 如实登记）。见 `docs/MODEL_LICENSE_REGISTER.md` 与 `docs/AI_ENGINE_V2_ACCEPTANCE_REPORT.md`。
+- 可选增强模型（**不入版本库、不入安装包**）：**BiSeNet 人脸分区**（CelebAMask-HQ 19 类）可由 `scripts/download_optional_models.sh` 下载到 `src-tauri/resources/models/face_parser/`，把磨皮蒙版细化到唇/眉眼/嘴巴内；缺失时自动退化为几何五官椭圆，行为不变。其训练数据为研究用途许可，详见 `docs/AI_ENGINE_STAGE1_AUDIT.md` §6 与 [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)。
+- 磨皮蒙版 = 语义皮肤先验（MediaPipe）+ 几何/肤色补全 + 可选人脸分区细化；大脸低置信的误检会被判为「未检测到人脸」并跳过，不会围绕误检框磨皮或瘦脸。
 - **没有**通过许可审核的人物/天空语义分割、抠图、AI 局部重绘模型。以下能力已从普通界面隐藏，代码与旧项目数据保留：
   - 「AI 修复」是**手动选区** + 传统补丁/扩散修复，不冒充 AI 重绘；
   - 「换天空」是颜色/梯度辅助 + 遮挡兜底，**不是**语义分割；
@@ -66,7 +69,7 @@ open "/Applications/LUMI RETOUCH.app"
 
 | 依赖 | 说明 |
 | --- | --- |
-| Node.js ≥ 20 + **pnpm** | 前端构建（仓库含 `pnpm-lock.yaml`） |
+| Node.js ≥ 22 + **pnpm** | 前端构建（Vite 8；仓库含 `pnpm-lock.yaml`） |
 | Rust ≥ 1.87 + Cargo | 后端（`src-tauri`，`rust-version = "1.87"`） |
 | macOS Xcode Command Line Tools | `xcode-select --install` |
 | 平台 WebView | macOS 自带 WKWebView |
@@ -79,6 +82,10 @@ cd lumi人像   # 或你的本地目录名
 
 # 2. 安装前端依赖
 pnpm install
+
+# 2.5 可选：下载人脸分区增强模型（提升唇/眉眼保护；研究用途许可，不入库、不入安装包）
+#     代理示例：HTTPS_PROXY=http://127.0.0.1:7890 bash scripts/download_optional_models.sh
+bash scripts/download_optional_models.sh
 
 # 3. 开发模式（Vite 热更新 + Tauri 窗口）
 pnpm app:dev
@@ -140,6 +147,8 @@ cargo test
 3. 选择档位：**自然 / 精致 / 高级**，拖动 **整体强度**。
 4. 点击应用 → 参数一次性写入，可用 **对比** 左右检查。
 5. 不满意：**撤销**（`⌘Z`）或 **重新精修**；已手动改过的项在重新精修时会尽量保留。
+
+> 默认「自然」档最保守（保纹理优先），配方经过随包蒙版标定；想要更明显的变化选 **精致 / 高级**。检测不到人脸时面板会提示，修脸/修身前先换一张正脸完整的照片。
 
 > 一键结果不是「黑盒锁死」：应用后仍可在 **手动调整** 里逐项改，再 `⌘Z` 回退。
 
@@ -240,31 +249,41 @@ cargo test
 2. **未签名公证**：首次打开需右键「打开」或在系统设置中放行。
 3. **Windows 未验证**，不随 Beta 发布。
 4. **无自动保存**；崩溃前未 `⌘S` 的修改会丢失。
-5. 人物分割为**手动蒙版**，皮肤分割为几何蒙版；不宣称 AI 语义抠图。
-6. 稠密五官关键点（LEVEL 3）保持锁定，界面只提供 5 点几何锚点能力。
-7. 无独立「新建项目」：导入照片即开始新项目。
+5. 皮肤蒙版是**二维语义蒙版**（MediaPipe 皮肤先验 + 几何/肤色补全，可选人脸分区细化），不宣称三维重建或语义抠图；人物/背景仍是手动蒙版。
+6. **近景/裁切到局部脸的照片可能检测不到人脸**，此时磨皮、瘦脸、瘦身会整体跳过并在界面提示；大脸低置信误检同样按「无人脸」处理，不会围绕误检框修图。
+7. **未下载可选人脸分区模型时**，唇部/眉眼保护退化为几何椭圆，磨皮可能轻微带到唇部；需要更干净的保护可按「能力边界」下载可选模型。
+8. 稠密五官关键点（LEVEL 3）保持锁定，界面只提供 5 点几何锚点能力。
+9. 无独立「新建项目」：导入照片即开始新项目。
 
 ---
 
 ## 项目结构（简图）
 
 ```
-├── src/                 # React 前端（面板、状态、渲染钩子）
-├── src-tauri/           # Rust 后端（解码、管线、ONNX、导出）
-│   └── resources/models # 随包 YuNet 人脸检测等模型与许可
-├── docs/                # 审计、验收、发行清单
-├── scripts/             # 合规检查、评测脚本
+├── src/                 # React 前端（6 组入口、面板、状态、渲染钩子）
+├── src-tauri/           # Rust 后端（解码、统一渲染管线、感知/磨皮/塑形、ONNX 推理、导出）
+│   ├── src/ai_engine/   # 人脸与皮肤感知、蒙版细化、磨皮/塑形引擎
+│   └── resources/models # 随包 YuNet + Selfie Multiclass 模型与许可（可选 BiSeNet 分区模型不入库）
+├── docs/                # 阶段 0–6 验收、V2 引擎、V3 皮肤引擎、模型许可
+├── scripts/             # 合规检查、可选模型下载、评测脚本
+├── test-assets/         # 真实照片回归素材（本地，不入库）
 └── dist/                # 前端构建产物（Vite）
 ```
 
-更细的架构与验收结论见 `docs/`：验收报告 `AI_ENGINE_V2_ACCEPTANCE_REPORT.md`、产品精简审计 `PRODUCT_SIMPLIFICATION_AUDIT.md`、性能 `SKIN_ENGINE_V3_PERFORMANCE.md`、模型与素材许可 `SKIN_ENGINE_V3_IMAGE_SOURCES.md`。
+## 文档索引
+
+- **产品与阶段验收**：`docs/PRODUCT_SIMPLIFICATION_AUDIT.md`（阶段 0 精简）、`docs/AI_ENGINE_STAGE1_AUDIT.md` … `AI_ENGINE_STAGE6_REPORT.md`（阶段 1–6）
+- **一键精修配方标定**：`docs/AI_ENGINE_ONE_CLICK_CALIBRATION.md`（三档配方、量测方法与改前/改后数据）
+- **V2 引擎**（感知缓存、统一渲染管线、画质门槛）：`docs/AI_ENGINE_V2_ACCEPTANCE_REPORT.md`、`docs/AI_ENGINE_V2_AUDIT.md`、`docs/AI_ENGINE_V2_PHASE_*_REPORT.md`
+- **Skin Engine V3**：`docs/SKIN_ENGINE_V3_AUDIT.md`、`docs/SKIN_ENGINE_V3_IMPLEMENTATION.md`、`docs/SKIN_ENGINE_V3_PERFORMANCE.md`、`docs/SKIN_ENGINE_V3_VISUAL_QA.md`、`docs/SKIN_ENGINE_V3_IMAGE_SOURCES.md`
+- **模型与素材许可**：`docs/MODEL_LICENSE_REGISTER.md`、[THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)
 
 ---
 
 ## 第三方许可
 
 依赖、模型权重与数据集登记见 [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)。  
-随包模型（如 YuNet）的 LICENSE 在 `src-tauri/resources/models/` 下。
+随包模型（YuNet / Selfie Multiclass）的 LICENSE 在 `src-tauri/resources/models/` 下；可选 BiSeNet 人脸分区模型不入库、不入安装包，其来源与研究用途限制见 THIRD_PARTY_LICENSES.md 与 `docs/AI_ENGINE_STAGE1_AUDIT.md` §6。
 
 ---
 
@@ -281,20 +300,29 @@ cargo test
 ```bash
 # 后端（在 src-tauri 目录）
 cd src-tauri
-cargo test --lib                      # 733 passed / 3 ignored
-cargo test --test one_click_regression # 产品回归
+cargo test --lib                        # 733 passed / 3 ignored
+cargo test --test one_click_regression  # 一键精修回归
+cargo test --test one_click_calibration # 一键三档配方标定（建议 --release 下量测）
+cargo test --test stage5_oneclick       # 一键精修端到端（美肤 + 瘦脸 / 瘦身）
+cargo test --test skin_mask_ab          # 磨皮蒙版 A/B（唇部 / 头发误处理率）
 cargo test --test all_features_combined # 全功能叠加回归
-cargo test --test model_license_guard   # 随包模型许可/SHA256/打包清单守卫
+cargo test --test model_license_guard   # 随包模型许可 / SHA256 / 打包清单守卫
 
 # 前端（仓库根目录）
 pnpm typecheck
-pnpm test                             # vitest
+pnpm test                               # vitest 231 passed / 1 skipped
 
 # 打包（Apple Silicon）
-npx tauri build --bundles dmg         # 完整包（含 RAW feature）
-pnpm app:build:beta                   # 1.0 Beta 包（不含 LibRaw，约 22.4 MB）
+npx tauri build --bundles dmg           # 完整包（含 RAW feature）
+pnpm app:build:beta                     # 1.0 Beta 包（不含 LibRaw，约 22.4 MB）
 ```
 
-- 功能矩阵与逐项证据：`docs/AI_ENGINE_V2_ACCEPTANCE_REPORT.md`
+> `model_license_guard` 只认「随包」权重：若已按上文下载可选人脸分区模型（`resources/models/face_parser/`），先把它移出目录再跑，否则会以「未登记」失败——该模型刻意不进入随包登记表。
+
 - 阶段 0 产品精简审计：`docs/PRODUCT_SIMPLIFICATION_AUDIT.md`
+- 阶段 2 蒙版复核（ROI 截断修复、人脸分区细化、误检闸门）：`docs/AI_ENGINE_STAGE2_REPORT.md` §9
+- 阶段 5 一键整合（含自动瘦身画质校验）：`docs/AI_ENGINE_STAGE5_REPORT.md`
+- 阶段 6 测试 / 性能 / 打包：`docs/AI_ENGINE_STAGE6_REPORT.md`
+- 一键配方标定方法：`docs/AI_ENGINE_ONE_CLICK_CALIBRATION.md`
+- 功能矩阵与逐项证据：`docs/AI_ENGINE_V2_ACCEPTANCE_REPORT.md`
 - 真实素材来源与许可：`docs/SKIN_ENGINE_V3_IMAGE_SOURCES.md`、`test-assets/ai-suite/SOURCES.md`（素材不入库）
