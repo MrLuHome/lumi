@@ -45,3 +45,9 @@ test-assets/
 /upstream/src/
 /upstream/models/
 /upstream/work/
+
+# S0 审计日志与临时工作产物（不入版本库）
+/upstream/logs/
+/upstream/tmp/
+/upstream/.venv-torch/
+/onnxruntime_profile__*.json
