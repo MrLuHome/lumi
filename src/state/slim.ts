@@ -37,8 +37,6 @@ import {
   defaultBeauty,
   defaultBodyAdjust,
   defaultFaceReshape,
-  faceReshapeIsActive,
-  bodyAdjustIsActive,
   faceShapeIsActive,
   bodyShapeIsActive,
 } from "./params";
@@ -1280,6 +1278,7 @@ export function auditBrushwork(params: EditParams): BrushworkSummary {
 /**
  * 盘点「新界面看不到、但仍在改像素」的旧调整（§7 兼容性）。
  * 这些参数仍参与渲染，所以必须给用户一个出口，否则等于关不掉。
+ * 瘦脸（reshape）与瘦身（body）是当前核心功能，绝不归类为旧调整或被清理。
  *
  * **范围只含隐藏的旧调整**：用户自己画的笔触与点选修复点不在此列
  * （验收缺陷 D5：同一面板既提供画笔又提供「一键抹掉画笔」的按钮，语义矛盾）。
@@ -1287,10 +1286,6 @@ export function auditBrushwork(params: EditParams): BrushworkSummary {
  */
 export function auditLegacyAdjustments(params: EditParams): LegacyAdjustment[] {
   const out: LegacyAdjustment[] = [];
-  const reshapeCount = params.reshape.filter((entry) => faceReshapeIsActive(entry)).length;
-  if (reshapeCount > 0) out.push({ id: "reshape", label: "面部塑形", count: reshapeCount });
-  const bodyCount = params.body.filter((entry) => bodyAdjustIsActive(entry)).length;
-  if (bodyCount > 0) out.push({ id: "body", label: "身材调整", count: bodyCount });
   if (backgroundIsActive(params.background)) {
     out.push({ id: "background", label: "背景处理", count: 1 });
   }
@@ -1326,8 +1321,6 @@ export function clearLegacyAdjustments(
       ...face,
       beauty: { ...face.beauty, foreheadLines: 0, nasolabial: 0 },
     })),
-    reshape: [],
-    body: [],
     background: { ...params.background, enabled: false, mode: "original", imagePath: "" },
     subjectMask: includeBrushwork
       ? { ...params.subjectMask, enabled: false, strokes: [], invert: false }

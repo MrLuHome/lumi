@@ -244,7 +244,7 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
     <aside className="panel slim-panel">
       <div className="slim-head">
         <h2>手动调整</h2>
-        <p className="slim-sub">八个开关，调到你觉得自然就行</p>
+        <p className="slim-sub">磨皮、瘦脸、瘦身和基础曝光色彩调整</p>
       </div>
 
       {/* 手动调整同样需要「看原图 / 还原」，否则这里改完没法直观对比。 */}
@@ -320,7 +320,7 @@ export function ManualPanel({ photo }: { photo: PhotoAsset | null }) {
             </button>
           </div>
         ) : null}
-        {SIX_ITEM_ORDER.map((id) => {
+        {SIX_ITEM_ORDER.filter((id) => id === "skin" || id === "light" || id === "color").map((id) => {
           const state = inverted[id];
           const needsAnalysis = itemNeedsAnalysis(id);
           const unavailable = noFace || !detection;
