@@ -39,3 +39,9 @@ test-assets/
 
 # 可选增强模型（本地下载，不入版本库；缺失时引擎自动降级）
 /src-tauri/resources/models/face_parser/
+
+# 上游开源项目克隆与模型（S0 移植审计，不入版本库）
+/upstream/.venv/
+/upstream/src/
+/upstream/models/
+/upstream/work/
