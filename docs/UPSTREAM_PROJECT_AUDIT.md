@@ -219,6 +219,22 @@
 | S6 | 以上全部 | **新增/修改** `ai_engine/pipeline/{retouch_pipeline,preview_pipeline,export_pipeline}.rs`（映射到现有 `image_engine/pipeline.rs` + `ai_engine/retouch/` 编排）、`params.rs`、前端 `params.ts/paramGroups.ts` | 一键精修、自动分析、参数、开关、实时预览、高分辨率导出 |
 | S7 | — | 清理旧模块/测试基线/盲测记录 | 旧代码不保留合格性不达标且被替代的算法 |
 
+### 6.1 强制补充：旧技术淘汰与直接替换（2026-12-04 项目方要求）
+
+项目方追加「旧技术直接淘汰、新引擎直接接管正式入口、禁止双引擎共存」的强制要求，本文件此前「保留 fallback / feature flag 一个版本」的建议作废。完整台账见 `docs/LEGACY_ENGINE_ELIMINATION_PLAN.md`，滚动记录见 `docs/LEGACY_ENGINE_REMOVAL_REPORT.md`。要点：
+
+| 阶段 | 新引擎接管（正式入口） | 同批删除的旧实现 |
+|---|---|---|
+| S1 | `commands::faces` / `face_intelligence` provider / `reshape_capability` / 分析阶段 | 伪 provider（`providers/onnx.rs`、`DisabledDenseProvider`、`DisabledPoseProvider`）、旧 tract 加载器（`inference/cpu_tract.rs`、`tensor.rs`、`ai/model.rs` 加载逻辑）、BiRefNet Disabled 占位与旧模型注册（约 1,500 行） |
+| S2 | `apply_face_retouch` 美颜段 / `relight` / 预览 | 旧 CPU 美颜（`tone.rs`、`neutral_gray.rs`、`fusion.rs`、`relight.rs`）、未接管线的 `gpu/` 曝光曲线与 `gpu_stub.rs`（约 2,300 行） |
+| S3 | `run_skin_retouch` 同入口换内核 | `skin_engine.rs`、`bilateral_grid.rs`、`blemish.rs` 旧实现、`frequency.rs`/`filter.rs` 失效部分（约 3,900 行） |
+| S4 | `apply_face_reshape` | 5 点 provider/模板网格/三角 warp（`face_reshape/` 主体）、旧 `eyes.rs`/`teeth.rs` 几何带（约 4,400 行） |
+| S5 | `apply_body` | 旧 `body/` 轮廓分析/一键/网格（约 2,700 行） |
+| S6 | `analyze_retouch` / preset / 前端参数 | 旧三档配方/质量门/建议、旧前端入口与失效参数（约 1,800 行） |
+| S7 | 全链路终验 | 残项清零，出具 `docs/LEGACY_ENGINE_REMOVAL_REPORT.md` 最终版 |
+
+规则：**同一阶段内接管与删除同批完成**；推理失败返回明确错误，禁止回退旧算法；旧 `EditParams` 字段复用并重新解释，不新增并行双字段；git tag 作为唯一回滚依据，产品代码不保留旧实现。S0 已先删除无调用的旧引导磨皮死代码（`retouch/smoothing.rs`：−158 行，`cargo check --lib` EXIT=0）。
+
 ---
 
 ## 7. 下一阶段（S1）具体修改方案
@@ -258,6 +274,18 @@
 | Pose | 全身照 33 点骨架 overlay；区域 visibility 表；多人照片行为 |
 | 运行时 | 加载一次/缓存命中、SHA256 校验、缺失/损坏/许可缺失的错误文案；CPU 回退与 backend 字段 |
 | 性能 | 记录 1920/4K 的加载、首帧、稳态；MediaPipe 与 ONNX 两条路径 |
+
+### 7.5 S1 旧代码删除（与接管同批，强制）
+
+S1 不只是「新增感知层」，还必须完成以下删除（调用取证 → 接管验收 → 同批删除，见 `docs/LEGACY_ENGINE_ELIMINATION_PLAN.md` §3 S1）：
+
+1. **删除伪实现/占位**：`face_intelligence/providers/onnx.rs`（禁用 provider）、`face_reshape/landmarker.rs:136` `DisabledDenseProvider`、`body/pose.rs:27` `DisabledPoseProvider`、`segmentation/inference.rs:11-35` 与 `segmentation/model.rs:36-75` 的 BiRefNet Disabled 占位；删除对应的「Disabled」测试断言。
+2. **删除旧模型加载器与旧后端**：`inference/cpu_tract.rs`（559 行）、`inference/tensor.rs`、`ai/model.rs` 的旧加载逻辑、`Cargo.toml` 的 `tract-onnx` 依赖——前置条件是 ORT 接管 YuNet/Selfie/BiRefNet 后，同图输出 A/B 在容差内（关键点/概率图），一次性对比通过即删，不留 feature flag。
+3. **删除旧注册**：`model_registry` 中 BiRefNet Disabled CATALOG、旧 provider 注册、过时模型条目；保留并扩展 `license/verify/snapshot` 基础设施。
+4. **不删除（S1 保留）**：`FaceProvider`/`FaceFrame`/`DenseFace` 数据契约、`SkinMask` 契约、手绘蒙版入口（按产品口径，见 §9 决策）、`gpu_stub.rs`（等 S2 GPU 架构定稿）。
+5. **失败语义**：sidecar 未启动/模型缺失/校验失败 → `AppError` 明确文案 + 安全停止；不得回退旧 tract/YuNet 路径。
+
+> S1 结束的标志：478/33/6 类/BiRefNet 全部从**正式命令入口**可验证运行，且上列旧文件已从仓库删除、`cargo test` 全绿、`docs/LEGACY_ENGINE_REMOVAL_REPORT.md` 已更新 S1 节。
 | 兼容 | `cargo check`/`cargo test`（现有测试全绿）；预览/导出一致性测试通过 |
 
 ---

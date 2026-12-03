@@ -14,7 +14,7 @@
 3. **现有 MediaPipe Selfie Multiclass 是真实推理**（`src-tauri/resources/models/skin/selfie_multiclass_256x256.onnx`，tract-onnx CPU，`src-tauri/src/ai_engine/skin_segmentation/onnx.rs:156`），但它是自拍 6 类粗分割；代码注释自己写明了诚实边界：「不是整图语义分割」「不得声称这是 BiRefNet 级抠图」（`onnx.rs:254-258`）。
 4. **ONNX Runtime 完全不存在**：唯一推理后端是 `tract-onnx 0.23`（CPU，`src-tauri/Cargo.toml`）；`ai_engine/inference/gpu_stub.rs:24-27` 只是占位。ORT + CoreML 是全新基建（S0 runtime 任务已并行验证，见 `upstream/work/runtime/REPORT.md`）。
 5. **现有 GPU 引擎是真实 wgpu 实现，但从未进入渲染路径**：`gpu/mod.rs` 的 `exposure_with_fallback` / `curve_with_fallback` 只被自身测试调用（`src-tauri/src/gpu/mod.rs:298,303`），pipeline/retouch 零引用（`docs/AI_ENGINE_V2_AUDIT.md:158` 同结论）。GPUPixel 的接入是「新建 GPU 处理链并接进管线」，不是复用现有链路。
-6. **旧算法无继续调参价值，但基础设施值得保留**：旧文档已记录祛痘只修 26–30px、瘦脸位移 3.6–4.9% 且被质量门腰斩、`over_smooth_risk` 恒 0、高频抹掉 50%（`docs/AI_ENGINE_V2_AUDIT.md:140-180`）。旧模块的 ROI / 蒙版 / 进度 / 报告 / 参数兼容体系是资产，按「并行实现 → 开关切换 → 迁移测试 → 删旧」顺序替换，不得一次性删除。
+6. **旧算法无继续调参价值；按 2026-12-04 淘汰令，新引擎同阶段接管后直接删除旧实现**：旧文档已记录祛痘只修 26–30px、瘦脸位移 3.6–4.9% 且被质量门腰斩、`over_smooth_risk` 恒 0、高频抹掉 50%（`docs/AI_ENGINE_V2_AUDIT.md:140-180`）。旧模块的 ROI / 蒙版 / 进度 / 报告 / 参数**契约**是资产（保留），旧**算法实现**不再保留 fallback/feature flag：每个 S 阶段「接管正式入口 + 同批删除旧实现」，git tag 作回滚依据。执行台账见 `docs/LEGACY_ENGINE_ELIMINATION_PLAN.md`。
 7. **不可破坏能力**：色彩管理（ICC / CMYK / 软打样）、EXIF 方向与 16-bit 导出、预览/导出一致性测试、`MaskBuffer` 蒙版基础设施、`.lumi` 项目兼容（PROJECT_VERSION=3）、非破坏编辑 / undo。详见 §4。
 8. **最大风险不在算法**：① 16GB × 40MP 显存/内存峰值；② GPUPixel 是 OpenGL/GLSL，macOS 上必须决定「CGL 离屏」还是「WGSL 重写」；③ 新增 C++ / ORT 后的构建、签名、公证与分发。详见 §6。
 
@@ -119,24 +119,26 @@ commands/render.rs:332 export_image → 原分辨率重渲染
 
 ## 3. 旧算法清单与处置
 
-| # | 模块 | 文件:行号 | 现做什么 | 任务书替代者 | 处置 |
+> 本表为 S0 初版盘点；「处置」列已按 2026-12-04《旧技术淘汰要求》升级：**不再保留任何旧算法 fallback / feature flag，新引擎在指定阶段接管正式入口时同批删除旧实现**（含旧测试断言）。逐项行号、行数、删除前置条件见 `docs/LEGACY_ENGINE_ELIMINATION_PLAN.md` §2.2。
+
+| # | 模块 | 文件:行号 | 现做什么 | 任务书替代者 | 处置（升级后） |
 |---|---|---|---|---|---|
-| 1 | 磨皮主引擎 | `retouch/skin_engine.rs:57` | 自研频率分离 + 引导滤波 + 纹理保护 + 下采样双边网格 | Bilateral Skin Smoothing | 换内核，保留函数签名/报告 |
-| 2 | 自研双边网格 | `retouch/bilateral_grid.rs:117` | 手写 splat/blur/slice（实验性质） | BSS multi-scale grid | 被 #1 覆盖后下线 |
-| 3 | 旧引导平滑 | `retouch/smoothing.rs:13` | 早期 guided filter（已被 #1 取代） | 同上 | 直接删（先确认无测试引用） |
-| 4 | 祛斑 | `retouch/blemish.rs:82` | 阈值 + 邻域修复（只修 26–30px） | 6 类/19 类分区 + 新皮肤概率图驱动重写 | 保留 fallback，S2 后重做 |
-| 5 | 肤色/匀肤 | `retouch/tone.rs:14` | LAB 均值牵引 + 限幅 | 新蒙版来源 | 保留接口换蒙版 |
-| 6 | 牙齿美白 | `retouch/teeth.rs:257` | 几何带 + 门限 | 478 点唇部 polygon | 保留 fallback |
-| 7 | 眼周 | `retouch/eyes.rs:18` | 几何椭圆 | 478 点眼部轮廓 | 换几何来源 |
-| 8 | 频率分离 | `retouch/frequency.rs:20,76,131,190` | split/even/recombine | BSS 细节层 | 保留为基础设施/对照 |
-| 9 | 瘦脸 | `face_reshape/mod.rs:195`、`landmarker.rs:83`、`face_mesh.rs:196`、`warp.rs:27` | YuNet 5 点 + 几何模板 + 三角网格 warp | 478 点 | 先换几何源，再换变形算法 |
-| 10 | 瘦身 | `body/mod.rs:91`、`body/ai_slim.rs:26`、`body/one_click.rs:54` | 手绘蒙版 + 轮廓行分析 + 网格 warp | BiRefNet alpha + Pose 33 点 | 换输入，网格 warp 暂留 |
-| 11 | 姿态 | `body/pose.rs:27` | 常量禁用 | Pose Landmarker | 替换实现 |
-| 12 | 稠密关键点 | `face_reshape/landmarker.rs:136`、`face_intelligence/providers/onnx.rs:36` | 禁用/无权重 | Face Landmarker | 新增 Provider |
-| 13 | 人物分割 | `segmentation/inference.rs:11-35`、`segmentation/model.rs:36-75` | 无权重，手绘 / 自拍近似 | BiRefNet | 新增 subject-segment Provider |
-| 14 | 人脸分区 | `perception/face_parsing.rs`、`skin_segmentation/mod.rs:85/:112` | BiSeNet 可选 | Selfie 6 类 / 新分割 | 保留可选增强 |
-| 15 | 一键配方 | `retouch/quality_gate.rs`、`retouch/adaptive.rs`、`commands/analysis.rs:65` | 旧三档配方 | 新参数体系 | 框架保留，S6 重标定 |
-| 16 | 旧 GPU | `src-tauri/src/gpu/*` | wgpu 曝光/曲线（未接管线） | GPUPixel | 保留为 wgpu 路线起点 |
+| 1 | 磨皮主引擎 | `retouch/skin_engine.rs:57` | 自研频率分离 + 引导滤波 + 纹理保护 + 下采样双边网格 | Bilateral Skin Smoothing | S3 同入口换内核，旧文件删除 |
+| 2 | 自研双边网格 | `retouch/bilateral_grid.rs:117` | 手写 splat/blur/slice（实验性质） | BSS multi-scale grid | S3 随 #1 删除 |
+| 3 | 旧引导平滑 | `retouch/smoothing.rs:13` | 早期 guided filter（已被 #1 取代） | 同上 | ✅ 死代码本轮已删（−158 行）；剩余 `line_smoothing` 随 S4 删除 |
+| 4 | 祛斑 | `retouch/blemish.rs:82` | 阈值 + 邻域修复（只修 26–30px） | 6 类/19 类分区 + 新皮肤概率图驱动重写 | S3 重写后删除旧实现 |
+| 5 | 肤色/匀肤 | `retouch/tone.rs:14`、`neutral_gray.rs` | LAB 均值牵引 + 限幅 | GPUPixel 美颜 + 新蒙版 | S2 接管后删除 |
+| 6 | 牙齿美白 | `retouch/teeth.rs:257` | 几何带 + 门限 | 478 点唇部 polygon | S4 接管后删除 |
+| 7 | 眼周 | `retouch/eyes.rs:18` | 几何椭圆 | 478 点眼部轮廓 | S4 接管后删除 |
+| 8 | 频率分离 | `retouch/frequency.rs:20,76,131,190` | split/even/recombine | BSS 细节层 | S3 后仅留新代码引用，其余删除 |
+| 9 | 瘦脸 | `face_reshape/mod.rs:195`、`landmarker.rs:83`、`face_mesh.rs:196`、`warp.rs:27` | YuNet 5 点 + 几何模板 + 三角网格 warp | 478 点 | S4 接管后删除旧 5 点/模板/warp |
+| 10 | 瘦身 | `body/mod.rs:91`、`body/ai_slim.rs:26`、`body/one_click.rs:54` | 手绘蒙版 + 轮廓行分析 + 网格 warp | BiRefNet alpha + Pose 33 点 | S5 接管后删除旧分析/一键 |
+| 11 | 姿态 | `body/pose.rs:27` | 常量禁用 | Pose Landmarker | S1 替换并删除 Disabled 占位 |
+| 12 | 稠密关键点 | `face_reshape/landmarker.rs:136`、`face_intelligence/providers/onnx.rs:36` | 禁用/无权重 | Face Landmarker | S1 新增 Provider 并删除伪实现 |
+| 13 | 人物分割 | `segmentation/inference.rs:11-35`、`segmentation/model.rs:36-75` | 无权重，手绘 / 自拍近似 | BiRefNet | S1 接管 `build_auto_subject_mask` 后删除占位 |
+| 14 | 人脸分区 | `perception/face_parsing.rs`、`skin_segmentation/mod.rs:85/:112` | BiSeNet 可选 | Selfie 6 类 / 新分割 | S1 重写概率融合后删除旧 tract 路径 |
+| 15 | 一键配方 | `retouch/quality_gate.rs`、`retouch/adaptive.rs`、`commands/analysis.rs:65` | 旧三档配方 | 新参数体系 | S6 删除旧配方值，保留报告结构 |
+| 16 | 旧 GPU | `src-tauri/src/gpu/*` | wgpu 曝光/曲线（未接管线） | GPUPixel | S2 决策：采用则改造进管线，否则删除（不留 dead code） |
 
 ---
 
@@ -208,7 +210,7 @@ pub fn face_mesh_from_dense(dense: &DenseFace, geometry: &FaceGeometry,
 - **A（S4 先做 PoC）**：`src-tauri/native/gpupixel/` vendor + `gpupixel-capi/` C ABI 静态库，`build.rs` 编 CMake/clang++，`mod ffi` 收敛 unsafe。
 - **B（推荐终态）**：GLSL → WGSL，接入 `src-tauri/src/gpu/`，无 C++ 依赖，签名/公证/universal2 风险归零。
 - **C（不推荐）**：C++ 接管整图处理，与 Image16/项目体系冲突。
-- ORT 建议：`ort` crate 或官方 C API，实现既有 `InferenceBackend`（`inference/backend.rs:142`），保留 `cpu_tract.rs` 回退；dylib 用 vendored + 静态链接优先（待 S0 runtime 结论）。
+- ORT 建议：`ort` crate 或官方 C API，实现既有 `InferenceBackend`（`inference/backend.rs:142`）。按淘汰令**不保留 `cpu_tract.rs` 回退**：ORT 对同一模型做一次性 A/B 一致后即删除 tract 加载器与依赖（S1），失败必须明确报错。
 
 ### 5.6 模型随包与许可
 - 单一真源：`tauri.conf.json:49-56` + `builtin.rs` + `THIRD_PARTY_LICENSES.md` + `tests/model_license_guard.rs`；
@@ -225,7 +227,7 @@ pub fn face_mesh_from_dense(dense: &DenseFace, geometry: &FaceGeometry,
 | 交互预览卡顿 | `usePreviewRenderer.ts:104`（70ms 防抖）；478 点/BiRefNet 若每次重跑必卡 | 感知结果内容指纹缓存（`perception/cache.rs`、`full_parsing.rs:115`） |
 | 旧数字被误当基线 | §2.4 旧数据均为旧引擎 | S1 起用 `cargo test --release` + 真实照片重测 |
 | 构建/分发 | `target` 39G；`build.rs` 只编 `.m`；无 CI 公证脚本（未验证） | ORT/C++ 独立 crate；静态链接；S7 出发布清单 |
-| 测试迁移 | 86 个集成测试，约 40 个引用旧 API | 并行实现 → 开关 → 迁测试 → 删旧 |
+| 测试迁移 | 86 个集成测试，约 40 个引用旧 API | 每阶段「接管 → 同批删除旧实现/旧断言 → 新增替代验收」；不保留旧行为快照 |
 | 预览/导出一致性 | 新阶段若分辨率相关必须声明偏差 | `render_consistency`/`core_preview_export_consistency` 加新阶段版本 |
 
 ---
@@ -241,4 +243,6 @@ pub fn face_mesh_from_dense(dense: &DenseFace, geometry: &FaceGeometry,
 - **S6**：瘦脸/瘦身二次开发——478 点几何、33 点 + BiRefNet + 6 类共同约束的局部形变，五官/衣物/背景保护。
 - **S7**：整合一键精修（自动分析/参数/手动/开关/实时预览/高清导出）、质量盲测、旧模块清理、性能与打包门禁。
 
-> 每个 S 阶段结束门槛：`cargo test` 绿（新阶段有对应测试）+ 真实照片前后对比 + 旧路径可回退 + 报告落 `docs/`。
+> 每个 S 阶段结束门槛：`cargo test` 绿（新阶段有对应测试）+ 真实照片前后对比 + 旧实现已同批删除（git tag 回滚，不保留开关）+ 删除报告落 `docs/LEGACY_ENGINE_REMOVAL_REPORT.md`。
+>
+> 注：本文件 §7 的 S 阶段编号为 S0 初版草案；**权威阶段划分以 `docs/UPSTREAM_PROJECT_AUDIT.md` §6/§7 与 `docs/LEGACY_ENGINE_ELIMINATION_PLAN.md` §3 为准**（S1 运行时+感知层合并，S2 GPUPixel，S3 BSS，S4 瘦脸，S5 瘦身，S6 整合，S7 终验）。
