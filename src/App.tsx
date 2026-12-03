@@ -615,12 +615,7 @@ export default function App() {
       />
 
       <div className="workspace">
-        <SlimRail
-          entry={slimEntry}
-          workspace={workspace}
-          onEntry={setSlimEntry}
-          onLegacyWorkspace={setWorkspace}
-        />
+        <SlimRail entry={slimEntry} workspace={workspace} onEntry={setSlimEntry} />
         {workspace === "batch" ? (
           <LegacyHost label="批量处理" wide onBack={() => setSlimEntry(slimEntry)}>
             <BatchWorkspace />

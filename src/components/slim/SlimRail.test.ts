@@ -11,17 +11,19 @@ function render(entry: SlimEntry, workspace: Workspace): string {
       entry,
       workspace,
       onEntry: () => {},
-      onLegacyWorkspace: () => {},
     }),
   );
 }
 
 describe("左侧功能分组（核心引擎优先）", () => {
-  it("普通界面只保留精修两个入口与批量基础能力", () => {
+  it("普通界面只保留精修两个入口", () => {
     const html = render("oneclick", "edit");
-    for (const label of ["精修", "一键精修", "手动调整", "基础能力", "批量处理"]) {
+    for (const label of ["精修", "一键精修", "手动调整"]) {
       expect(html).toContain(label);
     }
+    // 批量处理只在「文件」菜单，不占左侧主入口。
+    expect(html).not.toContain("批量处理");
+    expect(html).not.toContain("基础能力");
     // 精简：非核心入口不得出现在普通界面。
     for (const hidden of [
       "AI 修复",
@@ -46,9 +48,8 @@ describe("左侧功能分组（核心引擎优先）", () => {
     expect(html.match(/aria-pressed="true"/g)?.length).toBe(1);
   });
 
-  it("批量工作区时批量入口高亮，修图入口不再高亮", () => {
+  it("批量工作区时左侧栏没有高亮项（批量入口只在文件菜单）", () => {
     const html = render("oneclick", "batch");
-    const pressed = [...html.matchAll(/aria-pressed="(true|false)"/g)].map((match) => match[1]);
-    expect(pressed.filter((value) => value === "true").length).toBe(1);
+    expect(html).not.toContain('aria-pressed="true"');
   });
 });

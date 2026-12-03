@@ -1,4 +1,4 @@
-import { Hand, Layers, Sparkles } from "lucide-react";
+import { Hand, Sparkles } from "lucide-react";
 import type { SlimEntry } from "../../state/editorStore";
 import type { Workspace } from "../../types";
 
@@ -6,7 +6,6 @@ interface SlimRailProps {
   entry: SlimEntry;
   workspace: Workspace;
   onEntry: (entry: SlimEntry) => void;
-  onLegacyWorkspace: (workspace: Workspace) => void;
 }
 
 interface RailItem {
@@ -30,9 +29,10 @@ interface RailGroup {
  * - 手动调整：磨皮、瘦脸、瘦身、基础曝光与色彩（都在同一个面板里，逐项展开）。
  *
  * 其余功能（AI 修复 / 换天空 / 局部调色 / 智能调色 / 滤镜预设 / 主体选区 /
- * 历史面板）代码暂时保留，但不出现在普通界面；批量处理放在「文件」菜单。
+ * 历史面板）代码暂时保留，但不出现在普通界面；批量处理、RAW、模型状态收在
+ * 「文件」菜单，不占主入口。
  */
-export function SlimRail({ entry, workspace, onEntry, onLegacyWorkspace }: SlimRailProps) {
+export function SlimRail({ entry, workspace, onEntry }: SlimRailProps) {
   const isEdit = workspace === "edit";
   const groups: RailGroup[] = [
     {
@@ -51,18 +51,6 @@ export function SlimRail({ entry, workspace, onEntry, onLegacyWorkspace }: SlimR
           icon: <Hand size={14} />,
           active: isEdit && entry === "manual",
           onSelect: () => onEntry("manual"),
-        },
-      ],
-    },
-    {
-      title: "基础能力",
-      items: [
-        {
-          key: "batch",
-          label: "批量处理",
-          icon: <Layers size={14} />,
-          active: workspace === "batch",
-          onSelect: () => onLegacyWorkspace("batch"),
         },
       ],
     },

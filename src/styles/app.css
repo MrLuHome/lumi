@@ -4596,7 +4596,7 @@
   color: var(--text-muted);
   margin-bottom: 2px;
 }
-/* 左侧功能分组（阶段 6 UI：任务书 §6 五分组） */
+/* 左侧功能分组（阶段 0 精简：只保留核心两个入口） */
 .slim-rail {
   display: flex;
   flex-direction: column;
