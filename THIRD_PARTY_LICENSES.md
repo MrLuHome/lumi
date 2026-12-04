@@ -2,7 +2,7 @@
 
 本项目使用的所有非自研资产（代码依赖、模型代码、模型权重、数据集与测试素材）的授权登记表，用于在开发与分发前快速核对法律风险。
 
-- 登记日期：2026-12-03（对齐当前精简版：主界面只保留「一键精修 / 手动调整」与「文件」菜单基础能力）
+- 登记日期：2026-12-04（S1 感知运行时：MediaPipe Face/Pose、ONNX Runtime 接替 tract 承接感知模型；完整 S1 清单与证据见 `docs/S1_LICENSE_AND_MODEL_MANIFEST.md`）
 - 机器可读的随包模型登记以 `src-tauri/src/ai_engine/model_registry/builtin.rs` 为准；四字段许可结论以 `docs/MODEL_LICENSE_REGISTER.md` 为准。本文件是清单与口径说明。
 
 ## 更新规则
@@ -28,7 +28,10 @@
 | zustand | 5.1.x | https://github.com/pmndrs/zustand | MIT | 是 | 打包进前端资源 | — |
 | lucide-react | 1.76.x | https://github.com/lucide-icons/lucide | ISC | 是 | 打包进前端资源 | 保留 ISC 声明 |
 | image | 0.25.x | https://github.com/image-rs/image | MIT OR Apache-2.0 | 是 | 随应用二进制分发 | 解码/编码 JPG/PNG/WebP/TIFF；传递依赖保持同许可族 |
-| tract-onnx | 0.23.x | https://github.com/sonos/tract | Apache-2.0 OR MIT | 是 | 随应用二进制分发 | 纯 Rust ONNX 推理；未使用 ONNX Runtime 二进制 |
+| tract-onnx | 0.23.x | https://github.com/sonos/tract | Apache-2.0 OR MIT | 是 | 随应用二进制分发 | 纯 Rust ONNX 推理；**S1 起感知模型改由 ONNX Runtime 承接**，tract 在 legacy 路径移除前保留 |
+| ONNX Runtime 动态库 | 1.32.0（macOS arm64） | https://pypi.org/project/onnxruntime/1.32.0/（GitHub 仓库页 2026-12-04 抓取 404，见表后注） | MIT | 是 | `bundle.resources` → `resources/models/onnxruntime/`（`libonnxruntime.1.32.0.dylib`，35,272,344 B，SHA256 `fa585fabbea65b823b9a8f7e27d46aee3989d1be7e36b528203d3a1fd613aae7`） | 仅链接 Apple 系统框架（CoreML/CoreFoundation/CFNetwork/Network/SystemConfiguration/Foundation 等）；随包 `LICENSE`（MIT 全文）+ `ThirdPartyNotices.txt`（334,795 B，71 个组件块：coremltools BSD-3、protobuf、onnx、Eigen、XNNPACK、ggml 等）。S1 统一推理运行时 |
+| ort / ort-sys（Rust crate） | 2.0.0-rc.15 | https://crates.io/crates/ort/2.0.0-rc.15（仓库 https://github.com/pykeio/ort） | MIT OR Apache-2.0 | 是 | 编译进应用二进制；`load-dynamic` 加载上述 dylib | features：`std, load-dynamic, coreml`（仅 macOS）；传递依赖 libloading 0.9.1（ISC）、smallvec（MIT/Apache-2.0）、ndarray（MIT/Apache-2.0）、tracing（MIT） |
+| MediaPipe Python + 感知 sidecar | mediapipe 1.2.3（wheel `077ef409…`） | https://pypi.org/project/mediapipe/1.2.3/ | mediapipe/absl/flatbuffers/opencv/jax: Apache-2.0；numpy/protobuf: BSD-3-Clause；Pillow: HPND；matplotlib: PSF-based；CPython: PSF-2.0；PyInstaller: GPL-2.0-or-later WITH Bootloader Exception | 是（PyInstaller Bootloader Exception 允许嵌入分发） | `bundle.resources` → `resources/perception_worker/`（PyInstaller sidecar；实际打包清单以产物扫描为准） | 逐项版本/许可见 `docs/S1_LICENSE_AND_MODEL_MANIFEST.md` §2.6；**注意 telemetry：Tasks 运行时会向 Google 发送性能/使用 metrics（不含照片），需隐私告知**，见 manifest §5 |
 | sha2 | 0.10.x | https://github.com/RustCrypto/hashes | MIT OR Apache-2.0 | 是 | 随应用二进制分发 | 校验模型 SHA256 |
 | serde / serde_json | 1.x | https://github.com/serde-rs/serde | MIT OR Apache-2.0 | 是 | 随应用二进制分发 | — |
 | thiserror | 2.x | https://github.com/dtolnay/thiserror | MIT OR Apache-2.0 | 是 | 随应用二进制分发 | — |
@@ -57,13 +60,20 @@
 
 > 全量依赖清单以 `pnpm-lock.yaml` 与 `src-tauri/Cargo.lock` 为准；构建期 Rust crates（`tauri-build`、proc-macro 系等）不进入发行产物，发布前建议用 `cargo license` 与前端许可证扫描工具做一次全量核对（尚未自动化）。
 
-## 2. 模型代码
+## 2. 模型代码 / 推理框架
 
-本项目**不随包分发任何模型训练/推理代码**，也不 vendored 第三方 CUDA 算子或推理框架二进制：
+S1 起本项目随包分发一个第三方推理框架二进制（ONNX Runtime，见 §1.1），MediaPipe Tasks 的推理代码由官方 Python wheel 携带的 `libmediapipe.dylib` 提供（sidecar 内，见 §1.1 末行）：
 
-- ONNX 权重直接由纯 Rust 的 `tract-onnx` 执行（见 1.1 表）。
+- 皮肤/可选人脸分区等 ONNX 权重由 Rust `ort` 2.0.0-rc.15 通过 `load-dynamic` 加载随包 `libonnxruntime.1.32.0.dylib` 执行（MIT；随包 `LICENSE` + `ThirdPartyNotices.txt`）。
+- MediaPipe Face/Pose 由 PyInstaller sidecar 内的 MediaPipe Python 1.2.3（Apache-2.0）执行，不向仓库提交其源码。
 - 人脸/皮肤预处理、后处理均为自研代码，位于 `src-tauri/src/ai_engine/`。
-- 模型文件仅以权重 + LICENSE 形式随包，见第 3 节。
+- 模型文件仅以权重 + LICENSE/NOTICE 形式随包，见第 3 节。
+
+> ORT GitHub 仓库页访问注记（2026-12-04）：经代理抓取 `https://github.com/microsoft/onnxruntime`、
+> 其 `/tags`、`/releases` 与 `raw.githubusercontent.com` 对应 README/LICENSE 均返回 404，
+> `api.github.com/repos/microsoft/onnxruntime` 亦 404；`https://onnxruntime.ai/` 正常。
+> 因此 ORT 许可证据以 PyPI `onnxruntime 1.32.0` 元数据（`License: MIT License`）、
+> 本地 wheel 内嵌 `LICENSE` 与随包 `ThirdPartyNotices.txt` 为准，官方 GitHub 许可页待可访问时复核。
 
 ## 3. 随包模型权重（进入安装包）
 
@@ -76,13 +86,16 @@
 
 > 口径：皮肤权重虽然是 Apache-2.0，但**训练数据**许可未披露，界面与文档都按 `Unverified` 披露，不得说成「整条数据链路已清」。
 
+| MediaPipe Face Landmarker `.task` | float16/1 | https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task；模型卡 https://huggingface.co/litert-community/MediaPipe-FaceLandmarker | Apache-2.0 | 是 | `bundle.resources` → `resources/models/mediapipe/` | `face_landmarker.task`（3,758,596 B，SHA256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`）；内含 BlazeFace short-range + FaceMesh V2 + Blendshape V2 + geometry metadata；输出 478 点 + 52 blendshape；MediaPipe Python 1.2.3 sidecar 运行；训练数据披露中等（自采 AR 手机相机数据集、17 区域公平性），未声明第三方数据集许可 |
+| MediaPipe Pose Landmarker Full `.task` | float16/1 | https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task；模型卡 https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Full | Apache-2.0 | 是 | `bundle.resources` → `resources/models/mediapipe/` | `pose_landmarker_full.task`（9,398,198 B，SHA256 `5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1`）；33 关键点 + world 坐标 + 分割 mask；**仅单人全身照**（头肩/自拍 out-of-scope）；训练数据披露中等 |
+
 ## 4. 可选 / 非随包模型
 
 | 名称 | 版本 / 文件 | 来源 | 许可结论 | 分发方式 | 备注 |
 | --- | --- | --- | --- | --- | --- |
 | BiSeNet 人脸分区解析（CelebAMask-HQ 19 类）ONNX | `faceparser.onnx`（53,201,152 B，SHA256 `345f7ced4e64f7fe68a913ad717e23d971b37cb68b41f6b9a0b7124bac0740ee`） | https://huggingface.co/bluefoxcreation/Face_parsing_onnx；训练数据集 CelebAMask-HQ | **不可随包商用**：未核实到明确可商用的权重许可，且训练数据 CelebAMask-HQ 原许可限研究用途 | **不随版本库、不随安装包分发**。由用户运行 `scripts/download_optional_models.sh` 自行下载到 `src-tauri/resources/models/face_parser/`（`.gitignore` 忽略）；缺失时引擎自动降级，行为不变 | 用途：磨皮蒙版的人脸分区细化（唇/眉眼/嘴内/头发保护）；产品决定与许可口径见 `docs/AI_ENGINE_STAGE1_AUDIT.md` §6。商用发布前需替换为可商用权重，或保持「用户自备、默认不启用」 |
 | 用户自备 ONNX（模型管理导入） | 用户本地文件 | 用户自行提供 | 用户声明（LUMI 固定标记 `UserUnverified`） | 不随包分发，不进入 `bundle.resources`；导入后复制到 `<app_data>/face-models/<id>/`，SHA256 写入 manifest | 不把「用户声明可商用」当作事实，也不包装为官方商业能力 |
-| 评估后未采用 | — | — | — | 不下载、不打包、无正式入口 | BiRefNet（权重与训练数据条款未核清）、SAM 2（依赖与桌面分发成本）、MediaPipe Pose `.task`（与 tract 不兼容）、RVM（GPL-3.0）、MODNet（tract 加载 `Resize_228` 失败）、InsightFace 系解析（条款未核清）。详见 `docs/AI_ENGINE_STAGE1_AUDIT.md` §6 |
+| 评估后未采用 | — | — | — | 不下载、不打包、无正式入口 | BiRefNet（权重与训练数据条款未核清；**S1 不打包、不宣称可用**，见 `docs/S1_LICENSE_AND_MODEL_MANIFEST.md` §2.7）、SAM 2（依赖与桌面分发成本）、RVM（GPL-3.0）、MODNet（tract 加载 `Resize_228` 失败）、InsightFace 系解析（条款未核清）。MediaPipe Pose `.task` 已于 S1 改由 MediaPipe 原生 Tasks runtime 接入，见 §3。详见 `docs/AI_ENGINE_STAGE1_AUDIT.md` §6 |
 
 ## 5. 数据集与测试素材
 
@@ -119,6 +132,11 @@
 5. **平台范围**：当前仅 macOS Apple Silicon 完成实机验收；Windows/Linux 未验证、不发布。
 6. **签名与公证**：当前为 ad-hoc 签名、未公证，首次启动需用户手动放行。
 
+7. **MediaPipe telemetry**：Tasks 运行时按官方隐私声明会向 Google 上报性能/使用 metrics（不含输入照片/视频），官方未提供关闭开关；产品侧须完成隐私政策披露与用户告知，见 `docs/S1_LICENSE_AND_MODEL_MANIFEST.md` §5。
+8. **S1 感知 sidecar 许可清单**：以 `src-tauri/resources/perception_worker/` 最终产物为准，版本/许可经 `scripts/s1_license_audit.py` 与 `docs/assets/s1_license/models.csv` 固化；产物变更后必须重跑。
+9. **S1 收尾未完成项**：MediaPipe `.task` 与 sidecar 产物尚未出现在 `src-tauri/resources/`（worker 并行构建中）；YuNet 目录与 `tauri.conf.json` 引用待删除；`builtin.rs` 待登记 MediaPipe 模型；ORT GitHub 许可页 404 待复核。
+
 ## 8. 更新记录
 
 - **2026-12-03**：按当前精简版与随包清单重写。新增 Selfie Multiclass 随包权重（Apache-2.0、训练数据 `Unverified`）与可选 BiSeNet 人脸分区模型的「不入包、用户自备」口径；补充用户自备 ONNX、测试素材来源、模型许可闸门与守卫测试说明；修正 LibRaw 合规材料（源码/许可/重链接说明已随包，状态 `LEGAL_REVIEW_PENDING`）；移除已不存在的 `tauri-plugin-opener` 与 Apple Vision Provider 行；删除对已清理历史文档的引用，改为现行 `docs/MODEL_LICENSE_REGISTER.md`、`docs/AI_ENGINE_STAGE1_AUDIT.md` 等。
+- **2026-12-04**：S1 感知运行时许可更新。新增随包 `MediaPipe Face Landmarker`（float16/1）、`MediaPipe Pose Landmarker Full`（float16/1）两个 Apache-2.0 权重条目；新增 ONNX Runtime 1.32.0 动态库（MIT，随包 `LICENSE`+`ThirdPartyNotices.txt`，仅链接 Apple 系统框架）与 Rust `ort`/`ort-sys` 2.0.0-rc.15（MIT OR Apache-2.0）条目；新增 MediaPipe Python 1.2.3 + PyInstaller sidecar 依赖行（Apache-2.0/BSD-3/MIT/HPND/PSF，含 GPL-2.0 Bootloader Exception 说明）；§2 由「纯 Rust tract」改为「ORT + MediaPipe 原生 runtime」口径并补 ORT GitHub 404 注记；§4 将 MediaPipe Pose 从「评估后未采用」移出（S1 已接入）；§7 增补 telemetry/sidecar 清单/S1 收尾三项缺口。

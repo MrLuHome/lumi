@@ -66,6 +66,21 @@ pub fn run() {
             app.manage(std::sync::Arc::new(ai_engine::model_registry::Registry::new(
                 Some(models_root),
             )));
+            // S1.2：MediaPipe perception worker 池在后台启动。打包产物是
+            // PyInstaller onedir（含 Python/MediaPipe），冷启动 1–3s，不能阻塞窗口；
+            // 状态由 `commands::perception` 托管，S1.3/S1.4 的正式调用链从这里取。
+            // `LUMI_WORKER_NETWORK_AUDIT=1` 时开启 worker 侧网络审计（验收用）。
+            let perception_state =
+                std::sync::Arc::new(commands::perception::PerceptionWorkerState::new());
+            let audit_network = std::env::var("LUMI_WORKER_NETWORK_AUDIT").as_deref() == Ok("1");
+            if let Ok(resource) = app.path().resource_dir() {
+                commands::perception::spawn_background_startup(
+                    std::sync::Arc::clone(&perception_state),
+                    resource,
+                    audit_network,
+                );
+            }
+            app.manage(perception_state);
             // 皮肤语义分割权重的打包资源目录：只在命令层取 `resource_dir()`，
             // 推理层保持零 Tauri 依赖。首张人脸推理时才真正加载（后台线程）。
             if let Ok(resource) = app.path().resource_dir() {
@@ -144,6 +159,8 @@ pub fn run() {
             commands::model_status::model_registry_check,
             commands::model_status::model_load,
             commands::model_status::model_unload,
+            commands::perception::perception_capability,
+            commands::perception::perception_self_test,
             commands::reshape::reshape_capability,
             commands::reshape::reshape_mesh,
             commands::reshape::export_face_records,

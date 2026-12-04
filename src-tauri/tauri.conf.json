@@ -53,7 +53,9 @@
       "resources/models/skin/LICENSE",
       "resources/models/skin/CONVERSION.md",
       "resources/libraw/*",
-      "resources/models/onnxruntime/*"
+      "resources/models/onnxruntime/*",
+      "resources/models/mediapipe/*",
+      "resources/perception_worker/*"
     ],
     "macOS": {
       "minimumSystemVersion": "10.15"

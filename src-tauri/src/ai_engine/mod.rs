@@ -11,6 +11,7 @@ pub mod local_adjust;
 pub mod mask;
 pub mod model_registry;
 pub mod perception;
+pub mod perception_worker;
 pub mod repair;
 pub mod retouch;
 pub mod scheduler;

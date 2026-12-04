@@ -1,6 +1,7 @@
 # 模型许可台账（MODEL LICENSE REGISTER）
 
-> 维护人：LUMI 团队 · 最近更新：2026-11-23（皮肤语义分割权重接入）
+> 维护人：LUMI 团队 · 最近更新：2026-12-04（S1 感知运行时：MediaPipe Face/Pose `.task` 入库、
+> YuNet 转入删除基线、ONNX Runtime 运行时随包；S1 完整清单见 `docs/S1_LICENSE_AND_MODEL_MANIFEST.md`）
 > 本文是人可读版的许可台账。机器可读版本是
 > `src-tauri/src/ai_engine/model_registry/builtin.rs` 里的 `ModelSpec` 常量，
 > 两者必须同步；不一致时**以代码为准**，并立刻修正本文。
@@ -28,7 +29,11 @@
 
 ## 2. 随包权重
 
-### 2.1 YuNet 2023mar · 人脸检测
+### 2.1 YuNet 2023mar · 人脸检测（⚠️ S1 起删除，不再随包）
+
+> **S1 状态**：S1 感知运行时改用 MediaPipe Face Landmarker（见 §2.3），本模型**删除后不再随包**。
+> 本节仅作为删除前基线与回滚证据保留：S1 收尾必须删除
+> `src-tauri/resources/models/yunet/` 与 `tauri.conf.json` 中的引用。
 
 | 项 | 值 |
 |----|----|
@@ -112,6 +117,82 @@ opencv_zoo README 只声明「本目录内文件」为 MIT。
 
 ---
 
+### 2.3 MediaPipe Face Landmarker · 人脸关键点（S1）
+
+| 项 | 值 |
+|----|----|
+| 模型 ID | `face-landmark-mediapipe-v1` |
+| 显示名 / 版本 | MediaPipe Face Landmarker / `float16/1` |
+| 任务 | 人脸关键点（478 点 + 可选 52 blendshape） |
+| 文件 | `src-tauri/resources/models/mediapipe/face_landmarker.task` |
+| 体积 | 3,758,596 B（上游实测；GCS 字节一致） |
+| SHA256 | `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff` |
+| 输入契约 | RGB 图像（内部 FaceDetector 128×128 + FaceMesh 256×256 ROI） |
+| 输出契约 | 478 个 3D 关键点（x,y,z 归一化）+ 可选 52 个 blendshape 分数 |
+| 运行时 | MediaPipe Python 1.2.3 `FaceLandmarker`（CPU / XNNPACK），PyInstaller sidecar |
+| SPDX | Apache-2.0 |
+| 包内子模型 | `face_detector.tflite` 229,746 B、`face_landmarks_detector.tflite` 2,553,590 B（FaceMesh V2）、`face_blendshapes.tflite` 955,312 B、`geometry_pipeline_metadata_landmarks.binarypb` 19,376 B |
+
+**许可四字段**
+
+| 字段 | 结论 | 依据 |
+|------|------|------|
+| `weights` | **Allowed** | ① 官方 GCS 模型地址 + HF 模型仓 `litert-community/MediaPipe-FaceLandmarker@cfb66f44…` frontmatter `license: apache-2.0`；② 官方模型卡 PDF（Face Mesh V2、BlazeFace Short Range、Blendshape V2）原文 `LICENSED UNDER Apache License, Version 2.0`；③ 本地 SHA256 与 GCS 一致 |
+| `commercial_use` | **Allowed** | Apache-2.0 无商用限制；卡内 Intended Uses 含 AR/视频会议/娱乐，未见商用禁止 |
+| `redistribution` | **Allowed** | Apache-2.0 §4；随包需 Apache-2.0 全文 + 保留版权/许可声明（`models/mediapipe/LICENSE`、`THIRD_PARTY_NOTICES.md`） |
+| `training_data` | **Unverified** ⚠️ | 模型卡披露「Google 自采、前后置手机相机、真实光照/噪声/运动条件、17 个地理子区域公平性评估」，**未声明第三方数据集、未声明数据集许可**。非第三方数据，风险低；但采集同意链路需法务确认 |
+
+**未核实字段**：`["trainingData"]`（自采数据的采集/同意链路，非法第三方数据集授权）
+
+**结论**：权重/商用/再分发三项 Allowed，可随包；训练数据按 `Unverified` 披露，UI 与发布说明不得写「全链路已清」。运行时 telemetry 风险见 `docs/S1_LICENSE_AND_MODEL_MANIFEST.md` §5。
+
+**溯源**
+
+- 权重页：`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
+- 模型卡：`https://huggingface.co/litert-community/MediaPipe-FaceLandmarker`（含 3 份官方卡 PDF）
+- 许可：`https://github.com/google-ai-edge/mediapipe`（Apache-2.0）
+- 核对日期 / 方式：2026-12-04 / 官方页面原文 + wheel 内嵌许可 + 本地 SHA256 实测（证据索引 `docs/assets/s1_license/evidence/`）
+
+---
+
+### 2.4 MediaPipe Pose Landmarker Full · 姿态关键点（S1）
+
+| 项 | 值 |
+|----|----|
+| 模型 ID | `pose-landmark-mediapipe-full-v1` |
+| 显示名 / 版本 | MediaPipe Pose Landmarker Full / `float16/1` |
+| 任务 | 人体姿态关键点（33 点 + world 坐标 + 分割 mask） |
+| 文件 | `src-tauri/resources/models/mediapipe/pose_landmarker_full.task` |
+| 体积 | 9,398,198 B（上游实测） |
+| SHA256 | `5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1` |
+| 输入契约 | RGB 图像（PoseDetector 224×224 + PoseLandmarks 256×256 ROI） |
+| 输出契约 | 33 个 3D 关键点（x,y,z,visibility,presence，共 195 floats）+ 33 world 坐标 + 256×256 分割 mask |
+| 运行时 | MediaPipe Python 1.2.3 `PoseLandmarker`（CPU / XNNPACK），PyInstaller sidecar |
+| SPDX | Apache-2.0 |
+| 范围限制 | **仅单人全身照**：模型卡要求单人居中、全身、25% 边距；头肩/自拍特写 out-of-scope（S0 实测坐标跑出画外 y=4.26），多人不可靠 |
+
+**许可四字段**
+
+| 字段 | 结论 | 依据 |
+|------|------|------|
+| `weights` | **Allowed** | 官方 GCS 地址 + HF `MediaPipe-PoseLandmarker-Full@e356612f…` frontmatter `license: apache-2.0`；官方模型卡 PDF（BlazePose GHUM 3D）原文 `LICENSED UNDER Apache License, Version 2.0` |
+| `commercial_use` | **Allowed** | Apache-2.0 |
+| `redistribution` | **Allowed** | Apache-2.0 §4（随包 LICENSE + NOTICE） |
+| `training_data` | **Unverified** ⚠️ | 模型卡披露自采手机后置相机数据集、14 个区域公平性评估；未声明第三方数据集许可 |
+
+**未核实字段**：`["trainingData"]`（自采数据采集/同意链路）
+
+**结论**：可随包；产品只用于单人全身照场景，不得宣传为通用姿态能力。
+
+**溯源**
+
+- 权重页：`https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task`
+- 模型卡：`https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Full`
+- 核对日期：2026-12-04；证据索引同上。
+- 未采用的 Lite/Heavy（仅 S0 评估副本）：`pose_landmarker_lite.task` 5,777,746 B / `59929e1d…`、`pose_landmarker_heavy.task` 30,664,242 B / `64437af8…`，**不随包**。
+
+---
+
 ## 3. 空登记表（刻意留空）
 
 | 登记表 | 内容 | 原因 |
@@ -140,7 +221,9 @@ opencv_zoo README 只声明「本目录内文件」为 MIT。
 1. 在 `src-tauri/src/ai_engine/model_registry/builtin.rs` 里新增 `ModelSpec`，
    并把四字段许可 + 证据链填全（未核实就写 `Unverified { what_to_check }`）。
 2. **同步修改 `src-tauri/tauri.conf.json` 的 `resources` 列表**
-   （当前为 `resources/models/yunet/*`、`resources/models/skin/*` 与 `resources/libraw/*`）。
+   （S1 起为 `resources/models/mediapipe/*`、`resources/models/skin/*`、
+   `resources/models/onnxruntime/*`、`resources/perception_worker/**` 与 `resources/libraw/*`；
+   `yunet` 在 S1 删除后移除）。
    漏改的后果：开发机能跑、打包后 `locate()` 永远返回 `None`，静默回退
    （历史风险 R8）。
 3. 在本文第 2 节补一行记录。
@@ -149,13 +232,17 @@ opencv_zoo README 只声明「本目录内文件」为 MIT。
 5. 新增随包权重时，状态查询命令（`skin_model_status`）必须走
    `verify::check_shallow`，**禁止**在面板挂载路径上算 SHA256（历史风险 R1）。
 
-**当前随包资源清单**
+**当前随包资源清单（S1）**
 
 | 资源 | 用途 |
 |------|------|
-| `resources/models/yunet/face_detection_yunet_2023mar.onnx` + `LICENSE` | 人脸检测 |
+| `resources/models/mediapipe/face_landmarker.task` + `LICENSE` + `THIRD_PARTY_NOTICES.md` | 人脸关键点（Apache-2.0；训练数据 Unverified 已披露） |
+| `resources/models/mediapipe/pose_landmarker_full.task` + `LICENSE` + `THIRD_PARTY_NOTICES.md` | 姿态关键点（仅单人全身；Apache-2.0） |
 | `resources/models/skin/selfie_multiclass_256x256.onnx` + `LICENSE` + `CONVERSION.md` | 皮肤语义分割（训练数据许可 Unverified，已披露） |
+| `resources/models/onnxruntime/libonnxruntime.1.32.0.dylib` + `LICENSE` + `ThirdPartyNotices.txt` | ONNX Runtime 1.32.0 动态库（MIT） |
+| `resources/perception_worker/**` | 感知 sidecar（Python 3.11 + MediaPipe 1.2.3 等；依赖许可汇总见 `docs/S1_LICENSE_AND_MODEL_MANIFEST.md` §2.6） |
 | `resources/libraw/*` | RAW 解码（LGPL 审核前 Beta 包可排除） |
+| ~~`resources/models/yunet/*`~~ | **S1 删除后不再随包**，仅保留 §2.1 基线记录 |
 
 ---
 
