@@ -1,4 +1,4 @@
-//! MediaPipe Selfie Multiclass 256×256 皮肤语义分割（ONNX / tract）。
+//! MediaPipe Selfie Multiclass 256×256 皮肤语义分割（ONNX Runtime）。
 //!
 //! 职责单一：加载随包权重、跑推理、把 6 类 logits 转成皮肤 alpha，
 //! 再与几何蒙版融合。几何蒙版的五官保护 / 高光补偿 / 手绘后处理
@@ -17,7 +17,7 @@ use image::{Rgb, RgbImage};
 
 use crate::ai_engine::face_frame::FaceGeometry;
 use crate::ai_engine::inference::{
-    CpuTractBackend, InferenceBackend, LoadedPlan, RunOptions, TensorBatch,
+    InferenceBackend, LoadedPlan, OrtBackend, RunOptions, TensorBatch,
 };
 use crate::ai_engine::model_registry::builtin;
 use crate::ai_engine::model_registry::locate;
@@ -43,8 +43,8 @@ pub const CLASS_CLOTHES: usize = 4;
 pub const CLASS_OTHERS: usize = 5;
 const BODY_SKIN: usize = CLASS_BODY_SKIN;
 const FACE_SKIN: usize = CLASS_FACE_SKIN;
-/// 单张推理上限。tract 不暴露算子级中断钩子，超时只在 run 返回后检查
-/// （`inference/backend.rs::RunOptions` 的既有语义）。
+/// 单张推理上限。ONNX Runtime 通过 `RunOptions::terminate()` 跨线程硬终止，
+/// 超时返回 `E_TIMEOUT`（不再依赖事后检查；见 `inference/ort_backend.rs`）。
 const INFER_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// 已编译 plan 只加载一次；失败不缓存，便于权重被修复后重试。
@@ -145,8 +145,11 @@ pub fn load_from_spec(spec: &ModelSpec, base_dirs: &[PathBuf]) -> Result<LoadedP
         ));
     }
 
-    CpuTractBackend::new()
-        .load(spec, &path, &CancelToken::default())
+    // S1.1：统一走 ONNX Runtime（CPU 必须可用；`LUMI_ORT_EP=coreml` 时 CoreML）。
+    // dylib 搜索目录与模型目录同源注入（commands 层不参与，保持 ai_engine 零 Tauri）。
+    crate::ai_engine::inference::ort_backend::configure_dylib_search(base_dirs.to_vec());
+    OrtBackend::from_env()
+        .and_then(|backend| backend.load(spec, &path, &CancelToken::default()))
         .map_err(|error| format!("权重加载失败：{error}"))
 }
 
@@ -296,7 +299,12 @@ fn run_segmentation(plan: &LoadedPlan, crop: &RgbImage) -> AppResult<Vec<f32>> {
     }
     let input = TensorBatch::new_for(spec.id, spec.input.clone(), data)
         .map_err(|error| AppError::Unsupported(format!("皮肤解析输入契约错误：{error}")))?;
-    let outputs = CpuTractBackend::new()
+    let backend = OrtBackend::from_env().map_err(|error| {
+        let reason = format!("皮肤解析推理后端不可用：{error}");
+        record_failure(reason.clone());
+        AppError::Unsupported(reason)
+    })?;
+    let outputs = backend
         .run(
             plan,
             &input,
@@ -416,7 +424,7 @@ pub fn class_alpha_roi(
 /// 沿类别维（NCHW 的 axis=1，步长 = 256×256）做**数值稳定**的 softmax。
 /// 图内 6 个 Softmax 都在 ViT 注意力内部，不是类别维，必须在这里自行做。
 ///
-/// tract 输出布局是 `[1,6,256,256]`（NCHW），flat 缓冲为 `c * 65536 + y*256 + x`：
+/// 模型输出布局是 `[1,6,256,256]`（NCHW），flat 缓冲为 `c * 65536 + y*256 + x`：
 /// 同一像素 p 的 6 个类别 logits **不相邻**，而是位于 `class*pixel_count + p`。
 /// 曾错误地按 `p*CLASSES + class`（逐像素交错 NHWC）索引，导致输出恒定 1/3、
 /// 与图像内容无关的伪蒙版；这里必须按 NCHW stride 取数。
@@ -508,7 +516,7 @@ pub fn fuse_alpha(model_alpha: &[f32], geometry_alpha: &[f32]) -> Vec<f32> {
 }
 
 /// 取 `p(body-skin=2) + p(face-skin=3)` 作为皮肤置信度。
-/// 概率缓冲与 tract 输出同为 NCHW：通道 c 的第 pixel 个像素在 `c*pixel_count + pixel`。
+/// 概率缓冲与模型输出同为 NCHW：通道 c 的第 pixel 个像素在 `c*pixel_count + pixel`。
 pub fn skin_alpha_from_probs(probabilities: &[f32]) -> Vec<f32> {
     let pixel_count = probabilities.len() / CLASSES;
     (0..pixel_count)

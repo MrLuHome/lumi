@@ -6,11 +6,12 @@
 
 use std::any::Any;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 
+use ort::session::Session;
 use tract_onnx::prelude::TypedRunnableModel;
 
 use crate::ai_engine::model_registry::spec::ModelSpec;
@@ -54,7 +55,12 @@ impl std::fmt::Debug for LoadedPlan {
 
 /// 后端私有句柄。CPU = tract 的 runnable model；GPU 为预留。
 pub enum PlanHandle {
+    /// tract 句柄（S1.1 起逐步退场，S1.3 后删除）。
     Tract(Arc<TypedRunnableModel>),
+    /// ONNX Runtime 会话句柄。`Session::run` 需要 `&mut self`，而加载后的
+    /// plan 会被多线程共享，故用 `Mutex` 串联；ORT 自身保证同一 session
+    /// 的并发 `Run` 是安全的，这里串行化只是为了满足 Rust 借用规则。
+    Ort(Arc<Mutex<Session>>),
     /// 预留：GPU 句柄。R11 不会构造该分支。
     Gpu(Box<dyn Any + Send + Sync>),
 }

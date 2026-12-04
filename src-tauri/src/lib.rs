@@ -69,10 +69,11 @@ pub fn run() {
             // 皮肤语义分割权重的打包资源目录：只在命令层取 `resource_dir()`，
             // 推理层保持零 Tauri 依赖。首张人脸推理时才真正加载（后台线程）。
             if let Ok(resource) = app.path().resource_dir() {
-                ai_engine::skin_segmentation::onnx::configure_base_dirs(vec![
-                    resource.join("resources"),
-                    resource,
-                ]);
+                let dirs = vec![resource.join("resources"), resource];
+                ai_engine::skin_segmentation::onnx::configure_base_dirs(dirs.clone());
+                // S1.1：ONNX Runtime 动态库随包分发，启动时只登记候选目录；
+                // 首次推理 / 预热时才真正 dlopen（失败会显式报 E_BACKEND）。
+                ai_engine::inference::ort_backend::configure_dylib_search(dirs);
             }
             // 预热皮肤分割模型：权重加载一次性开销约百毫秒级，放到后台线程后
             // 首帧预览/导出不必再等它（失败静默，命令层仍会按需重试）。

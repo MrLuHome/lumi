@@ -34,6 +34,9 @@ beauty-validation/
 2026-11-20/
 docs/assets/
 
+# S1 验收产物（含真实照片派生可视化，隐私原因不进版本库；由 cargo test 重新生成）
+test-artifacts/
+
 # Skin Engine V3 测试素材（第三方真实人像大图不进版本库，许可与来源见 test-assets/skin-v3/SOURCES.md）
 test-assets/
 

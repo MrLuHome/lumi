@@ -1,14 +1,14 @@
 //! Selfie Multiclass 皮肤语义分割接入验收。
 //!
-//! 关键目标：证明 **tract 在应用代码路径（CpuTractBackend::load/run）真跑通**，
-//! 而不是只有 /tmp 探针能跑；同时验证契约、降级与两路蒙版都可用。
+//! S1.1 起关键目标：证明 **ONNX Runtime 在应用代码路径（OrtBackend::load/run）真跑通**，
+//! 而不是只有探针能跑；同时验证契约、降级与两路蒙版都可用。
 
 use std::path::{Path, PathBuf};
 
 use image::Rgba;
 use lumi_retouch_lib::ai_engine::face_frame::{FaceFrame, FaceGeometry, NormPoint};
 use lumi_retouch_lib::ai_engine::inference::{
-    check_contract, inspect_contract, CpuTractBackend, InferenceBackend,
+    InferenceBackend, OrtBackend, OrtExecutionProvider,
 };
 use lumi_retouch_lib::ai_engine::model_registry::builtin;
 use lumi_retouch_lib::ai_engine::model_registry::locate;
@@ -64,16 +64,13 @@ fn frame(width: u32, height: u32) -> FaceFrame {
 fn selfie_skin_contract_matches_the_actual_onnx_file() {
     let path = skin_path();
     assert!(path.is_file(), "随包 Selfie Multiclass ONNX 缺失");
-    let snapshot = inspect_contract(&path, builtin::SELFIE_SKIN.id).unwrap();
-    assert_eq!(snapshot.inputs, vec![vec![1, 3, 256, 256]]);
-    assert_eq!(snapshot.outputs, vec![vec![1, 6, 256, 256]]);
-    check_contract(&builtin::SELFIE_SKIN, &snapshot).unwrap();
-
-    // inspect() 只读结构、不编译 runnable。
-    let backend = CpuTractBackend::new();
+    // inspect() 只读结构、不编译 runnable；S1.1 起由零依赖 protobuf 解析器提供。
+    let backend = OrtBackend::new(OrtExecutionProvider::Cpu).unwrap();
     let introspection = backend
         .inspect(&path, &lumi_retouch_lib::image_engine::cancel::CancelToken::default())
         .unwrap();
+    assert_eq!(introspection.input_shapes(), vec![vec![1, 3, 256, 256]]);
+    assert_eq!(introspection.output_shapes(), vec![vec![1, 6, 256, 256]]);
     assert!(introspection.ir_version.unwrap_or(0) > 0);
     assert!(introspection.opset.unwrap_or(0) > 0);
     assert!(introspection.operator_count >= 200, "算子数量异常");
@@ -81,11 +78,11 @@ fn selfie_skin_contract_matches_the_actual_onnx_file() {
 
 #[test]
 fn app_path_loads_real_onnx_and_runs_inference() {
-    // 这是应用路径实测：准入链 + tract load + tract run 全部走生产代码。
+    // 这是应用路径实测：准入链 + ORT load + ORT run 全部走生产代码。
     let plan = onnx::load_from_spec(&builtin::SELFIE_SKIN, &locate::dev_base_dirs())
         .expect("应用路径加载 Selfie Multiclass 失败");
     assert_eq!(plan.model_id, builtin::SELFIE_SKIN.id);
-    assert_eq!(plan.backend, "cpu-tract");
+    assert_eq!(plan.backend, "onnxruntime-cpu");
     assert_eq!(plan.output_count(), 1);
 
     let image = skin_image(400, 400);
@@ -129,7 +126,7 @@ fn softmax_output_is_a_probability_distribution_not_raw_logits() {
     logits[1] = 3.0486;
     let probabilities = onnx::softmax_classes(&logits).unwrap();
     assert!(probabilities.iter().all(|value| *value >= 0.0 && *value <= 1.0));
-    // tract 输出是 NCHW [1,6,256,256]：同一像素的 6 类概率在 class*pixels + pixel，
+    // 模型输出是 NCHW [1,6,256,256]：同一像素的 6 类概率在 class*pixels + pixel，
     // 不是相邻 6 个 flat 元素（后者是 6 个不同像素的同一类别）。
     for pixel in [0usize, 7, pixels - 1] {
         let sum: f32 = (0..6).map(|class| probabilities[class * pixels + pixel]).sum();
