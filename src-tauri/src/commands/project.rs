@@ -339,6 +339,7 @@ mod tests {
             },
             confidence: 0.9,
             regions: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -365,7 +366,8 @@ mod tests {
 
     #[test]
     fn save_keeps_previous_dense_when_session_has_none() {
-        let previous = ProjectFace::from_frame(&frame("uuid-a", Some(dense("apple-vision"))), "yunet-5");
+        let previous =
+            ProjectFace::from_frame(&frame("uuid-a", Some(dense("apple-vision"))), "yunet-5");
         // 会话里重新检测但没重新分析：dense 为 None。
         let merged = merge_saved_faces(&[previous], &[frame("uuid-a", None)]);
         assert_eq!(merged.len(), 1);
@@ -375,12 +377,10 @@ mod tests {
 
     #[test]
     fn save_prefers_fresh_dense_from_current_session() {
-        let previous = ProjectFace::from_frame(&frame("uuid-a", Some(dense("apple-vision"))), "yunet-5");
+        let previous =
+            ProjectFace::from_frame(&frame("uuid-a", Some(dense("apple-vision"))), "yunet-5");
         let merged = merge_saved_faces(&[previous], &[frame("uuid-a", Some(dense("yunet-68")))]);
-        assert_eq!(
-            merged[0].dense.as_ref().unwrap().provider_id,
-            "yunet-68"
-        );
+        assert_eq!(merged[0].dense.as_ref().unwrap().provider_id, "yunet-68");
     }
 
     #[test]
@@ -420,9 +420,10 @@ mod tests {
         let mut previous =
             ProjectFace::from_frame(&frame("uuid-a", Some(dense("apple-vision"))), "yunet-5");
         previous.mask_ref = Some("mask-1".into());
-        previous
-            .extra
-            .insert("futureFaceField".into(), serde_json::json!({ "note": "preserve" }));
+        previous.extra.insert(
+            "futureFaceField".into(),
+            serde_json::json!({ "note": "preserve" }),
+        );
         let mut live = frame("uuid-a", None);
         live.landmarks = previous.landmarks.clone();
         let merged = merge_saved_faces(&[previous], &[live]);
@@ -432,10 +433,7 @@ mod tests {
             merged[0].extra.get("futureFaceField"),
             Some(&serde_json::json!({ "note": "preserve" }))
         );
-        assert_eq!(
-            merged[0].dense.as_ref().unwrap().topology_id,
-            "face-68"
-        );
+        assert_eq!(merged[0].dense.as_ref().unwrap().topology_id, "face-68");
         assert_eq!(merged[0].landmarks.len(), 5, "五点拓扑不得变化");
     }
 
@@ -461,4 +459,3 @@ mod tests {
         assert!(merged.iter().all(|record| record.dense.is_some()));
     }
 }
-

@@ -1,6 +1,6 @@
 //! 用户 ONNX 关键点 Provider。
 //!
-//! 检测复用随包 YuNet（已实测），关键点来自用户模型。用户模型的解析与推理
+//! 检测复用 MediaPipe Face Landmarker（正式人脸 Provider，已实测），关键点来自用户模型。用户模型的解析与推理
 //! **只在应用自身的独立 Worker 子进程中执行**（`model_hub::probe::infer_isolated`），
 //! 主进程只做裁剪/缩放/归一化与临时文件读写，绝不加载用户模型本体。
 //!
@@ -29,15 +29,13 @@ use crate::face_intelligence::types::{
 };
 use crate::image_engine::cancel::CancelToken;
 
-use super::yunet::YunetProvider;
-
 static INPUT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub struct OnnxLandmarkProvider {
     id: String,
     manifest: ModelManifest,
     model_path: PathBuf,
-    detector: Arc<YunetProvider>,
+    detector: Arc<dyn FaceProvider>,
     /// 应用自身可执行文件；没有它就没有 Worker，Provider 不可用。
     executable: Option<PathBuf>,
 }
@@ -45,7 +43,7 @@ pub struct OnnxLandmarkProvider {
 impl OnnxLandmarkProvider {
     pub fn load(
         model: &InstalledModel,
-        yunet_path: Option<PathBuf>,
+        detector: Arc<dyn FaceProvider>,
         executable: Option<PathBuf>,
     ) -> Result<Self, String> {
         if !model.present || !model.sha256_matches || !model.validation_ok {
@@ -58,7 +56,7 @@ impl OnnxLandmarkProvider {
             id: format!("onnx:{}", model.manifest.id),
             manifest: model.manifest.clone(),
             model_path: PathBuf::from(&model.model_path),
-            detector: Arc::new(YunetProvider::new(yunet_path)),
+            detector,
             executable,
         })
     }
@@ -87,7 +85,7 @@ impl OnnxLandmarkProvider {
             CapabilityEvidence::new(
                 "face_detection",
                 EvidenceLevel::Verified,
-                "检测复用随包 YuNet；关键点来自用户模型",
+                "检测复用 MediaPipe Face Landmarker；关键点来自用户模型",
             ),
             CapabilityEvidence::new(
                 "dense_landmarks",
@@ -324,6 +322,9 @@ impl FaceProvider for OnnxLandmarkProvider {
                 regions,
                 masks: Vec::new(),
                 mesh: None,
+                blendshapes: Vec::new(),
+                transformation_matrix: None,
+                valid: false,
             });
         }
         let result = FaceAnalysisResult {

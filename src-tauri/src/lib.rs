@@ -48,10 +48,24 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            // S1.2/S1.3：MediaPipe perception worker 池在后台启动，是正式人脸/
+            // 姿态调用链的唯一推理后端。状态机 `PerceptionRuntime` 先建，既交给
+            // Provider 注册表（MediaPipe Provider 取用同一份池），又交给命令层。
+            // `LUMI_WORKER_NETWORK_AUDIT=1` 时开启 worker 侧网络审计（验收用）。
+            let perception_runtime =
+                std::sync::Arc::new(ai_engine::perception_worker::PerceptionRuntime::new());
+            let audit_network = std::env::var("LUMI_WORKER_NETWORK_AUDIT").as_deref() == Ok("1");
+            if let Ok(resource) = app.path().resource_dir() {
+                commands::perception::spawn_background_startup(
+                    std::sync::Arc::clone(&perception_runtime),
+                    resource,
+                    audit_network,
+                );
+            }
+            app.manage(std::sync::Arc::clone(&perception_runtime));
+
             // 人脸智能层：Provider 注册表 + 模型目录 + 隔离探针入口。
             // 模型目录放在应用数据目录，避免写安装包内部；不存在时自动创建。
-            let yunet = commands::faces::model_path(app.handle());
-            let yunet = yunet.is_file().then_some(yunet);
             let models_root = app
                 .path()
                 .app_data_dir()
@@ -59,28 +73,17 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("lumi-face-models"));
             let executable = std::env::current_exe().ok();
             app.manage(std::sync::Arc::new(
-                face_intelligence::FaceIntelligence::new(yunet, models_root.clone(), executable),
+                face_intelligence::FaceIntelligence::new(
+                    perception_runtime,
+                    models_root.clone(),
+                    executable,
+                ),
             ));
             // R11 统一模型注册表：权威登记层。用户自备模型的 manifest 目录就是
             // model_hub 的根目录，registry 只读它（单向依赖，不反向）。
-            app.manage(std::sync::Arc::new(ai_engine::model_registry::Registry::new(
-                Some(models_root),
-            )));
-            // S1.2：MediaPipe perception worker 池在后台启动。打包产物是
-            // PyInstaller onedir（含 Python/MediaPipe），冷启动 1–3s，不能阻塞窗口；
-            // 状态由 `commands::perception` 托管，S1.3/S1.4 的正式调用链从这里取。
-            // `LUMI_WORKER_NETWORK_AUDIT=1` 时开启 worker 侧网络审计（验收用）。
-            let perception_state =
-                std::sync::Arc::new(commands::perception::PerceptionWorkerState::new());
-            let audit_network = std::env::var("LUMI_WORKER_NETWORK_AUDIT").as_deref() == Ok("1");
-            if let Ok(resource) = app.path().resource_dir() {
-                commands::perception::spawn_background_startup(
-                    std::sync::Arc::clone(&perception_state),
-                    resource,
-                    audit_network,
-                );
-            }
-            app.manage(perception_state);
+            app.manage(std::sync::Arc::new(
+                ai_engine::model_registry::Registry::new(Some(models_root)),
+            ));
             // 皮肤语义分割权重的打包资源目录：只在命令层取 `resource_dir()`，
             // 推理层保持零 Tauri 依赖。首张人脸推理时才真正加载（后台线程）。
             if let Ok(resource) = app.path().resource_dir() {
@@ -99,10 +102,7 @@ pub fn run() {
                 })
                 .ok();
             // 关闭窗口前检查未保存修改：确认后才真正退出。
-            let guard = app
-                .state::<commands::project::UnsavedGuard>()
-                .0
-                .clone();
+            let guard = app.state::<commands::project::UnsavedGuard>().0.clone();
             if let Some(window) = app.get_webview_window("main") {
                 let handle = window.clone();
                 let flag = guard.clone();

@@ -203,6 +203,9 @@ mod tests {
             }],
             masks: Vec::new(),
             mesh: None,
+            blendshapes: Vec::new(),
+            transformation_matrix: None,
+            valid: false,
         }
     }
 
@@ -231,6 +234,7 @@ mod tests {
         bad.regions[0].points.push(Landmark {
             x: f32::NAN,
             y: 0.5,
+            z: 0.0,
             confidence: 0.9,
             semantic_id: "eye.left.lid.1".into(),
         });

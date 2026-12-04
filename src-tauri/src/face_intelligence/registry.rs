@@ -15,9 +15,10 @@ use super::capability::{EvidenceLevel, ProviderDescriptor, ProviderState};
 use super::dense;
 use super::model_hub::{InstalledModel, ModelHub};
 use super::provider::{AnalysisOptions, FaceError, FaceInput, FaceProvider, ProviderHealth};
-use super::providers::{apple_vision, onnx, yunet};
+use super::providers::{apple_vision, mediapipe, onnx};
 use super::quality::{self, FaceQuality, Level3Gate, QualityThresholds, StabilityReport};
 use super::types::{BoundingBox, DenseFace, FaceAnalysisResult};
+use crate::ai_engine::perception_worker::PerceptionRuntime;
 use crate::image_engine::buffer::Image16;
 use crate::image_engine::cancel::CancelToken;
 
@@ -130,22 +131,25 @@ pub struct FaceIntelligence {
     verifications: RwLock<BTreeMap<String, Verification>>,
     last: RwLock<Option<FaceAnalysisRecord>>,
     model_hub: ModelHub,
-    yunet_path: Option<PathBuf>,
+    runtime: Arc<PerceptionRuntime>,
     thresholds: QualityThresholds,
     models_root: PathBuf,
 }
 
 impl FaceIntelligence {
     pub fn new(
-        yunet_path: Option<PathBuf>,
+        runtime: Arc<PerceptionRuntime>,
         models_root: PathBuf,
         executable: Option<PathBuf>,
     ) -> Self {
         let model_hub = ModelHub::new(models_root.clone(), executable);
         let mut providers: BTreeMap<String, Arc<dyn FaceProvider>> = BTreeMap::new();
+        // 正式人脸调用链：MediaPipe Face Landmarker（478 点 3D + blendshapes + 矩阵）。
+        let mediapipe_provider: Arc<dyn FaceProvider> =
+            Arc::new(mediapipe::MediaPipeFaceProvider::new(Arc::clone(&runtime)));
         providers.insert(
-            yunet::PROVIDER_ID.into(),
-            Arc::new(yunet::YunetProvider::new(yunet_path.clone())),
+            mediapipe::PROVIDER_ID.into(),
+            Arc::clone(&mediapipe_provider),
         );
         if apple_vision::AppleVisionProvider::available() {
             providers.insert(
@@ -157,7 +161,7 @@ impl FaceIntelligence {
         for model in &installed {
             let executable = model_hub.executable().map(Path::to_path_buf);
             if let Ok(provider) =
-                onnx::OnnxLandmarkProvider::load(model, yunet_path.clone(), executable)
+                onnx::OnnxLandmarkProvider::load(model, Arc::clone(&mediapipe_provider), executable)
             {
                 providers.insert(provider.id().to_string(), Arc::new(provider));
             }
@@ -165,11 +169,11 @@ impl FaceIntelligence {
         Self {
             providers: RwLock::new(providers),
             installed: RwLock::new(installed),
-            active: RwLock::new(yunet::PROVIDER_ID.into()),
+            active: RwLock::new(mediapipe::PROVIDER_ID.into()),
             verifications: RwLock::new(BTreeMap::new()),
             last: RwLock::new(None),
             model_hub,
-            yunet_path,
+            runtime,
             thresholds: QualityThresholds::default(),
             models_root,
         }
@@ -575,9 +579,12 @@ impl FaceIntelligence {
     pub fn reload_models(&self) {
         let installed = self.model_hub.list();
         let mut providers: BTreeMap<String, Arc<dyn FaceProvider>> = BTreeMap::new();
+        let mediapipe_provider: Arc<dyn FaceProvider> = Arc::new(
+            mediapipe::MediaPipeFaceProvider::new(Arc::clone(&self.runtime)),
+        );
         providers.insert(
-            yunet::PROVIDER_ID.into(),
-            Arc::new(yunet::YunetProvider::new(self.yunet_path.clone())),
+            mediapipe::PROVIDER_ID.into(),
+            Arc::clone(&mediapipe_provider),
         );
         if apple_vision::AppleVisionProvider::available() {
             providers.insert(
@@ -588,14 +595,14 @@ impl FaceIntelligence {
         for model in &installed {
             let executable = self.model_hub.executable().map(Path::to_path_buf);
             if let Ok(provider) =
-                onnx::OnnxLandmarkProvider::load(model, self.yunet_path.clone(), executable)
+                onnx::OnnxLandmarkProvider::load(model, Arc::clone(&mediapipe_provider), executable)
             {
                 providers.insert(provider.id().to_string(), Arc::new(provider));
             }
         }
         let active = self.active_id();
         if !providers.contains_key(&active) {
-            *write(&self.active) = yunet::PROVIDER_ID.into();
+            *write(&self.active) = mediapipe::PROVIDER_ID.into();
         }
         *write(&self.providers) = providers;
         *write(&self.installed) = installed;

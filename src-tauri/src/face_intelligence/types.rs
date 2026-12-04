@@ -120,22 +120,34 @@ impl RegionKind {
 pub struct Landmark {
     pub x: f32,
     pub y: f32,
+    /// 归一化深度（MediaPipe FaceMesh 的 z，量纲约等于 x/y）。没有 3D 输出的
+    /// Provider 恒为 0.0。
+    #[serde(default)]
+    pub z: f32,
     pub confidence: f32,
     pub semantic_id: String,
 }
 
 impl Landmark {
     pub fn new(x: f32, y: f32, confidence: f32, semantic_id: impl Into<String>) -> Self {
+        Self::with_z(x, y, 0.0, confidence, semantic_id)
+    }
+
+    pub fn with_z(x: f32, y: f32, z: f32, confidence: f32, semantic_id: impl Into<String>) -> Self {
         Self {
             x: clamp(x),
             y: clamp(y),
+            z: if z.is_finite() { z } else { 0.0 },
             confidence: confidence.clamp(0.0, 1.0),
             semantic_id: semantic_id.into(),
         }
     }
 
     pub fn is_finite(&self) -> bool {
-        self.x.is_finite() && self.y.is_finite() && self.confidence.is_finite()
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.z.is_finite()
+            && self.confidence.is_finite()
     }
 }
 
@@ -186,6 +198,12 @@ pub struct DenseFace {
     pub bounding_box: BoundingBox,
     pub confidence: f32,
     pub regions: Vec<DenseRegion>,
+    #[serde(default)]
+    pub blendshapes: Vec<Blendshape>,
+    #[serde(default)]
+    pub transformation_matrix: Option<[f32; 16]>,
+    #[serde(default)]
+    pub valid: bool,
 }
 
 impl DenseFace {
@@ -269,6 +287,29 @@ pub struct FaceMesh {
     pub triangles: Vec<[u32; 3]>,
 }
 
+/// 单个表情系数（blendshape）。`name` 使用模型官方命名，不做本地重命名。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blendshape {
+    pub name: String,
+    /// 模型输出的连续分数，通常位于 0..1。
+    pub score: f32,
+}
+
+impl Blendshape {
+    pub fn new(name: impl Into<String>, score: f32) -> Self {
+        Self {
+            name: name.into(),
+            score,
+        }
+    }
+
+    /// 分数必须是有限值，避免 NaN 经 IPC 污染前端缓存。
+    pub fn validate(&self) -> bool {
+        !self.name.is_empty() && self.score.is_finite()
+    }
+}
+
 /// 单张人脸的统一结果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -282,6 +323,16 @@ pub struct FaceResult {
     pub masks: Vec<SemanticMask>,
     #[serde(default)]
     pub mesh: Option<FaceMesh>,
+    /// 52 个 ARKit 风格表情系数；没有该输出的 Provider 返回空数组。
+    #[serde(default)]
+    pub blendshapes: Vec<Blendshape>,
+    /// 4×4 facial transformation matrix（列主序），模型相机空间到人脸的稳定姿态。
+    /// 没有该输出的 Provider 返回 `None`。
+    #[serde(default)]
+    pub transformation_matrix: Option<[f32; 16]>,
+    /// 检测结果是否通过最低置信度门槛且关键点有效。
+    #[serde(default)]
+    pub valid: bool,
 }
 
 impl FaceResult {
@@ -295,6 +346,9 @@ impl FaceResult {
             bounding_box: self.bounding_box,
             confidence: self.confidence,
             regions: self.regions.clone(),
+            blendshapes: self.blendshapes.clone(),
+            transformation_matrix: self.transformation_matrix,
+            valid: self.valid,
         }
     }
 }

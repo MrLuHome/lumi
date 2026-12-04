@@ -141,6 +141,79 @@ pub static APPLE_VISION: LazyLock<Topology> = LazyLock::new(|| Topology {
     ],
 });
 
+/// MediaPipe FaceMesh 478 点拓扑（468 网格 + 10 虹膜）。
+///
+/// 逐点语义由随包 MediaPipe 1.2.3 官方连接表生成，见
+/// `providers/mediapipe_topology.rs`（生成脚本 `scripts/gen_face_topology.py`）。
+/// 这里只登记结构与点数范围，供 `Topology::validate` 使用。
+pub static MEDIAPIPE_478: LazyLock<Topology> = LazyLock::new(|| Topology {
+    id: "mediapipe-face-478",
+    version: "1.2.3",
+    point_count: Some(478),
+    dense: true,
+    coordinate_space: CoordinateSpace::ImageNormalized,
+    source: "MediaPipe Face Landmarker（face_landmarker.task，Apache-2.0）",
+    regions: vec![
+        spec(
+            RegionKind::FaceContour,
+            36,
+            36,
+            true,
+            "官方 FACE_OVAL 36 点闭环",
+        ),
+        spec(
+            RegionKind::RightEye,
+            16,
+            16,
+            true,
+            "官方 RIGHT_EYE 16 点闭环（被摄者右眼，图像左侧）",
+        ),
+        spec(
+            RegionKind::LeftEye,
+            16,
+            16,
+            true,
+            "官方 LEFT_EYE 16 点闭环（被摄者左眼，图像右侧）",
+        ),
+        spec(
+            RegionKind::RightEyebrow,
+            10,
+            10,
+            false,
+            "官方 RIGHT_EYEBROW 10 点",
+        ),
+        spec(
+            RegionKind::LeftEyebrow,
+            10,
+            10,
+            false,
+            "官方 LEFT_EYEBROW 10 点",
+        ),
+        spec(RegionKind::Nose, 24, 24, false, "官方 NOSE 24 点"),
+        spec(
+            RegionKind::OuterLips,
+            20,
+            20,
+            true,
+            "官方 LIPS 外唇 20 点闭环",
+        ),
+        spec(
+            RegionKind::InnerLips,
+            20,
+            20,
+            true,
+            "官方 LIPS 内唇 20 点闭环",
+        ),
+        spec(
+            RegionKind::Iris,
+            10,
+            10,
+            true,
+            "官方 LEFT/RIGHT_IRIS 各 5 点（含中心）",
+        ),
+    ],
+});
+
 /// iBUG 300-W 68 点拓扑定义（仅结构，不附带权重）。
 pub static FACE68: LazyLock<Topology> = LazyLock::new(|| Topology {
     id: "face-68",
@@ -174,7 +247,7 @@ pub static FACE126: LazyLock<Topology> = LazyLock::new(|| Topology {
 });
 
 static TOPOLOGIES: LazyLock<Vec<&'static Topology>> =
-    LazyLock::new(|| vec![&YUNET5, &APPLE_VISION, &FACE68, &FACE126]);
+    LazyLock::new(|| vec![&YUNET5, &APPLE_VISION, &MEDIAPIPE_478, &FACE68, &FACE126]);
 
 pub fn topology(id: &str) -> Option<&'static Topology> {
     TOPOLOGIES.iter().copied().find(|item| item.id == id)

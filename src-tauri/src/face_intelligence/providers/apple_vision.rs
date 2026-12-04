@@ -289,6 +289,9 @@ impl FaceProvider for AppleVisionProvider {
                 regions,
                 masks: Vec::new(),
                 mesh: None,
+                blendshapes: Vec::new(),
+                transformation_matrix: None,
+                valid: false,
             });
         }
         // 固定排序，避免系统返回顺序抖动影响“重复分析”比较。
@@ -311,6 +314,7 @@ impl FaceProvider for AppleVisionProvider {
                 bounding_box: face.bounding_box,
                 confidence: face.confidence,
                 regions: face.regions.clone(),
+                ..Default::default()
             };
             for issue in APPLE_VISION.validate(&dense) {
                 warnings.push(issue);

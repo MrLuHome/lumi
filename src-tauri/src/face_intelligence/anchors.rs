@@ -83,6 +83,9 @@ mod tests {
             regions,
             masks: Vec::new(),
             mesh: None,
+            blendshapes: Vec::new(),
+            transformation_matrix: None,
+            valid: false,
         }
     }
 

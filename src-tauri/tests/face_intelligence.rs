@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::face_intelligence::FaceIntelligence;
 use lumi_retouch_lib::image_engine::buffer::fit_within;
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
@@ -14,12 +13,6 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/images")
         .join(name)
-}
-
-fn yunet_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("resources/models/yunet")
-        .join(MODEL_FILE)
 }
 
 fn models_root() -> PathBuf {
@@ -34,43 +27,17 @@ fn load_preview(name: &str) -> lumi_retouch_lib::image_engine::buffer::Image16 {
     fit_within(&decoded.image, 1400)
 }
 
-/// 5 点 Provider 必须保持 5 点，且不能凭空构造稠密区域或解锁 LEVEL 3。
-#[test]
-fn yunet_provider_stays_sparse_and_locks_level3() {
-    let intelligence = FaceIntelligence::new(Some(yunet_path()), models_root(), None);
-    intelligence.select("yunet-5").unwrap();
-    let image = load_preview("portrait.jpg");
-    let (result, record) = intelligence
-        .analyze("fixture/portrait.jpg", &image, &CancelToken::default())
-        .unwrap();
-
-    assert_eq!(result.provider_id, "yunet-5");
-    assert!(!result.faces.is_empty(), "真实样张应检测到人脸");
-    for face in &result.faces {
-        assert_eq!(face.landmarks.len(), 5, "YuNet 只能输出 5 点");
-        assert!(face.regions.is_empty(), "不得把 5 点包装成稠密区域");
-    }
-    for face in &record.faces {
-        assert_eq!(face.dense_points, 0);
-        assert!(face.dense_fingerprint.is_none());
-        assert!(!face.gate.any_enabled(), "5 点不得解锁 LEVEL 3");
-        assert!(!face.gate.summary.is_empty(), "锁定必须给出可见原因");
-        // 分析已经执行过，原因必须是“能力不足”，不能误导用户重复分析。
-        assert!(
-            face.gate.eyes.reason.contains("稀疏关键点"),
-            "原因应说明稀疏能力：{}",
-            face.gate.eyes.reason
-        );
-        assert!(!face.gate.eyes.reason.contains("请先运行 AI 人像分析"));
-    }
-    assert!(record.gate_summary().contains("未解锁"));
-}
-
 /// Apple Vision 真实推理：区域点数、坐标范围与耗时必须是实测值。
 #[cfg(target_os = "macos")]
 #[test]
 fn apple_vision_returns_real_dense_regions() {
-    let intelligence = FaceIntelligence::new(Some(yunet_path()), models_root(), None);
+    let intelligence = FaceIntelligence::new(
+        std::sync::Arc::new(
+            lumi_retouch_lib::ai_engine::perception_worker::PerceptionRuntime::new(),
+        ),
+        models_root(),
+        None,
+    );
     intelligence.select("apple-vision").unwrap();
     let image = load_preview("portrait.jpg");
     let (result, record) = intelligence
@@ -124,7 +91,13 @@ fn dense_gate_unlocks_level3_warp() {
     use lumi_retouch_lib::image_engine::buffer::fit_within;
     use lumi_retouch_lib::image_engine::params::{EyeShape, FaceReshape};
 
-    let intelligence = FaceIntelligence::new(Some(yunet_path()), models_root(), None);
+    let intelligence = FaceIntelligence::new(
+        std::sync::Arc::new(
+            lumi_retouch_lib::ai_engine::perception_worker::PerceptionRuntime::new(),
+        ),
+        models_root(),
+        None,
+    );
     intelligence.select("apple-vision").unwrap();
     let decoded = decoder::decode(&fixture("portrait.jpg")).unwrap();
     let image = fit_within(&decoded.image, 900);
@@ -237,7 +210,13 @@ fn dense_gate_unlocks_level3_warp() {
 #[cfg(target_os = "macos")]
 #[test]
 fn quality_probe_measures_stability_and_drives_gate() {
-    let intelligence = FaceIntelligence::new(Some(yunet_path()), models_root(), None);
+    let intelligence = FaceIntelligence::new(
+        std::sync::Arc::new(
+            lumi_retouch_lib::ai_engine::perception_worker::PerceptionRuntime::new(),
+        ),
+        models_root(),
+        None,
+    );
     intelligence.select("apple-vision").unwrap();
     let image = load_preview("portrait.jpg");
     let report = intelligence
@@ -297,7 +276,13 @@ fn project_face_roundtrips_dense_analysis() {
     use lumi_retouch_lib::face_intelligence::{anchors, dense};
     use lumi_retouch_lib::face_reshape::identity::ProjectFace;
 
-    let intelligence = FaceIntelligence::new(Some(yunet_path()), models_root(), None);
+    let intelligence = FaceIntelligence::new(
+        std::sync::Arc::new(
+            lumi_retouch_lib::ai_engine::perception_worker::PerceptionRuntime::new(),
+        ),
+        models_root(),
+        None,
+    );
     intelligence.select("apple-vision").unwrap();
     let image = load_preview("portrait.jpg");
     let report = intelligence
@@ -360,7 +345,7 @@ fn project_face_roundtrips_dense_analysis() {
     let mut sparse = frame.clone();
     sparse.dense = None;
     sparse.level3 = None;
-    let sparse_record = ProjectFace::from_frame(&sparse, "yunet-5");
+    let sparse_record = ProjectFace::from_frame(&sparse, "sparse-5");
     let sparse_json = serde_json::to_string(&sparse_record).unwrap();
     assert!(
         !sparse_json.contains("\"dense\""),

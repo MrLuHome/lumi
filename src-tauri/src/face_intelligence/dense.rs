@@ -18,6 +18,9 @@ pub fn assemble_dense(face: &FaceResult, result: &FaceAnalysisResult) -> DenseFa
         bounding_box: face.bounding_box,
         confidence: face.confidence,
         regions: face.regions.clone(),
+        blendshapes: face.blendshapes.clone(),
+        transformation_matrix: face.transformation_matrix,
+        valid: face.valid,
     }
 }
 
@@ -246,6 +249,7 @@ mod tests {
             points: vec![Landmark {
                 x: 1.4,
                 y: 0.4,
+                z: 0.0,
                 confidence: 0.9,
                 semantic_id: "eye.left.lid.0".into(),
             }],

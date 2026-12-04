@@ -483,6 +483,7 @@ mod tests {
             },
             confidence: 0.9,
             regions: Vec::new(),
+            ..Default::default()
         }
     }
 

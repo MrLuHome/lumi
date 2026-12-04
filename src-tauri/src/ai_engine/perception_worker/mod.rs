@@ -20,11 +20,15 @@ mod error;
 mod pool;
 mod process;
 mod protocol;
+mod runtime;
 
 pub use error::*;
 pub use pool::{PerceptionWorkerPool, PoolRuntimeInfo, WorkerSlotInfo};
 pub use process::WorkerProcess;
 pub use protocol::*;
+pub use runtime::{
+    spawn_background_startup, PerceptionCapability, PerceptionRuntime, WorkerSlotStatus,
+};
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -11,7 +11,6 @@
 
 use std::path::{Path, PathBuf};
 
-use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::face_intelligence::FaceIntelligence;
 use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
@@ -60,14 +59,17 @@ fn pct(values: &[f32], percent: f32) -> f32 {
 #[test]
 #[ignore = "质量基准，需要显式 --ignored --nocapture 运行"]
 fn round8_quality_benchmark() {
-    let yunet = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("resources/models/yunet")
-        .join(MODEL_FILE);
     let root = std::env::temp_dir().join(format!("lumi-round8-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
 
     let rss_start = rss_kb();
-    let intelligence = FaceIntelligence::new(Some(yunet), root.clone(), None);
+    let intelligence = FaceIntelligence::new(
+        std::sync::Arc::new(
+            lumi_retouch_lib::ai_engine::perception_worker::PerceptionRuntime::new(),
+        ),
+        root.clone(),
+        None,
+    );
     let rss_loaded = rss_kb();
 
     println!("\n=== ROUND8 BENCHMARK ===");
