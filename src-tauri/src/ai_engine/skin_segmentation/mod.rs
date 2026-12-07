@@ -91,15 +91,17 @@ pub fn build_skin_mask(
     let base = if onnx::load().is_some() {
         // 走感知缓存：同一张脸在参数变化时不再重跑 ONNX（阶段 0 实测推理占渲染 89%）。
         match crate::ai_engine::perception::parse_cached(image, &geometry) {
-            Ok(parsing) => skin_mask_from_parsing(image, &geometry, &parsing, manual),
+            Ok(parsing) => {
+                skin_mask_from_parsing(image, &geometry, face.dense.as_ref(), &parsing, manual)
+            }
             Err(error) => {
                 // 原因已由 onnx 写入 LAST_FAILURE（status 会显示），这里只回退。
                 eprintln!("[skin-segmentation] 模型分支失败，回退几何蒙版：{error}");
-                build_mask_from_geometry(image, &geometry, manual)
+                build_mask_from_geometry(image, &geometry, face.dense.as_ref(), manual)
             }
         }
     } else {
-        build_mask_from_geometry(image, &geometry, manual)
+        build_mask_from_geometry(image, &geometry, face.dense.as_ref(), manual)
     };
     Ok(refine_mask_with_face_parsing(image, face, base))
 }
@@ -175,19 +177,24 @@ pub fn refine_mask_with_face_parsing(
 fn skin_mask_from_parsing(
     image: &Image16,
     geometry: &FaceGeometry,
+    dense: Option<&crate::face_intelligence::types::DenseFace>,
     parsing: &crate::ai_engine::perception::Parsing,
     manual: &ManualMask,
 ) -> SkinMask {
     let (x0, y0, width, height) = (parsing.x0, parsing.y0, parsing.width, parsing.height);
     let skin = parsing.skin();
-    let protect = feature_protection(geometry, width, height, x0, y0);
+    let (protect, _) = feature_protection_with_dense(geometry, dense, width, height, x0, y0);
     let mut model_alpha = vec![0f32; (width as usize) * (height as usize)];
     for (index, value) in model_alpha.iter_mut().enumerate() {
         let raw = skin.alpha.get(index).copied().unwrap_or(0.0);
         *value = (raw * protect.get(index).copied().unwrap_or(1.0)).clamp(0.0, 1.0);
     }
     let geometry_alpha = geometry_alpha(image, geometry, x0, y0, width, height);
-    let fused = onnx::fuse_alpha(&model_alpha, &geometry_alpha);
+    let mut fused = onnx::fuse_alpha(&model_alpha, &geometry_alpha);
+    // 确保 geometry_alpha 兜底部分也同样服从 478 点五官/脸缘保护，不被粗椭圆漏放。
+    for (index, value) in fused.iter_mut().enumerate() {
+        *value = (*value * protect.get(index).copied().unwrap_or(1.0)).clamp(0.0, 1.0);
+    }
     finalize_mask(
         fused,
         geometry,
@@ -205,10 +212,20 @@ fn skin_mask_from_parsing(
 fn build_mask_from_geometry(
     image: &Image16,
     geometry: &FaceGeometry,
+    dense: Option<&crate::face_intelligence::types::DenseFace>,
     manual: &ManualMask,
 ) -> SkinMask {
     let (x0, y0, width, height) = face_bbox(geometry, image.width(), image.height());
-    let alpha = geometry_alpha(image, geometry, x0, y0, width, height);
+    let mut alpha = geometry_alpha(image, geometry, x0, y0, width, height);
+    if dense.is_some() {
+        let (protect, used_dense) =
+            feature_protection_with_dense(geometry, dense, width, height, x0, y0);
+        if used_dense {
+            for (index, value) in alpha.iter_mut().enumerate() {
+                *value = (*value * protect.get(index).copied().unwrap_or(1.0)).clamp(0.0, 1.0);
+            }
+        }
+    }
     finalize_mask(
         alpha,
         geometry,
@@ -457,6 +474,178 @@ fn finalize_mask(
         width,
         height,
         alpha,
+    }
+}
+
+/// 判断 478 点稠密信息是否已覆盖精确嘴唇保护（此时无需再用 5 点粗 LipBand）。
+pub fn has_dense_lip_protection(dense: &crate::face_intelligence::types::DenseFace) -> bool {
+    use crate::face_intelligence::types::RegionKind;
+    dense
+        .regions
+        .iter()
+        .find(|r| r.kind == RegionKind::OuterLips)
+        .is_some_and(|r| r.points.len() >= 3)
+}
+
+/// A3：优先使用 MediaPipe 478 点真实拓扑多边形构建眼/眉/唇/脸缘连续软保护；
+/// 若未提供或缺少有效稠密区域，自动降级为 5 点 `feature_protection`。
+pub fn feature_protection_with_dense(
+    geometry: &FaceGeometry,
+    dense: Option<&crate::face_intelligence::types::DenseFace>,
+    width: u32,
+    height: u32,
+    x0: i32,
+    y0: i32,
+) -> (Vec<f32>, bool) {
+    use crate::face_intelligence::types::RegionKind;
+    let Some(dense) = dense else {
+        return (feature_protection(geometry, width, height, x0, y0), false);
+    };
+    let img_w = geometry.width.max(1) as f32;
+    let img_h = geometry.height.max(1) as f32;
+
+    let collect_poly = |kind: RegionKind| -> Option<Vec<[f32; 2]>> {
+        let region = dense.regions.iter().find(|r| r.kind == kind)?;
+        let mut pts: Vec<[f32; 2]> = region
+            .points
+            .iter()
+            .filter(|p| {
+                p.x.is_finite()
+                    && p.y.is_finite()
+                    && (-0.5..=1.5).contains(&p.x)
+                    && (-0.5..=1.5).contains(&p.y)
+            })
+            .map(|p| [p.x * img_w, p.y * img_h])
+            .collect();
+        if pts.len() < 3 {
+            return None;
+        }
+        order_polygon_ccw(&mut pts);
+        Some(pts)
+    };
+
+    let left_eye = collect_poly(RegionKind::LeftEye);
+    let right_eye = collect_poly(RegionKind::RightEye);
+    let left_brow = collect_poly(RegionKind::LeftEyebrow);
+    let right_brow = collect_poly(RegionKind::RightEyebrow);
+    let outer_lips = collect_poly(RegionKind::OuterLips);
+    let inner_lips = collect_poly(RegionKind::InnerLips);
+    let face_oval = collect_poly(RegionKind::FaceContour).filter(|p| p.len() >= 12);
+
+    if left_eye.is_none() && right_eye.is_none() && outer_lips.is_none() {
+        return (feature_protection(geometry, width, height, x0, y0), false);
+    }
+
+    let feature_polys: Vec<&Vec<[f32; 2]>> = [
+        &left_eye,
+        &right_eye,
+        &left_brow,
+        &right_brow,
+        &outer_lips,
+        &inner_lips,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    let feather = (geometry.eye_distance * 0.045).clamp(2.0, 12.0);
+    let oval_feather = (geometry.eye_distance * 0.16).clamp(8.0, 44.0);
+    let (_, _, nose_local, _) = feature_points(geometry);
+    let oval_max_y = face_oval
+        .as_ref()
+        .map(|p| p.iter().map(|pt| pt[1]).fold(f32::NEG_INFINITY, f32::max))
+        .unwrap_or(f32::INFINITY);
+
+    let mut protect = vec![1f32; (width * height) as usize];
+    for local_y in 0..height {
+        for local_x in 0..width {
+            let px = x0 as f32 + local_x as f32;
+            let py = y0 as f32 + local_y as f32;
+
+            let mut block = 0.0f32;
+            for poly in &feature_polys {
+                let sd = polygon_signed_distance(px, py, poly);
+                let w = if sd <= 0.0 {
+                    1.0
+                } else if sd < feather {
+                    1.0 - smoothstep(0.0, feather, sd)
+                } else {
+                    0.0
+                };
+                block = block.max(w);
+                if block >= 0.999 {
+                    break;
+                }
+            }
+
+            // 鼻孔局部保护仍保留（478 点鼻区是外轮廓而非鼻孔内洞）。
+            let (u, v) = geometry.to_local(px, py);
+            let nose_block = ellipse(u, v, nose_local.0, nose_local.1, 0.14, 0.10);
+            block = block.max(nose_block);
+
+            let mut keep = (1.0 - block).clamp(0.0, 1.0);
+            // 脸缘软收束（下巴以下颈部交由 Selfie body_skin 处理，不截断）。
+            if let Some(oval) = &face_oval {
+                if py <= oval_max_y {
+                    let sd_oval = polygon_signed_distance(px, py, oval);
+                    if sd_oval > 0.0 {
+                        let fade = 1.0 - smoothstep(0.0, oval_feather, sd_oval);
+                        keep *= fade;
+                    }
+                }
+            }
+            protect[(local_y * width + local_x) as usize] = keep;
+        }
+    }
+    (protect, true)
+}
+
+fn order_polygon_ccw(pts: &mut [[f32; 2]]) {
+    let n = pts.len() as f32;
+    let cx = pts.iter().map(|p| p[0]).sum::<f32>() / n;
+    let cy = pts.iter().map(|p| p[1]).sum::<f32>() / n;
+    pts.sort_by(|a, b| {
+        let aa = (a[1] - cy).atan2(a[0] - cx);
+        let ba = (b[1] - cy).atan2(b[0] - cx);
+        aa.partial_cmp(&ba).unwrap_or(std::cmp::Ordering::Equal)
+    });
+}
+
+/// 点到闭合多边形的有符号距离：内部为负，外部为正。
+fn polygon_signed_distance(px: f32, py: f32, poly: &[[f32; 2]]) -> f32 {
+    let n = poly.len();
+    let mut inside = false;
+    let mut min_d2 = f32::INFINITY;
+    let mut j = n - 1;
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[j];
+        if ((a[1] > py) != (b[1] > py))
+            && (px
+                < (b[0] - a[0]) * (py - a[1])
+                    / ((b[1] - a[1]).abs().max(1e-6) * (b[1] - a[1]).signum())
+                    + a[0])
+        {
+            inside = !inside;
+        }
+        let ex = b[0] - a[0];
+        let ey = b[1] - a[1];
+        let denom = ex * ex + ey * ey;
+        let t = if denom > 1e-8 {
+            (((px - a[0]) * ex + (py - a[1]) * ey) / denom).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let dx = px - (a[0] + t * ex);
+        let dy = py - (a[1] + t * ey);
+        min_d2 = min_d2.min(dx * dx + dy * dy);
+        j = i;
+    }
+    let dist = min_d2.sqrt();
+    if inside {
+        -dist
+    } else {
+        dist
     }
 }
 
@@ -726,7 +915,7 @@ mod tests {
     /// 模型分支由 `tests/beauty_skin_model.rs` 单独覆盖。
     fn geometry_mask(image: &Image16, face: &FaceFrame, manual: &ManualMask) -> SkinMask {
         let geometry = FaceGeometry::from_face(face, image.width(), image.height()).unwrap();
-        build_mask_from_geometry(image, &geometry, manual)
+        build_mask_from_geometry(image, &geometry, None, manual)
     }
 
     fn frame(width: u32, height: u32) -> FaceFrame {

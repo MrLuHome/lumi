@@ -254,7 +254,7 @@ fn split_planes(
     process_w: &[f32],
     cancel: &CancelToken,
 ) -> AppResult<([Vec<f32>; 3], [Vec<f32>; 3])> {
-    use crate::ai_engine::retouch::filter::{guided_filter, RgbPlanes};
+    use crate::ai_engine::retouch::filter::{guided_filter, RgbPlanes, MAX_HALO_PAD};
     use crate::ai_engine::retouch::frequency::even_low_frequency_padded;
     let (mw, mh) = (mask.width, mask.height);
     let n = (mw * mh) as usize;
@@ -263,8 +263,14 @@ fn split_planes(
             "频率分离缓冲尺寸与 ROI 不一致".into(),
         ));
     }
-    // 引导滤波嵌套两次盒滤，输出像素依赖半径 2r；Halo ≥ 2r 即与全图滤波一致。
-    let pad = (radius * 2 + 4).min(40);
+    // 引导滤波嵌套两次盒滤，输出像素依赖半径 2r；若同时启用 even_low，其半径为
+    // `(mw * 0.04).clamp(6, 160)`。按实际滤波支持范围取足量 Halo，并用 MAX_HALO_PAD 控制内存峰值。
+    let even_radius = if even_amount > 0.0 {
+        ((mw as f32 * 0.04).round() as u32).clamp(6, 160)
+    } else {
+        0
+    };
+    let pad = (radius * 2 + 4).max(even_radius).min(MAX_HALO_PAD);
     let padded = RgbPlanes::from_image_padded(image, mask, pad);
     let (fw, fh) = (padded.width, padded.height);
     let ox = (fw - mw) / 2;
@@ -659,5 +665,51 @@ mod tests {
             (b_mean - want_b).abs() < 0.02,
             "常量通道不得被黑填充 b_mean={b_mean} want={want_b}"
         );
+    }
+
+    #[test]
+    fn split_planes_large_radius_halo_matches_full_frame() {
+        // 回归 A1：当 radius=36（对应 ROI 宽 ~1800px）时，2r+4=76 > 旧上限 40/64，
+        // 必须仍与全图引导滤波一致（不得因截断而出现矩形接缝）。
+        use crate::ai_engine::retouch::filter::guided_filter;
+        let img = ramp_image(240, 240);
+        let mask = manual_mask(90, 90, 60, 60);
+        let roi = roi_of(&img, &mask);
+        let radius = 36u32;
+        let eps = 0.004f32;
+        let ones = vec![1.0f32; (mask.width * mask.height) as usize];
+        let (low, _high) = split_planes(
+            &img,
+            &mask,
+            &roi,
+            radius,
+            eps,
+            0.0,
+            &ones,
+            &CancelToken::default(),
+        )
+        .unwrap();
+
+        for c in 0..3 {
+            let mut plane = vec![0f32; 240 * 240];
+            for y in 0..240u32 {
+                for x in 0..240u32 {
+                    plane[(y * 240 + x) as usize] = img.get_pixel(x, y).0[c] as f32 / 65535.0;
+                }
+            }
+            let full_low = guided_filter(&plane, 240, 240, radius, eps);
+            let mut max_err = 0.0f32;
+            for y in 0..60u32 {
+                for x in 0..60u32 {
+                    let got = low[c][(y * 60 + x) as usize];
+                    let want = full_low[((y + 90) * 240 + (x + 90)) as usize];
+                    max_err = max_err.max((got - want).abs());
+                }
+            }
+            assert!(
+                max_err < 1e-4,
+                "大半径 radius={radius} 通道 {c} Halo 与全图不一致 max_err={max_err}"
+            );
+        }
     }
 }

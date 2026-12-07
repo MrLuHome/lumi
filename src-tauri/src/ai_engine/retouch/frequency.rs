@@ -3,7 +3,7 @@
 //! 独立设计：低频用带 halo 的引导/盒式平滑得到 base；高频 = src − base。
 //! 处理低频做局部均匀，高频按纹理保护比例回注；禁止把五官边缘当皮肤纹理抹掉。
 
-use crate::ai_engine::retouch::filter::{box_mean, guided_filter, RgbPlanes};
+use crate::ai_engine::retouch::filter::{box_mean, guided_filter, RgbPlanes, MAX_HALO_PAD};
 use crate::ai_engine::skin_segmentation::SkinMask;
 use crate::error::AppResult;
 use crate::image_engine::cancel::CancelToken;
@@ -24,7 +24,7 @@ pub fn split(
     eps: f32,
     cancel: &CancelToken,
 ) -> AppResult<FrequencySplit> {
-    let pad = (radius * 2 + 4).min(40);
+    let pad = (radius * 2 + 4).min(MAX_HALO_PAD);
     let padded = RgbPlanes::from_image_padded(image, mask, pad);
     let (fw, fh) = (padded.width, padded.height);
     let mut low_p: [Vec<f32>; 3] = [

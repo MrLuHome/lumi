@@ -3,17 +3,39 @@ use crate::image_engine::color::{luma, smoothstep};
 use crate::image_engine::operations::blur;
 
 pub fn unsharp_mask(image: &Image16, radius: u32, amount: f32) -> Image16 {
+    unsharp_mask_with_skin_protect(image, radius, amount, None)
+}
+
+/// 带皮肤保护权重的非锐化掩膜（Clarity / Sharpness 共用）。
+///
+/// `skin_protect` 为整图 `[0, 1]` 权重（`1.0` = 已磨皮皮肤，需大幅衰减锐化；
+/// `0.0` = 眼睛/睫毛/眉毛/嘴唇/头发/背景/衣服，保持 100% 正常锐化）。
+/// 衰减只作用于额外叠加的 `detail * amount`，绝不模糊原图。
+pub fn unsharp_mask_with_skin_protect(
+    image: &Image16,
+    radius: u32,
+    amount: f32,
+    skin_protect: Option<&[f32]>,
+) -> Image16 {
     if amount <= 0.0 || radius == 0 {
         return image.clone();
     }
     let blurred = blur::gaussian_blur(image, radius);
     let mut output = image.clone();
+    let width = image.width() as usize;
+    let valid_mask = skin_protect.filter(|m| m.len() == width * image.height() as usize);
     par_pixels_mut(&mut output, |x, y, pixel| {
         let low = blurred.get_pixel(x, y).0;
+        let protect = valid_mask
+            .map(|m| m[y as usize * width + x as usize].clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+        let gain = 1.0 - 0.85 * protect;
         for channel in 0..3 {
             let original = pixel[channel] as f32;
             let detail = original - low[channel] as f32;
-            pixel[channel] = (original + detail * amount).clamp(0.0, CHANNEL_MAX).round() as u16;
+            pixel[channel] = (original + detail * amount * gain)
+                .clamp(0.0, CHANNEL_MAX)
+                .round() as u16;
         }
     });
     output

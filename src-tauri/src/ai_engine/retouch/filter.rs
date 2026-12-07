@@ -87,6 +87,9 @@ pub struct RgbPlanes {
     pub planes: [Vec<f32>; 3],
 }
 
+/// Halo 最大允许外扩像素（覆盖 `radius=96` 引导滤波所需 `2r+4=196` 及 `even_low` `160`）。
+pub const MAX_HALO_PAD: u32 = 200;
+
 impl RgbPlanes {
     pub fn from_image(
         image: &crate::image_engine::buffer::Image16,
@@ -103,7 +106,7 @@ impl RgbPlanes {
         mask: &super::SkinMask,
         pad: u32,
     ) -> Self {
-        let pad = pad.min(64);
+        let pad = pad.min(MAX_HALO_PAD);
         let width = mask.width + pad * 2;
         let height = mask.height + pad * 2;
         let x0 = mask.x0 - pad as i32;

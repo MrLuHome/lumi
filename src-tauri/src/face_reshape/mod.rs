@@ -198,13 +198,25 @@ pub fn apply_face_reshape(
     params: &[FaceReshape],
     cancel: &CancelToken,
 ) -> AppResult<Vec<FaceReshapeReport>> {
+    let mut scratch = faces.to_vec();
+    apply_face_reshape_aligned(image, &mut scratch, params, cancel)
+}
+
+/// A4：执行面部塑形并同步把 `faces`（5 点锚点、478 点稠密区域、人脸框）
+/// 前向映射到变形后坐标系，保证下游追色/皮肤保护锐化使用一致的坐标。
+pub fn apply_face_reshape_aligned(
+    image: &mut Image16,
+    faces: &mut [FaceFrame],
+    params: &[FaceReshape],
+    cancel: &CancelToken,
+) -> AppResult<Vec<FaceReshapeReport>> {
     let mut reports = Vec::new();
     if params.is_empty() {
         return Ok(reports);
     }
 
-    let mut candidates: Vec<Candidate> = Vec::new();
-    for face in faces {
+    let mut candidates: Vec<(usize, Candidate)> = Vec::new();
+    for (face_idx, face) in faces.iter().enumerate() {
         let Some(entry) = params.iter().find(|entry| {
             (!entry.face_uuid.is_empty() && entry.face_uuid == face.uuid)
                 || entry.face_id == face.id
@@ -286,25 +298,28 @@ pub fn apply_face_reshape(
         else {
             continue;
         };
-        candidates.push(Candidate {
-            face_id: face.id,
-            landmarks,
-            mesh,
-            quality,
-            region,
-            params: entry,
-            elapsed: started.elapsed().as_secs_f32() * 1000.0,
-            dense_source: if dense_used {
-                dense.map(|value| value.provider_id.clone())
-            } else {
-                None
+        candidates.push((
+            face_idx,
+            Candidate {
+                face_id: face.id,
+                landmarks,
+                mesh,
+                quality,
+                region,
+                params: entry,
+                elapsed: started.elapsed().as_secs_f32() * 1000.0,
+                dense_source: if dense_used {
+                    dense.map(|value| value.provider_id.clone())
+                } else {
+                    None
+                },
+                dense_used,
+                gate_note: gate_note.then(|| {
+                    gate.map(|value| value.summary.clone())
+                        .unwrap_or_else(|| "当前人脸没有可用的稠密关键点".into())
+                }),
             },
-            dense_used,
-            gate_note: gate_note.then(|| {
-                gate.map(|value| value.summary.clone())
-                    .unwrap_or_else(|| "当前人脸没有可用的稠密关键点".into())
-            }),
-        });
+        ));
     }
 
     if candidates.is_empty() {
@@ -313,11 +328,11 @@ pub fn apply_face_reshape(
 
     let mut regions: Vec<AlphaRegion> = candidates
         .iter()
-        .map(|entry| entry.region.clone())
+        .map(|(_, entry)| entry.region.clone())
         .collect();
     boundary::apply_ownership(&mut regions);
 
-    for (candidate, region) in candidates.into_iter().zip(regions) {
+    for ((face_idx, candidate), region) in candidates.into_iter().zip(regions) {
         cancel.check()?;
         let warp_started = Instant::now();
         let rect = region.rect;
@@ -331,6 +346,12 @@ pub fn apply_face_reshape(
             let source = image.clone();
             let stats = warp::warp_mesh(image, &source, &candidate.mesh, &region, cancel)?;
             warped_pixels += stats.pixels;
+            deform_frame_with_mesh(
+                &mut faces[face_idx],
+                &candidate.mesh,
+                image.width(),
+                image.height(),
+            );
         }
 
         if candidate.params.manual.enabled && !candidate.params.manual.strokes.is_empty() {
@@ -396,6 +417,64 @@ pub fn apply_face_reshape(
     }
 
     Ok(reports)
+}
+
+fn deform_point_in_mesh(mesh: &mesh::ControlMesh, px: f32, py: f32) -> [f32; 2] {
+    for tri in &mesh.triangles {
+        let a = mesh.points[tri[0]].from;
+        let b = mesh.points[tri[1]].from;
+        let c = mesh.points[tri[2]].from;
+        let denom = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+        if denom.abs() < 1e-6 {
+            continue;
+        }
+        let w0 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / denom;
+        let w1 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / denom;
+        let w2 = 1.0 - w0 - w1;
+        if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+            let ta = mesh.points[tri[0]].to;
+            let tb = mesh.points[tri[1]].to;
+            let tc = mesh.points[tri[2]].to;
+            return [
+                w0 * ta[0] + w1 * tb[0] + w2 * tc[0],
+                w0 * ta[1] + w1 * tb[1] + w2 * tc[1],
+            ];
+        }
+    }
+    [px, py]
+}
+
+fn deform_frame_with_mesh(face: &mut FaceFrame, mesh: &mesh::ControlMesh, width: u32, height: u32) {
+    let w = width.max(1) as f32;
+    let h = height.max(1) as f32;
+    for pt in &mut face.landmarks {
+        let mapped = deform_point_in_mesh(mesh, pt.x * w, pt.y * h);
+        pt.x = (mapped[0] / w).clamp(0.0, 1.0);
+        pt.y = (mapped[1] / h).clamp(0.0, 1.0);
+    }
+    if let Some(dense) = &mut face.dense {
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for region in &mut dense.regions {
+            for pt in &mut region.points {
+                let mapped = deform_point_in_mesh(mesh, pt.x * w, pt.y * h);
+                pt.x = (mapped[0] / w).clamp(0.0, 1.0);
+                pt.y = (mapped[1] / h).clamp(0.0, 1.0);
+                min_x = min_x.min(pt.x);
+                min_y = min_y.min(pt.y);
+                max_x = max_x.max(pt.x);
+                max_y = max_y.max(pt.y);
+            }
+        }
+        if min_x.is_finite() && max_x > min_x && max_y > min_y {
+            face.x = min_x;
+            face.y = min_y;
+            face.width = max_x - min_x;
+            face.height = max_y - min_y;
+        }
+    }
 }
 
 fn copy_roi(image: &Image16, rect: boundary::Rect) -> Vec<u16> {

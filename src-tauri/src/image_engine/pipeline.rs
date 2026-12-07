@@ -5,7 +5,7 @@ use crate::ai_engine::body::{self, BodyReport, SubjectMasks};
 use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};
 use crate::ai_engine::repair::{apply_repair_layers, RepairLayerReport};
 use crate::ai_engine::retouch::relight::{self, RelightReport, RelightSettings};
-use crate::ai_engine::retouch::{apply_face_retouch, FaceRetouchReport};
+use crate::ai_engine::retouch::FaceRetouchReport;
 use crate::ai_engine::segmentation;
 use crate::ai_engine::skin_segmentation::{apply_ownership, build_skin_mask, SkinMask};
 use crate::ai_engine::sky::{self as sky_stage, SkyReport};
@@ -139,6 +139,8 @@ pub fn render_with_report(
     cancel.check()?;
 
     let mut output = image.clone();
+    // A4：记录经过塑形同步更新后的工作人脸坐标，供下游锐化与追色使用。
+    let mut active_faces: Vec<FaceFrame> = faces.to_vec();
 
     // 阶段 2：AI 修复（去路人/祛纹身/去胡渣/消除穿帮）先于任何人物/背景处理，
     // 后续蒙版与美化都基于修复后的像素计算。
@@ -243,7 +245,7 @@ pub fn render_with_report(
         let masks =
             subject_masks.get_or_insert_with(|| SubjectMasks::new(output.width(), output.height()));
         progress.report(0.08, "身材调整");
-        let body_reports = body::apply_body(&mut output, masks, &active, faces, cancel)?;
+        let body_reports = body::apply_body(&mut output, masks, &active, &active_faces, cancel)?;
         for entry in &body_reports {
             for note in &entry.notes {
                 report
@@ -297,13 +299,14 @@ pub fn render_with_report(
             .any(|face| face.enabled && face.beauty.is_active());
 
     if wants_beauty {
-        if faces.is_empty() {
+        if active_faces.is_empty() {
             // 不静默退化成全图磨皮：明确提示需要先检测人脸。
             progress.report(0.24, "未检测到人脸，已跳过美肤");
             report.warnings.push("未检测到人脸，已跳过美肤".into());
         } else {
             progress.report(0.24, "皮肤分割");
-            let beauty_reports = apply_beauty(&mut output, &params, faces, cancel, &mut progress)?;
+            let beauty_reports =
+                apply_beauty(&mut output, &params, &active_faces, cancel, &mut progress)?;
             if beauty_reports.is_empty() {
                 report.warnings.push(
                     "美肤未执行：没有人脸携带生效参数（检查参数条目是否启用）或蒙版构建失败".into(),
@@ -347,7 +350,7 @@ pub fn render_with_report(
         // 四种模式都尽量提供皮肤蒙版：任务书要求补光保护肤色，
         // 没有蒙版时 `relight` 内部会退化为全图 ±0.14 限幅并如实写进 notes。
         // 蒙版构建走感知缓存：若美肤阶段已经算过同一张脸，这里命中的是缓存。
-        let skin_mask = faces.iter().find_map(|face| {
+        let skin_mask = active_faces.iter().find_map(|face| {
             if !face.is_usable() {
                 return None;
             }
@@ -392,7 +395,7 @@ pub fn render_with_report(
         // 浅色虚化背景、浅色墙面都可能被当成天空。只要换天空真的发生了、
         // 画面里又有人脸，就给用户一条可见提示（不阻止，但必须让他先确认选区）。
         if sky_report.applied {
-            let face_count = faces.iter().filter(|face| face.is_usable()).count();
+            let face_count = active_faces.iter().filter(|face| face.is_usable()).count();
             if face_count > 0 {
                 report.warnings.push(format!(
                     "检测到 {face_count} 张人脸：若背景原本不是天空（例如浅色墙面/虚化背景），替换可能不自然，请先点「查看选区」确认范围"
@@ -404,13 +407,17 @@ pub fn render_with_report(
     }
 
     if params.has_reshape() {
-        if faces.is_empty() {
-            progress.report(0.52, "未检测到人脸，已跳过塑形");
+        if active_faces.is_empty() {
+            progress.report(0.54, "未检测到人脸，已跳过塑形");
             report.warnings.push("面部塑形需要先检测人脸".into());
         } else {
-            progress.report(0.52, "面部塑形");
-            let reports =
-                face_reshape::apply_face_reshape(&mut output, faces, &params.reshape, cancel)?;
+            progress.report(0.54, "面部塑形");
+            let reports = face_reshape::apply_face_reshape_aligned(
+                &mut output,
+                &mut active_faces,
+                &params.reshape,
+                cancel,
+            )?;
             for entry in &reports {
                 if entry.degraded {
                     report.warnings.push(format!(
@@ -438,15 +445,36 @@ pub fn render_with_report(
     let plan = grade::GradePlan::build(&params)?;
     plan.apply(&mut output, cancel)?;
 
+    // A2：当开启了美肤平滑且随后开启清晰度/锐化时，基于当前（已对齐塑形后）人脸构建
+    // 皮肤保护权重（已排除眼/眉/唇），防止把刚平滑掉的皮肤毛孔重新锐化放大。
+    let skin_protect_for_detail = if wants_beauty
+        && (params.clarity > 0.0 || params.sharpness > 0.0)
+        && !active_faces.is_empty()
+    {
+        build_full_skin_protect(&output, &active_faces, &params.manual_mask)
+    } else {
+        None
+    };
+
     if params.clarity > 0.0 {
         progress.report(0.68, "清晰度");
         let radius = (output.width().min(output.height()) / 160).clamp(2, 18);
-        output = detail::unsharp_mask(&output, radius, params.clarity / 100.0 * 0.6);
+        output = detail::unsharp_mask_with_skin_protect(
+            &output,
+            radius,
+            params.clarity / 100.0 * 0.6,
+            skin_protect_for_detail.as_deref(),
+        );
         cancel.check()?;
     }
     if params.sharpness > 0.0 {
         progress.report(0.76, "锐化");
-        output = detail::unsharp_mask(&output, 1, params.sharpness / 100.0 * 1.5);
+        output = detail::unsharp_mask_with_skin_protect(
+            &output,
+            1,
+            params.sharpness / 100.0 * 1.5,
+            skin_protect_for_detail.as_deref(),
+        );
         cancel.check()?;
     }
     if params.grain > 0.0 {
@@ -466,7 +494,7 @@ pub fn render_with_report(
                 Ok(reference) => {
                     let mut skin_for_match: Option<crate::ai_engine::mask::MaskBuffer> = None;
                     if params.color_match.protect_skin {
-                        if let Some(face) = faces.iter().find(|face| face.is_usable()) {
+                        if let Some(face) = active_faces.iter().find(|face| face.is_usable()) {
                             match crate::ai_engine::skin_segmentation::build_skin_mask(
                                 &output,
                                 face,
@@ -591,6 +619,7 @@ fn apply_beauty(
         mask: SkinMask,
         geometry: FaceGeometry,
         beauty: BeautyParams,
+        dense_lip_excluded: bool,
     }
 
     let mut entries = Vec::new();
@@ -622,6 +651,10 @@ fn apply_beauty(
             mask,
             geometry,
             beauty,
+            dense_lip_excluded: face
+                .dense
+                .as_ref()
+                .is_some_and(crate::ai_engine::skin_segmentation::has_dense_lip_protection),
         });
     }
 
@@ -638,7 +671,7 @@ fn apply_beauty(
     let mut usable = Vec::with_capacity(entries.len());
     for entry in entries {
         masks.push(entry.mask);
-        usable.push((entry.geometry, entry.beauty));
+        usable.push((entry.geometry, entry.beauty, entry.dense_lip_excluded));
     }
     apply_ownership(&mut masks, &centers);
 
@@ -650,8 +683,8 @@ fn apply_beauty(
             0.26 + 0.24 * (index as f32 / masks.len().max(1) as f32),
             "自然磨皮",
         );
-        let (geometry, beauty) = &usable[index];
-        let report = apply_face_retouch(
+        let (geometry, beauty, dense_lip_excluded) = &usable[index];
+        let report = crate::ai_engine::retouch::apply_face_retouch_with_options(
             output,
             mask,
             geometry,
@@ -660,11 +693,54 @@ fn apply_beauty(
             &params.repair_points,
             params.neutral_gray,
             params.teeth_whiten,
+            *dense_lip_excluded,
             cancel,
         )?;
         reports.push(report);
     }
     Ok(reports)
+}
+
+fn build_full_skin_protect(
+    image: &Image16,
+    faces: &[FaceFrame],
+    manual: &crate::image_engine::params::ManualMask,
+) -> Option<Vec<f32>> {
+    let w = image.width() as usize;
+    let h = image.height() as usize;
+    let mut full = vec![0.0f32; w * h];
+    let mut any = false;
+    for face in faces {
+        if !face.is_usable() {
+            continue;
+        }
+        let Ok(mask) = build_skin_mask(image, face, manual) else {
+            continue;
+        };
+        any = true;
+        for ly in 0..mask.height {
+            let gy = mask.y0 + ly as i32;
+            if gy < 0 || gy as usize >= h {
+                continue;
+            }
+            for lx in 0..mask.width {
+                let gx = mask.x0 + lx as i32;
+                if gx < 0 || gx as usize >= w {
+                    continue;
+                }
+                let idx = gy as usize * w + gx as usize;
+                let a = mask.alpha[(ly * mask.width + lx) as usize];
+                if a > full[idx] {
+                    full[idx] = a;
+                }
+            }
+        }
+    }
+    if any {
+        Some(full)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

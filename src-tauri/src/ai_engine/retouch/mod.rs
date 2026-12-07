@@ -133,6 +133,33 @@ pub fn apply_face_retouch(
     teeth_whiten_amount: f32,
     cancel: &CancelToken,
 ) -> AppResult<FaceRetouchReport> {
+    apply_face_retouch_with_options(
+        image,
+        mask,
+        geometry,
+        beauty,
+        legacy_strength,
+        repair_points,
+        neutral_gray_amount,
+        teeth_whiten_amount,
+        false,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_face_retouch_with_options(
+    image: &mut Image16,
+    mask: &SkinMask,
+    geometry: &FaceGeometry,
+    beauty: &BeautyParams,
+    legacy_strength: f32,
+    repair_points: &[RepairPoint],
+    neutral_gray_amount: f32,
+    teeth_whiten_amount: f32,
+    dense_lip_excluded: bool,
+    cancel: &CancelToken,
+) -> AppResult<FaceRetouchReport> {
     let mut report = FaceRetouchReport {
         face_id: geometry.id,
         skin_pixels: mask.active_pixels(),
@@ -176,9 +203,13 @@ pub fn apply_face_retouch(
     report.blemish_skipped = blemish.skipped_reason;
 
     // 阶段 B：唇部（嘴/唇带）不属于皮肤，必须在磨皮之前从蒙版剔除。
-    // 祛痘仍使用原始蒙版（blemish.rs 由 lead 维护，本阶段不改其输入语义）；
-    // 磨皮/肤色/眼周都使用剔除唇带后的蒙版。
-    let lip_filtered = lip_exclusion::exclude_lips_from_mask(mask, geometry);
+    // A3：当 SkinMask 已由 478 点 OuterLips 多边形精确排除嘴唇时，不再叠加 5 点粗矩形 LipBand；
+    // 没有 478 点稠密数据时，保留旧 5 点 LipBand 作为兼容回退。
+    let lip_filtered = if dense_lip_excluded {
+        None
+    } else {
+        lip_exclusion::exclude_lips_from_mask(mask, geometry)
+    };
     let mask = lip_filtered.as_ref().unwrap_or(mask);
 
     // S1 核心：双边网格 + 频率分离 + 纹理保护 + 融合
