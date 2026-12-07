@@ -189,6 +189,7 @@ pub async fn render_preview(
     repo: State<'_, FaceRepository>,
     render_cache: State<'_, RenderCache>,
     registry: State<'_, RenderRegistry>,
+    compute: State<'_, crate::gpu::ComputeEngine>,
     request_id: u64,
     path: String,
     params: EditParams,
@@ -198,6 +199,7 @@ pub async fn render_preview(
     let cache = state.inner().clone();
     let repo = repo.inner().clone();
     let render_cache = render_cache.inner().clone();
+    let compute = compute.inner().clone();
     let cancel = registry.begin(request_id);
     let max_edge = max_edge.unwrap_or(crate::image_engine::PREVIEW_MAX_EDGE);
     let max_edge = max_edge.clamp(320, DETAIL_MAX_EDGE);
@@ -244,10 +246,11 @@ pub async fn render_preview(
             .unwrap_or_default();
 
         emit_progress(&app, request_id, "开始", 0.02);
-        let rendered = pipeline::render_with_report(
+        let rendered = pipeline::render_with_report_and_gpu(
             &working,
             &params,
             &faces,
+            Some(&compute),
             &cancel,
             &mut |value, stage| {
                 emit_progress(&app, request_id, stage, value);
@@ -335,6 +338,7 @@ pub async fn export_image(
     repo: State<'_, FaceRepository>,
     registry: State<'_, RenderRegistry>,
     color_engine: State<'_, crate::color_management::ColorEngine>,
+    compute: State<'_, crate::gpu::ComputeEngine>,
     request_id: u64,
     path: String,
     params: EditParams,
@@ -344,6 +348,7 @@ pub async fn export_image(
 ) -> AppResult<ExportResult> {
     let cache = state.inner().clone();
     let repo = repo.inner().clone();
+    let compute = compute.inner().clone();
     let cancel = registry.begin(request_id);
     let settings = settings.unwrap_or_default().clamped();
     let color = color_engine.settings();
@@ -398,10 +403,11 @@ pub async fn export_image(
         // 计时从真正开始渲染算起：文件对话框里用户停留的时间不算导出耗时。
         let started = Instant::now();
         emit_progress(&app, request_id, "全尺寸渲染", 0.05);
-        let (rendered, pipeline_report) = pipeline::render_with_report(
+        let (rendered, pipeline_report) = pipeline::render_with_report_and_gpu(
             &working,
             &params,
             &faces,
+            Some(&compute),
             &cancel,
             &mut |value, stage| {
                 emit_progress(&app, request_id, stage, 0.05 + value * 0.85);

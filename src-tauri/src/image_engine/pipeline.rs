@@ -129,6 +129,18 @@ pub fn render_with_report(
     cancel: &CancelToken,
     progress: ProgressFn<'_>,
 ) -> AppResult<(Image16, PipelineReport)> {
+    render_with_report_and_gpu(image, params, faces, None, cancel, progress)
+}
+
+/// 完整渲染管线（支持传入 `ComputeEngine` 启用 GPU Compute Shader 调色）。
+pub fn render_with_report_and_gpu(
+    image: &Image16,
+    params: &EditParams,
+    faces: &[FaceFrame],
+    gpu: Option<&crate::gpu::ComputeEngine>,
+    cancel: &CancelToken,
+    progress: ProgressFn<'_>,
+) -> AppResult<(Image16, PipelineReport)> {
     let params = params.clone().clamped();
     let mut progress = MonotonicProgress::new(progress);
     let mut report = PipelineReport::default();
@@ -443,7 +455,7 @@ pub fn render_with_report(
 
     progress.report(0.60, "调色");
     let plan = grade::GradePlan::build(&params)?;
-    plan.apply(&mut output, cancel)?;
+    plan.apply_with_gpu(&mut output, gpu, cancel)?;
 
     // A2：当开启了美肤平滑且随后开启清晰度/锐化时，基于当前（已对齐塑形后）人脸构建
     // 皮肤保护权重（已排除眼/眉/唇），防止把刚平滑掉的皮肤毛孔重新锐化放大。

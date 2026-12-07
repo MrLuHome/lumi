@@ -63,6 +63,168 @@ impl GradePlan {
     }
 
     pub fn apply(&self, image: &mut Image16, cancel: &CancelToken) -> AppResult<()> {
+        self.apply_with_gpu(image, None, cancel)
+    }
+
+    /// 优先通过 wgpu GPU Compute Shader 执行调色（自动按显存绑定上限分块），不可用或失败时回退 CPU。
+    pub fn apply_with_gpu(
+        &self,
+        image: &mut Image16,
+        gpu: Option<&crate::gpu::ComputeEngine>,
+        cancel: &CancelToken,
+    ) -> AppResult<()> {
+        if let Some(engine) = gpu {
+            if engine.status().enabled {
+                if let Ok(device) = engine.gpu() {
+                    let (w, h) = image.dimensions();
+                    if w == 0 || h == 0 {
+                        return Ok(());
+                    }
+                    // 每次 GPU 调度上限 64MB（或设备绑定上限的 80%），防止 40MP~100MP 大图爆显存
+                    let max_bytes = device
+                        .capabilities()
+                        .max_storage_buffer_binding_size
+                        .saturating_mul(4)
+                        / 5;
+                    let budget_bytes = max_bytes.min(64 * 1024 * 1024);
+                    let row_bytes = (w as u64) * 16;
+                    let tile_rows = (budget_bytes / row_bytes.max(1)).clamp(1, h as u64) as u32;
+
+                    if tile_rows >= h {
+                        let f32_img = crate::gpu::RgbaF32Image::from_image16(image);
+                        let packed = self.pack_gpu_params(w, h);
+                        if let Ok(out) = device.apply_grade(&f32_img, &packed) {
+                            *image = out.to_image16();
+                            return Ok(());
+                        }
+                    } else {
+                        let mut packed = self.pack_gpu_params(w, tile_rows);
+                        let mut y0 = 0u32;
+                        let raw = image.as_mut();
+                        let stride = (w as usize) * 4;
+                        let mut ok = true;
+                        while y0 < h {
+                            if cancel.is_cancelled() {
+                                return Err(crate::error::AppError::Cancelled);
+                            }
+                            let rows = (h - y0).min(tile_rows);
+                            packed[1] = rows as f32;
+                            let start = y0 as usize * stride;
+                            let end = start + rows as usize * stride;
+                            let mut tile_data = Vec::with_capacity((w * rows) as usize);
+                            for px in raw[start..end].chunks_exact(4) {
+                                tile_data.push([
+                                    px[0] as f32 / CHANNEL_MAX,
+                                    px[1] as f32 / CHANNEL_MAX,
+                                    px[2] as f32 / CHANNEL_MAX,
+                                    px[3] as f32 / CHANNEL_MAX,
+                                ]);
+                            }
+                            let tile_img = crate::gpu::RgbaF32Image {
+                                width: w,
+                                height: rows,
+                                data: tile_data,
+                            };
+                            match device.apply_grade(&tile_img, &packed) {
+                                Ok(out) => {
+                                    for (dst, src) in
+                                        raw[start..end].chunks_exact_mut(4).zip(out.data.iter())
+                                    {
+                                        dst[0] = (src[0].clamp(0.0, 1.0) * CHANNEL_MAX).round() as u16;
+                                        dst[1] = (src[1].clamp(0.0, 1.0) * CHANNEL_MAX).round() as u16;
+                                        dst[2] = (src[2].clamp(0.0, 1.0) * CHANNEL_MAX).round() as u16;
+                                        dst[3] = (src[3].clamp(0.0, 1.0) * CHANNEL_MAX).round() as u16;
+                                    }
+                                }
+                                Err(_) => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            y0 += rows;
+                        }
+                        if ok {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+        self.apply_cpu(image, cancel)
+    }
+
+    fn pack_gpu_params(&self, width: u32, height: u32) -> Vec<f32> {
+        let params = &self.params;
+        let exposure_gain = 2f32.powf(params.exposure / 100.0 * 2.0);
+        let contrast_slope = 1.0 + params.contrast / 100.0 * 0.75;
+        let shadow_shift = params.shadows / 100.0 * 0.34;
+        let highlight_shift = params.highlights / 100.0 * 0.34;
+        let white_shift = params.whites / 100.0 * 0.22;
+        let black_shift = params.blacks / 100.0 * 0.22;
+        let warm = params.temperature / 100.0 * 0.16;
+        let tint = params.tint / 100.0 * 0.10;
+        let saturation = params.saturation / 100.0;
+        let vibrance = params.vibrance / 100.0;
+        let lut_strength = self
+            .lut
+            .as_ref()
+            .and_then(|_| params.lut.as_ref().map(|s| s.strength / 100.0))
+            .unwrap_or(0.0);
+        let lut_size = self.lut.as_ref().map(|l| l.size).unwrap_or(0);
+
+        let mut out = vec![0.0f32; 1072 + lut_size * lut_size * lut_size * 3];
+        out[0] = width as f32;
+        out[1] = height as f32;
+        out[2] = warm;
+        out[3] = tint;
+        out[4] = exposure_gain;
+        out[5] = contrast_slope;
+        out[6] = shadow_shift;
+        out[7] = highlight_shift;
+        out[8] = white_shift;
+        out[9] = black_shift;
+        out[10] = saturation;
+        out[11] = vibrance;
+        out[12] = if self.curves_neutral { 1.0 } else { 0.0 };
+        out[13] = lut_size as f32;
+        out[14] = lut_strength;
+        out[15] = self.hsl.len().min(8) as f32;
+
+        for (i, plan) in self.hsl.iter().take(8).enumerate() {
+            let base = 16 + i * 4;
+            out[base] = plan.base_hue;
+            out[base + 1] = plan.channel.hue;
+            out[base + 2] = plan.channel.saturation;
+            out[base + 3] = plan.channel.luminance;
+        }
+
+        fn copy_curve_256(dst: &mut [f32], src: &[f32]) {
+            let last = src.len().saturating_sub(1);
+            for (i, slot) in dst.iter_mut().enumerate() {
+                let idx = (i * last) / 255;
+                *slot = src[idx];
+            }
+        }
+
+        if !self.curves_neutral {
+            copy_curve_256(&mut out[48..304], self.curves.master.values());
+            copy_curve_256(&mut out[304..560], self.curves.red.values());
+            copy_curve_256(&mut out[560..816], self.curves.green.values());
+            copy_curve_256(&mut out[816..1072], self.curves.blue.values());
+        }
+
+        if let Some(lut) = &self.lut {
+            for (idx, rgb) in lut.data.iter().enumerate() {
+                let dst = 1072 + idx * 3;
+                out[dst] = rgb[0];
+                out[dst + 1] = rgb[1];
+                out[dst + 2] = rgb[2];
+            }
+        }
+        out
+    }
+
+    fn apply_cpu(&self, image: &mut Image16, cancel: &CancelToken) -> AppResult<()> {
         let params = &self.params;
         let exposure_gain = 2f32.powf(params.exposure / 100.0 * 2.0);
         let contrast_slope = 1.0 + params.contrast / 100.0 * 0.75;
@@ -244,6 +406,61 @@ mod tests {
         let mut output = image.clone();
         plan.apply(&mut output, &CancelToken::default()).unwrap();
         assert_eq!(output.into_raw(), image.into_raw());
+    }
+
+    #[test]
+    fn gpu_grade_matches_cpu() {
+        let engine = crate::gpu::ComputeEngine::new();
+        engine.set_preference(crate::gpu::BackendPreference::Gpu);
+        if !engine.status().enabled {
+            return;
+        }
+        let mut cpu_img = Image16::new(32, 32);
+        for y in 0..32 {
+            for x in 0..32 {
+                let r = ((x as f32 / 31.0) * 65535.0) as u16;
+                let g = ((y as f32 / 31.0) * 65535.0) as u16;
+                let b = (((x + y) as f32 / 62.0) * 65535.0) as u16;
+                cpu_img.put_pixel(x, y, Rgba([r, g, b, 65535]));
+            }
+        }
+        let mut gpu_img = cpu_img.clone();
+        let mut params = EditParams {
+            exposure: 25.0,
+            contrast: 20.0,
+            shadows: 15.0,
+            highlights: -15.0,
+            temperature: 12.0,
+            saturation: 18.0,
+            vibrance: 22.0,
+            ..Default::default()
+        };
+        params.hsl.orange.saturation = 20.0;
+        params.hsl.blue.luminance = -15.0;
+        let plan = GradePlan::build(&params).unwrap();
+        plan.apply_cpu(&mut cpu_img, &CancelToken::default()).unwrap();
+        plan.apply_with_gpu(&mut gpu_img, Some(&engine), &CancelToken::default())
+            .unwrap();
+
+        let mut max_diff = 0i32;
+        let mut worst = None;
+        for y in 0..32 {
+            for x in 0..32 {
+                let a = cpu_img.get_pixel(x, y).0;
+                let b = gpu_img.get_pixel(x, y).0;
+                for c in 0..3 {
+                    let d = (a[c] as i32 - b[c] as i32).abs();
+                    if d > max_diff {
+                        max_diff = d;
+                        worst = Some((x, y, a, b));
+                    }
+                }
+            }
+        }
+        assert!(
+            max_diff <= 128,
+            "GPU 与 CPU 调色最大差值过大: {max_diff} (16-bit), worst={worst:?}"
+        );
     }
 
     #[test]

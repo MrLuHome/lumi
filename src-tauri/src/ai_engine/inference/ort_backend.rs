@@ -36,8 +36,13 @@ use super::error::InferenceError;
 use super::onnx_proto::{self, OnnxGraphInfo};
 use super::tensor::{ChannelOrder, Dtype, TensorBatch, TensorSpec, ValueRange};
 
-/// 随包分发的动态库文件名（与 S0 审计的 ORT 1.32.0 一致）。
+/// 随包分发的动态库文件名（按平台区分）。
+#[cfg(target_os = "macos")]
 pub const BUNDLED_DYLIB_NAME: &str = "libonnxruntime.1.32.0.dylib";
+#[cfg(target_os = "windows")]
+pub const BUNDLED_DYLIB_NAME: &str = "onnxruntime.dll";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const BUNDLED_DYLIB_NAME: &str = "libonnxruntime.so";
 /// 动态库在资源目录下的相对位置。
 pub const DYLIB_RELATIVE_DIR: &str = "models/onnxruntime";
 
@@ -45,7 +50,7 @@ pub const DYLIB_RELATIVE_DIR: &str = "models/onnxruntime";
 pub const ENV_DYLIB: &str = "LUMI_ORT_DYLIB";
 /// 兼容 S0 probe 的变量名。
 pub const ENV_DYLIB_COMPAT: &str = "ORT_DYLIB_PATH";
-/// 执行器选择：`cpu`（默认）/ `coreml` / `auto`。
+/// 执行器选择：`cpu`（默认）/ `coreml` / `directml` / `auto`。
 pub const ENV_PROVIDER: &str = "LUMI_ORT_EP";
 /// 可选：intra-op 线程数。0（默认）= 交给 ORT 决定。
 pub const ENV_THREADS: &str = "LUMI_ORT_THREADS";
@@ -60,10 +65,11 @@ static ENVIRONMENT: OnceLock<Result<ort::environment::Environment, String>> = On
 pub enum OrtExecutionProvider {
     Cpu,
     CoreMl,
+    DirectMl,
 }
 
 impl OrtExecutionProvider {
-    /// 从环境变量解析；默认 CPU（确定性优先，CoreML 需显式开启）。
+    /// 从环境变量解析；默认 CPU（确定性优先，硬件加速需显式或 auto 开启）。
     pub fn from_env() -> Self {
         match std::env::var(ENV_PROVIDER)
             .unwrap_or_default()
@@ -72,11 +78,18 @@ impl OrtExecutionProvider {
             .as_str()
         {
             "coreml" | "core-ml" | "core_ml" => Self::CoreMl,
+            "directml" | "direct-ml" | "dml" => Self::DirectMl,
             "auto" => {
                 #[cfg(target_os = "macos")]
                 {
                     if coreml_available() {
                         return Self::CoreMl;
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    if directml_available() {
+                        return Self::DirectMl;
                     }
                 }
                 Self::Cpu
@@ -89,6 +102,7 @@ impl OrtExecutionProvider {
         match self {
             Self::Cpu => "onnxruntime-cpu",
             Self::CoreMl => "onnxruntime-coreml",
+            Self::DirectMl => "onnxruntime-directml",
         }
     }
 }
@@ -159,6 +173,20 @@ fn coreml_available() -> bool {
     false
 }
 
+#[cfg(target_os = "windows")]
+fn directml_available() -> bool {
+    if environment().is_err() {
+        return false;
+    }
+    use ort::ep::ExecutionProvider as _;
+    ep::DirectML::is_available().unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn directml_available() -> bool {
+    false
+}
+
 /// 进程级 ORT 环境。第一次调用时清点 dylib 并 dlopen。
 fn environment() -> Result<&'static ort::environment::Environment, InferenceError> {
     let cached = ENVIRONMENT.get_or_init(|| {
@@ -188,6 +216,7 @@ pub struct OrtRuntimeInfo {
     pub dylib_path: String,
     pub ort_info: String,
     pub coreml_ep_available: bool,
+    pub directml_ep_available: bool,
     pub threads: usize,
 }
 
@@ -200,6 +229,7 @@ pub fn runtime_info() -> Result<OrtRuntimeInfo, InferenceError> {
         dylib_path: dylib.display().to_string(),
         ort_info: ort::info().to_string(),
         coreml_ep_available: coreml_available(),
+        directml_ep_available: directml_available(),
         threads: configured_threads(),
     })
 }
@@ -251,6 +281,18 @@ impl OrtBackend {
             if !coreml_available() {
                 return Err(InferenceError::BackendUnsupported(
                     "当前 ONNX Runtime 未报告 CoreML EP 可用".to_string(),
+                ));
+            }
+        }
+        if provider == OrtExecutionProvider::DirectMl {
+            if !cfg!(target_os = "windows") {
+                return Err(InferenceError::BackendUnsupported(
+                    "DirectML Execution Provider 仅支持 Windows".to_string(),
+                ));
+            }
+            if !directml_available() {
+                return Err(InferenceError::BackendUnsupported(
+                    "当前 ONNX Runtime 未报告 DirectML EP 可用".to_string(),
                 ));
             }
         }
@@ -342,6 +384,23 @@ impl OrtBackend {
             {
                 return Err(InferenceError::BackendUnsupported(
                     "CoreML Execution Provider 仅支持 macOS".to_string(),
+                ));
+            }
+        } else if self.provider == OrtExecutionProvider::DirectMl {
+            #[cfg(target_os = "windows")]
+            {
+                let dml = ep::DirectML::default().build();
+                builder = builder
+                    .with_execution_providers([dml])
+                    .map_err(|error| InferenceError::ModelLoadFailed {
+                        model_id: model_id.to_string(),
+                        detail: format!("启用 DirectML Execution Provider 失败：{error}"),
+                    })?;
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                return Err(InferenceError::BackendUnsupported(
+                    "DirectML Execution Provider 仅支持 Windows".to_string(),
                 ));
             }
         }

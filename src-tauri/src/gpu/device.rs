@@ -12,6 +12,7 @@ use super::ops::{identity_lut, RgbaF32Image};
 
 const EXPOSURE_WGSL: &str = include_str!("shaders/exposure.wgsl");
 const CURVE_WGSL: &str = include_str!("shaders/curve.wgsl");
+const GRADE_WGSL: &str = include_str!("shaders/grade.wgsl");
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +31,7 @@ pub struct GpuEngine {
     queue: wgpu::Queue,
     exposure: wgpu::ComputePipeline,
     curve: wgpu::ComputePipeline,
+    grade: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     capabilities: GpuCapabilities,
 }
@@ -37,7 +39,7 @@ pub struct GpuEngine {
 impl GpuEngine {
     pub fn new() -> Result<Self, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::METAL | wgpu::Backends::VULKAN,
+            backends: wgpu::Backends::METAL | wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -78,6 +80,7 @@ impl GpuEngine {
         });
         let exposure = create_pipeline(&device, &pipeline_layout, EXPOSURE_WGSL, "exposure")?;
         let curve = create_pipeline(&device, &pipeline_layout, CURVE_WGSL, "curve")?;
+        let grade = create_pipeline(&device, &pipeline_layout, GRADE_WGSL, "grade")?;
 
         let capabilities = GpuCapabilities {
             device_name: info.name.clone(),
@@ -93,6 +96,7 @@ impl GpuEngine {
             queue,
             exposure,
             curve,
+            grade,
             layout,
             capabilities,
         })
@@ -137,6 +141,15 @@ impl GpuEngine {
         params[769] = image.width as f32;
         params[770] = image.height as f32;
         self.dispatch(&self.curve, image, &params)
+    }
+
+    /// GPU 完整调色（白平衡/曝光/明暗/HSL/饱和度/曲线/3D LUT）。
+    pub fn apply_grade(
+        &self,
+        image: &RgbaF32Image,
+        params: &[f32],
+    ) -> Result<RgbaF32Image, String> {
+        self.dispatch(&self.grade, image, params)
     }
 
     fn dispatch(
