@@ -590,9 +590,6 @@ export default function App() {
 
   return (
     <div className={`app ${platformClass()}`}>
-      <div className="lumi-aurora" aria-hidden="true">
-        <span className="lumi-aurora-glow" />
-      </div>
       <TopBar
         photo={photo}
         canUndo={canUndo}

@@ -3,11 +3,16 @@
 .app {
   display: grid;
   grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--status-h);
+  grid-template-areas:
+    "topbar"
+    "workspace"
+    "statusbar";
   height: 100%;
   background: var(--bg-app);
 }
 
 .workspace {
+  grid-area: workspace;
   display: grid;
   grid-template-columns: var(--func-rail-w) var(--rail-w) minmax(0, 1fr) var(--inspector-w);
   min-height: 0;
@@ -24,6 +29,7 @@
 /* ---------- 顶部工具栏 ---------- */
 
 .topbar {
+  grid-area: topbar;
   position: relative;
   z-index: 30;
   display: flex;
@@ -1001,6 +1007,7 @@
 /* ---------- 底部状态栏 ---------- */
 
 .statusbar {
+  grid-area: statusbar;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;

@@ -55,7 +55,7 @@
       "resources/libraw/*",
       "resources/models/onnxruntime/*",
       "resources/models/mediapipe/*",
-      "resources/perception_worker/*"
+      "resources/perception_worker/**/*"
     ],
     "macOS": {
       "minimumSystemVersion": "10.15"
