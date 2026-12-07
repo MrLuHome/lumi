@@ -49,7 +49,12 @@ fn scaled_feather(feather_px: u32, width: u32) -> u32 {
     ((feather_px as f32) * scale).round().max(1.0) as u32
 }
 
-fn brush_mask(width: u32, height: u32, strokes: &[MaskStroke], feather_px: u32) -> Result<MaskBuffer, &'static str> {
+fn brush_mask(
+    width: u32,
+    height: u32,
+    strokes: &[MaskStroke],
+    feather_px: u32,
+) -> Result<MaskBuffer, &'static str> {
     if strokes.iter().all(|stroke| stroke.points.is_empty()) {
         return Err("画笔选区为空：请先在图像上涂抹");
     }
@@ -98,7 +103,11 @@ fn paint_polyline(
     }
 }
 
-fn linear_mask(width: u32, height: u32, layer: &LocalAdjustLayer) -> Result<MaskBuffer, &'static str> {
+fn linear_mask(
+    width: u32,
+    height: u32,
+    layer: &LocalAdjustLayer,
+) -> Result<MaskBuffer, &'static str> {
     let lin = layer.linear;
     let x1 = lin.x1 * width as f32;
     let y1 = lin.y1 * height as f32;
@@ -127,14 +136,18 @@ fn linear_mask(width: u32, height: u32, layer: &LocalAdjustLayer) -> Result<Mask
                 smoothstep(0.0, 1.0, t)
             };
             if alpha > 0.001 {
-                let _ = mask.set_local(x, y, alpha);
+                mask.set_local(x, y, alpha);
             }
         }
     }
     Ok(mask)
 }
 
-fn radial_mask(width: u32, height: u32, layer: &LocalAdjustLayer) -> Result<MaskBuffer, &'static str> {
+fn radial_mask(
+    width: u32,
+    height: u32,
+    layer: &LocalAdjustLayer,
+) -> Result<MaskBuffer, &'static str> {
     let rad = layer.radial;
     let cx = rad.cx * width as f32;
     let cy = rad.cy * height as f32;
@@ -162,7 +175,7 @@ fn radial_mask(width: u32, height: u32, layer: &LocalAdjustLayer) -> Result<Mask
                 0.0
             };
             if alpha > 0.001 {
-                let _ = mask.set_local(x, y, alpha);
+                mask.set_local(x, y, alpha);
             }
         }
     }
@@ -207,14 +220,8 @@ pub fn build_mask(
             }
             // 背景 = 全画布反选：MaskBuffer::from 会把蒙版裁到主体 bbox，
             // 直接对裁剪后的 ROI 取反只会在 bbox 内反选（背景变成「主体框内非主体」）。
-            let mut buffer = MaskBuffer::from_alpha(
-                0,
-                0,
-                width,
-                height,
-                subject_mask.alpha.clone(),
-            )
-            .invert();
+            let mut buffer =
+                MaskBuffer::from_alpha(0, 0, width, height, subject_mask.alpha.clone()).invert();
             if feather_px > 0 {
                 buffer = buffer.feather(feather_px);
             }

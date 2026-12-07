@@ -20,7 +20,10 @@ use lumi_retouch_lib::image_engine::params::{
 use lumi_retouch_lib::image_engine::pipeline;
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn load(relative: &str, edge: u32) -> Option<Image16> {
@@ -119,9 +122,14 @@ fn one_click_end_to_end_timing_on_real_photos() {
         let detect_ms = detect_start.elapsed().as_millis();
         let params = one_click_params(&image, &faces);
         let render_start = Instant::now();
-        let (_out, report) =
-            pipeline::render_with_report(&image, &params, &faces, &CancelToken::default(), &mut |_, _| {})
-                .expect("渲染");
+        let (_out, report) = pipeline::render_with_report(
+            &image,
+            &params,
+            &faces,
+            &CancelToken::default(),
+            &mut |_, _| {},
+        )
+        .expect("渲染");
         let render_ms = render_start.elapsed().as_millis();
         eprintln!(
             "[stage6] {name} {}x{}: detect={}ms render={}ms faces={} beauty={} reshape={} body={}",
@@ -134,6 +142,9 @@ fn one_click_end_to_end_timing_on_real_photos() {
             report.reshape.len(),
             report.body.len()
         );
-        assert!(render_ms < 120_000, "单张渲染耗时异常（debug）：{render_ms}ms");
+        assert!(
+            render_ms < 120_000,
+            "单张渲染耗时异常（debug）：{render_ms}ms"
+        );
     }
 }

@@ -72,10 +72,9 @@ impl Parsing {
     pub fn non_skin_protection(&self) -> Mask {
         let mut out = Mask::empty(self.x0, self.y0, self.width, self.height);
         for index in 0..out.alpha.len() {
-            let non_skin = (self.hair.alpha[index]
-                + self.clothes.alpha[index]
-                + self.background.alpha[index])
-                .clamp(0.0, 1.0);
+            let non_skin =
+                (self.hair.alpha[index] + self.clothes.alpha[index] + self.background.alpha[index])
+                    .clamp(0.0, 1.0);
             out.alpha[index] = (1.0 - non_skin).clamp(0.0, 1.0);
         }
         out
@@ -119,19 +118,18 @@ pub fn parse(image: &Image16, geometry: &FaceGeometry) -> AppResult<Parsing> {
         )
     })?;
     let raw = onnx::infer_raw(&plan, image, geometry)?;
-    let (x0, y0, width, height) = super::super::skin_segmentation::face_bbox(
-        geometry,
-        image.width(),
-        image.height(),
-    );
+    let (x0, y0, width, height) =
+        super::super::skin_segmentation::face_bbox(geometry, image.width(), image.height());
 
-    let alpha_of = |class: usize| Mask::from_alpha(
-        x0,
-        y0,
-        width,
-        height,
-        onnx::class_alpha_roi(&raw, class, x0, y0, width, height),
-    );
+    let alpha_of = |class: usize| {
+        Mask::from_alpha(
+            x0,
+            y0,
+            width,
+            height,
+            onnx::class_alpha_roi(&raw, class, x0, y0, width, height),
+        )
+    };
 
     let face_skin = alpha_of(onnx::CLASS_FACE_SKIN);
     let body_skin = alpha_of(onnx::CLASS_BODY_SKIN);
@@ -205,11 +203,23 @@ mod tests {
         let p = synthetic();
         let protect = p.non_skin_protection();
         // 头发像素：保护应接近 0
-        assert!(protect.alpha[2] <= 0.01, "头发区必须被保护：{}", protect.alpha[2]);
+        assert!(
+            protect.alpha[2] <= 0.01,
+            "头发区必须被保护：{}",
+            protect.alpha[2]
+        );
         // 衣服像素：保护也应接近 0
-        assert!(protect.alpha[3] <= 0.1, "衣服区必须被保护：{}", protect.alpha[3]);
+        assert!(
+            protect.alpha[3] <= 0.1,
+            "衣服区必须被保护：{}",
+            protect.alpha[3]
+        );
         // 纯皮肤像素：保护应接近 1
-        assert!(protect.alpha[0] >= 0.99, "皮肤区不应被保护：{}", protect.alpha[0]);
+        assert!(
+            protect.alpha[0] >= 0.99,
+            "皮肤区不应被保护：{}",
+            protect.alpha[0]
+        );
     }
 
     #[test]

@@ -17,8 +17,10 @@ use crate::state::{FaceRepository, ImageCache};
 /// 匹配发生在 `apply_identities` 之前，当时用的是检测临时 ID。
 /// 高置信人脸最终 ID 由项目 UUID 推导；低置信保持检测 ID，等待人工确认。
 fn assign_final_face_ids(faces: &[FaceFrame], outcome: &mut FaceMatchOutcome) {
-    let final_ids: std::collections::HashMap<&str, u32> =
-        faces.iter().map(|face| (face.uuid.as_str(), face.id)).collect();
+    let final_ids: std::collections::HashMap<&str, u32> = faces
+        .iter()
+        .map(|face| (face.uuid.as_str(), face.id))
+        .collect();
     for entry in outcome.restored.iter_mut() {
         entry.final_face_id = final_ids
             .get(entry.face_uuid.as_str())
@@ -291,7 +293,10 @@ mod tests {
         };
         let mut outcome = outcome;
         assign_final_face_ids(&[], &mut outcome);
-        assert_eq!(outcome.restored[0].final_face_id, id_from_uuid("standalone-uuid"));
+        assert_eq!(
+            outcome.restored[0].final_face_id,
+            id_from_uuid("standalone-uuid")
+        );
     }
 
     #[test]

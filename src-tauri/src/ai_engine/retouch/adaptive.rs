@@ -185,9 +185,18 @@ mod tests {
         }
         let skin = vec![1f32; (w * h) as usize];
         let geo = geometry(w, h, &face());
-        let adapt =
-            build_adaptive_attenuation(&luma, &skin, w, h, &geo, 0, 0, 0.5, &CancelToken::default())
-                .unwrap();
+        let adapt = build_adaptive_attenuation(
+            &luma,
+            &skin,
+            w,
+            h,
+            &geo,
+            0,
+            0,
+            0.5,
+            &CancelToken::default(),
+        )
+        .unwrap();
         let mean = |range: std::ops::Range<u32>, row: u32| -> f32 {
             let mut s = 0.0;
             let mut c = 0.0;
@@ -220,9 +229,18 @@ mod tests {
         let skin = vec![1f32; (w * h) as usize];
         let geo = geometry(w, h, &face());
         for &s in &[0.3f32, 0.7f32] {
-            let adapt =
-                build_adaptive_attenuation(&luma, &skin, w, h, &geo, 0, 0, s, &CancelToken::default())
-                    .unwrap();
+            let adapt = build_adaptive_attenuation(
+                &luma,
+                &skin,
+                w,
+                h,
+                &geo,
+                0,
+                0,
+                s,
+                &CancelToken::default(),
+            )
+            .unwrap();
             let opts = AdaptiveOptions::from_strength(s);
             // 避开颈部降权与边界：取中上部一行
             let row = (h / 2) as usize;
@@ -242,10 +260,18 @@ mod tests {
         let luma = vec![0.5f32; (w * h) as usize];
         let skin = vec![0f32; (w * h) as usize];
         let geo = geometry(w, h, &face());
-        let adapt =
-            build_adaptive_attenuation(&luma, &skin, w, h, &geo, 0, 0, 0.5, &CancelToken::default())
-                .unwrap();
+        let adapt = build_adaptive_attenuation(
+            &luma,
+            &skin,
+            w,
+            h,
+            &geo,
+            0,
+            0,
+            0.5,
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert!(adapt.iter().all(|v| *v == 1.0));
     }
-
 }

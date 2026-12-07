@@ -132,7 +132,11 @@ impl MaskBuffer {
         let mut max_x = i32::MIN;
         let mut max_y = i32::MIN;
         for (i, a) in self.alpha.iter().enumerate() {
-            let active = if threshold <= 0.0 { *a > 0.0 } else { *a >= threshold };
+            let active = if threshold <= 0.0 {
+                *a > 0.0
+            } else {
+                *a >= threshold
+            };
             if !active {
                 continue;
             }
@@ -146,7 +150,12 @@ impl MaskBuffer {
         if min_x == i32::MAX {
             None
         } else {
-            Some((self.x0 + min_x, self.y0 + min_y, self.x0 + max_x + 1, self.y0 + max_y + 1))
+            Some((
+                self.x0 + min_x,
+                self.y0 + min_y,
+                self.x0 + max_x + 1,
+                self.y0 + max_y + 1,
+            ))
         }
     }
 
@@ -756,7 +765,13 @@ impl MaskBuffer {
             let t = i as f32 / steps as f32;
             let cx = from.0 + dx * t;
             let cy = from.1 + dy * t;
-            self.paint_circle(cx.round() as i32, cy.round() as i32, radius, hardness, opacity);
+            self.paint_circle(
+                cx.round() as i32,
+                cy.round() as i32,
+                radius,
+                hardness,
+                opacity,
+            );
         }
     }
 
@@ -779,7 +794,13 @@ impl MaskBuffer {
     }
 
     pub fn to_perception_mask(&self) -> PerceptionMask {
-        PerceptionMask::from_alpha(self.x0, self.y0, self.width, self.height, self.alpha.clone())
+        PerceptionMask::from_alpha(
+            self.x0,
+            self.y0,
+            self.width,
+            self.height,
+            self.alpha.clone(),
+        )
     }
 
     pub fn to_skin_mask(&self) -> SkinMask {
@@ -856,13 +877,25 @@ impl MaskQuality {
 
 impl From<&PerceptionMask> for MaskBuffer {
     fn from(mask: &PerceptionMask) -> Self {
-        MaskBuffer::from_alpha(mask.x0, mask.y0, mask.width, mask.height, mask.alpha.clone())
+        MaskBuffer::from_alpha(
+            mask.x0,
+            mask.y0,
+            mask.width,
+            mask.height,
+            mask.alpha.clone(),
+        )
     }
 }
 
 impl From<&SkinMask> for MaskBuffer {
     fn from(mask: &SkinMask) -> Self {
-        MaskBuffer::from_alpha(mask.x0, mask.y0, mask.width, mask.height, mask.alpha.clone())
+        MaskBuffer::from_alpha(
+            mask.x0,
+            mask.y0,
+            mask.width,
+            mask.height,
+            mask.alpha.clone(),
+        )
     }
 }
 
@@ -965,10 +998,7 @@ mod tests {
         assert_eq!(comps.components.len(), 2);
         assert_eq!(comps.components[0].area, 100);
         assert_eq!(comps.components[1].x0, 30);
-        assert_eq!(
-            comps.labels[5 * 60 + 5],
-            comps.components[0].label
-        );
+        assert_eq!(comps.labels[5 * 60 + 5], comps.components[0].label);
     }
 
     #[test]

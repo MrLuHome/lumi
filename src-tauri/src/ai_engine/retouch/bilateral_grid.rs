@@ -71,7 +71,13 @@ pub fn params_from_strength(smoothing: f32, texture: f32, detail: f32) -> Bilate
     BilateralGridParams {
         sigma_s: 4.0 + 10.0 * s,
         sigma_r: 0.04 + 0.16 * (1.0 - texture * 0.5),
-        levels: if s < 0.15 { 1 } else if s < 0.55 { 2 } else { 3 },
+        levels: if s < 0.15 {
+            1
+        } else if s < 0.55 {
+            2
+        } else {
+            3
+        },
         strength: s,
         // 纹理保护越高，阈值越高，越少抹掉毛孔。
         detail_threshold: (0.10 + 0.35 * texture + 0.15 * detail).clamp(0.05, 0.7),
@@ -269,8 +275,8 @@ fn grid_core(
         let sigma_s = (params.sigma_s / scale as f32).max(2.0);
         // 粗层第一遍用弱强度（避免粗层过糊），第二遍同样必须用反解强度，
         // 否则端到端 = 1-(1-s_level)(1-s)，粗层被放大近一倍（s=0.7 时 ≈0.86）。
-        let strength_level = (params.strength * 16.0 / (level as f32 + levels as f32 + 15.0))
-            .clamp(0.0, 1.0);
+        let strength_level =
+            (params.strength * 16.0 / (level as f32 + levels as f32 + 15.0)).clamp(0.0, 1.0);
         let strength_level_eff = invert_strength_for_two_passes(strength_level);
         let t_proc = Instant::now();
         grid_pass(
@@ -324,9 +330,7 @@ fn grid_core(
         )?;
         w_sum += w_level;
         let blend_ms = t_blend.elapsed().as_millis();
-        stats
-            .level_ms
-            .push((level, down_ms, proc_ms, blend_ms));
+        stats.level_ms.push((level, down_ms, proc_ms, blend_ms));
     }
 
     if let Some(c) = capture.as_mut() {
@@ -588,51 +592,81 @@ fn blur_grid(
     stats.max_blur_tmp_bytes = stats.max_blur_tmp_bytes.max((cell * 4 * 4) as u64);
     // X 轴：按 y 行并行（每行独立写 tmp，读 acc）。
     let row_len = nx * nv * 4;
-    tmp.par_chunks_mut(row_len).enumerate().for_each(|(y, row)| {
-        for z in 0..nv {
-            for x in 0..nx {
-                let i = (y * nx + x) * nv + z;
-                for c in 0..4 {
-                    let left = if x == 0 { i } else { (y * nx + (x - 1)) * nv + z };
-                    let right = if x + 1 >= nx { i } else { (y * nx + x + 1) * nv + z };
-                    row[(x * nv + z) * 4 + c] =
-                        (2.0 * acc[i * 4 + c] + acc[left * 4 + c] + acc[right * 4 + c]) * 0.25;
+    tmp.par_chunks_mut(row_len)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for z in 0..nv {
+                for x in 0..nx {
+                    let i = (y * nx + x) * nv + z;
+                    for c in 0..4 {
+                        let left = if x == 0 {
+                            i
+                        } else {
+                            (y * nx + (x - 1)) * nv + z
+                        };
+                        let right = if x + 1 >= nx {
+                            i
+                        } else {
+                            (y * nx + x + 1) * nv + z
+                        };
+                        row[(x * nv + z) * 4 + c] =
+                            (2.0 * acc[i * 4 + c] + acc[left * 4 + c] + acc[right * 4 + c]) * 0.25;
+                    }
                 }
             }
-        }
-    });
+        });
     // Y 轴
     acc.copy_from_slice(&tmp);
     // Y 轴：按 y 行并行（读 acc 的上一行/下一行，写本行 tmp）。
-    tmp.par_chunks_mut(row_len).enumerate().for_each(|(y, row)| {
-        for z in 0..nv {
-            for x in 0..nx {
-                let i = (y * nx + x) * nv + z;
-                for c in 0..4 {
-                    let up = if y == 0 { i } else { ((y - 1) * nx + x) * nv + z };
-                    let down = if y + 1 >= ny { i } else { ((y + 1) * nx + x) * nv + z };
-                    row[(x * nv + z) * 4 + c] =
-                        (2.0 * acc[i * 4 + c] + acc[up * 4 + c] + acc[down * 4 + c]) * 0.25;
+    tmp.par_chunks_mut(row_len)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for z in 0..nv {
+                for x in 0..nx {
+                    let i = (y * nx + x) * nv + z;
+                    for c in 0..4 {
+                        let up = if y == 0 {
+                            i
+                        } else {
+                            ((y - 1) * nx + x) * nv + z
+                        };
+                        let down = if y + 1 >= ny {
+                            i
+                        } else {
+                            ((y + 1) * nx + x) * nv + z
+                        };
+                        row[(x * nv + z) * 4 + c] =
+                            (2.0 * acc[i * 4 + c] + acc[up * 4 + c] + acc[down * 4 + c]) * 0.25;
+                    }
                 }
             }
-        }
-    });
+        });
     // V 轴
     acc.copy_from_slice(&tmp);
     // V 轴：按 y 行并行（z 邻域仍在同一单元内）。
-    tmp.par_chunks_mut(row_len).enumerate().for_each(|(y, row)| {
-        for z in 0..nv {
-            for x in 0..nx {
-                let i = (y * nx + x) * nv + z;
-                for c in 0..4 {
-                    let lo = if z == 0 { i } else { (y * nx + x) * nv + (z - 1) };
-                    let hi = if z + 1 >= nv { i } else { (y * nx + x) * nv + (z + 1) };
-                    row[(x * nv + z) * 4 + c] =
-                        (2.0 * acc[i * 4 + c] + acc[lo * 4 + c] + acc[hi * 4 + c]) * 0.25;
+    tmp.par_chunks_mut(row_len)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for z in 0..nv {
+                for x in 0..nx {
+                    let i = (y * nx + x) * nv + z;
+                    for c in 0..4 {
+                        let lo = if z == 0 {
+                            i
+                        } else {
+                            (y * nx + x) * nv + (z - 1)
+                        };
+                        let hi = if z + 1 >= nv {
+                            i
+                        } else {
+                            (y * nx + x) * nv + (z + 1)
+                        };
+                        row[(x * nv + z) * 4 + c] =
+                            (2.0 * acc[i * 4 + c] + acc[lo * 4 + c] + acc[hi * 4 + c]) * 0.25;
+                    }
                 }
             }
-        }
-    });
+        });
     acc.copy_from_slice(&tmp);
     cancel.check()?;
     Ok(())
@@ -1020,8 +1054,15 @@ mod tests {
             rgb[p * 3] = (rgb[p * 3] + n).clamp(0.0, 1.0);
         }
         let before = high_freq_energy(&rgb, 48, 48);
-        bilateral_grid_smooth(&mut rgb, 48, 48, None, &default_params(), &CancelToken::default())
-            .unwrap();
+        bilateral_grid_smooth(
+            &mut rgb,
+            48,
+            48,
+            None,
+            &default_params(),
+            &CancelToken::default(),
+        )
+        .unwrap();
         let after = high_freq_energy(&rgb, 48, 48);
         assert!(
             after < before,
@@ -1030,7 +1071,10 @@ mod tests {
         // 左右 DC 大致保持（梯度方向）
         let left = rgb[0];
         let right = rgb[(47 * 3) as usize];
-        assert!((right - left) > 0.5, "不应把整图抹平 left={left} right={right}");
+        assert!(
+            (right - left) > 0.5,
+            "不应把整图抹平 left={left} right={right}"
+        );
     }
 
     #[test]
@@ -1044,10 +1088,7 @@ mod tests {
         };
         bilateral_grid_smooth(&mut rgb, 24, 24, Some(&mask), &p, &CancelToken::default()).unwrap();
         for i in 0..rgb.len() {
-            assert!(
-                (rgb[i] - orig[i]).abs() < 1e-6,
-                "mask=0 必须恒等 idx={i}"
-            );
+            assert!((rgb[i] - orig[i]).abs() < 1e-6, "mask=0 必须恒等 idx={i}");
         }
     }
 
@@ -1055,7 +1096,8 @@ mod tests {
     fn wrong_mask_len_errors() {
         let mut rgb = gradient_rgb(8, 8);
         let p = BilateralGridParams::default();
-        let err = bilateral_grid_smooth(&mut rgb, 8, 8, Some(&[0.0; 3]), &p, &CancelToken::default());
+        let err =
+            bilateral_grid_smooth(&mut rgb, 8, 8, Some(&[0.0; 3]), &p, &CancelToken::default());
         assert!(err.is_err());
     }
 
@@ -1076,7 +1118,12 @@ mod tests {
     #[test]
     fn constant_color_image_unchanged() {
         // 常量颜色（含近黑与中灰）处理前后颜色不变。
-        for (r, g, b) in [(0.0, 0.0, 0.0), (0.04, 0.04, 0.05), (0.5, 0.45, 0.4), (1.0, 1.0, 1.0)] {
+        for (r, g, b) in [
+            (0.0, 0.0, 0.0),
+            (0.04, 0.04, 0.05),
+            (0.5, 0.45, 0.4),
+            (1.0, 1.0, 1.0),
+        ] {
             let mut rgb = const_rgb(40, 40, r, g, b);
             let orig = rgb.clone();
             let p = BilateralGridParams {
@@ -1150,10 +1197,7 @@ mod tests {
         assert!((r - 0.8).abs() < 1e-5 && (g - 0.7).abs() < 1e-5 && (b - 0.6).abs() < 1e-5);
         // 采样点在角点远端：有效权重和 = 0.1^3 = 1e-3，未归一化会得到 ~8e-4。
         let (r2, g2, b2) = trilinear(&acc, nx, ny, nv, 1.0, 1.0, 1.0).unwrap();
-        assert!(
-            (r2 - 0.8).abs() < 1e-3,
-            "权重和过小也必须归一化 r2={r2}"
-        );
+        assert!((r2 - 0.8).abs() < 1e-3, "权重和过小也必须归一化 r2={r2}");
         assert!((g2 - 0.7).abs() < 1e-3 && (b2 - 0.6).abs() < 1e-3);
     }
 
@@ -1529,15 +1573,9 @@ mod tests {
             strength: 1.0,
             ..default_params()
         };
-        let stats = bilateral_grid_smooth_with_stats(
-            &mut rgb,
-            48,
-            48,
-            None,
-            &p,
-            &CancelToken::default(),
-        )
-        .unwrap();
+        let stats =
+            bilateral_grid_smooth_with_stats(&mut rgb, 48, 48, None, &p, &CancelToken::default())
+                .unwrap();
         assert_eq!(stats.level_ms.len(), 4, "levels=3 应有 4 个尺度记录");
         for v in rgb.iter() {
             assert!((v - 0.42).abs() < 1e-3 || (v - 0.4).abs() < 1e-3 || (v - 0.38).abs() < 1e-3);
@@ -1564,10 +1602,7 @@ mod tests {
         let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
         let mb = mean(&src);
         let ma = mean(&out);
-        assert!(
-            (mb - ma).abs() < 0.02,
-            "面积平均降采样均值漂移 {mb} → {ma}"
-        );
+        assert!((mb - ma).abs() < 0.02, "面积平均降采样均值漂移 {mb} → {ma}");
     }
 
     #[test]

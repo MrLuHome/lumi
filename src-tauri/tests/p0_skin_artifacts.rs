@@ -250,10 +250,7 @@ fn p0_real_skin_smooth_comparisons() {
         }
         let ratio = changed as f32 / total as f32;
         eprintln!("P0 {stem}: changed={ratio:.4}");
-        assert!(
-            ratio > 0.0001 && ratio < 0.85,
-            "磨皮变化比例异常 {ratio}"
-        );
+        assert!(ratio > 0.0001 && ratio < 0.85, "磨皮变化比例异常 {ratio}");
         ok += 1;
     }
     assert!(ok > 0, "无真图通过磨皮对比");

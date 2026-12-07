@@ -93,7 +93,10 @@ fn perf_full_pipeline_by_resolution() {
             (bw, bh)
         } else {
             let scale = target_edge as f32 / bw.max(bh) as f32;
-            ((bw as f32 * scale).round() as u32, (bh as f32 * scale).round() as u32)
+            (
+                (bw as f32 * scale).round() as u32,
+                (bh as f32 * scale).round() as u32,
+            )
         };
         let image = resize(&base, w, h);
         let mp = (w as f64 * h as f64) / 1.0e6;
@@ -140,7 +143,10 @@ fn perf_engine_stage_breakdown() {
         let (w, h) = if target_edge == bw {
             (bw, bh)
         } else {
-            ((bw as f32 * scale).round() as u32, (bh as f32 * scale).round() as u32)
+            (
+                (bw as f32 * scale).round() as u32,
+                (bh as f32 * scale).round() as u32,
+            )
         };
         let image = resize(&base, w, h);
         let faces = detect(&image);
@@ -277,7 +283,11 @@ fn cancel_mid_engine_returns_early() {
     let base = fit_within(&decoded.image, 1600);
     let (bw, bh) = base.dimensions();
     let scale = 4243.0f32 / bw.max(bh) as f32;
-    let image = resize(&base, (bw as f32 * scale).round() as u32, (bh as f32 * scale).round() as u32);
+    let image = resize(
+        &base,
+        (bw as f32 * scale).round() as u32,
+        (bh as f32 * scale).round() as u32,
+    );
     let faces = detect(&image);
     let face = &faces[0];
     let mask = build_skin_mask(&image, face, &ManualMask::default()).expect("mask");
@@ -292,7 +302,14 @@ fn cancel_mid_engine_returns_early() {
 
     // 完整耗时。
     let t0 = Instant::now();
-    let _ = run_skin_retouch(&mut image.clone(), &mask, &geometry, &beauty, 0.0, &CancelToken::default());
+    let _ = run_skin_retouch(
+        &mut image.clone(),
+        &mask,
+        &geometry,
+        &beauty,
+        0.0,
+        &CancelToken::default(),
+    );
     let full_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     // 20ms 后取消。

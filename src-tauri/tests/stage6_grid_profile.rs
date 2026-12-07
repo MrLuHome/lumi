@@ -31,7 +31,11 @@ fn grid_stage_profile() {
             let x = index % width as usize;
             let y = index / width as usize;
             let inside = x > 40 && x + 40 < width as usize && y > 40 && y + 40 < height as usize;
-            if inside { 1.0 } else { 0.0 }
+            if inside {
+                1.0
+            } else {
+                0.0
+            }
         })
         .collect();
     let params = params_from_strength(40.0, 58.5, 32.2);
@@ -82,9 +86,17 @@ fn grid_stage_profile() {
         alpha: mask.clone(),
     };
     let started = Instant::now();
-    let split =
-        lumi_retouch_lib::ai_engine::retouch::frequency::split(&image, &mask16, 14, 0.0123, &CancelToken::default())
-            .expect("split");
-    println!("split(total incl guided): {}ms", started.elapsed().as_millis());
+    let split = lumi_retouch_lib::ai_engine::retouch::frequency::split(
+        &image,
+        &mask16,
+        14,
+        0.0123,
+        &CancelToken::default(),
+    )
+    .expect("split");
+    println!(
+        "split(total incl guided): {}ms",
+        started.elapsed().as_millis()
+    );
     std::hint::black_box(split);
 }

@@ -363,10 +363,7 @@ fn assert_equivalent(left: &Value, right: &Value, at: &str) {
         }
         (Value::Number(a), Value::Number(b)) => {
             let (x, y) = (a.as_f64().unwrap(), b.as_f64().unwrap());
-            assert!(
-                (x - y).abs() <= 1e-6,
-                "数值不一致：{at} 左={x} 右={y}"
-            );
+            assert!((x - y).abs() <= 1e-6, "数值不一致：{at} 左={x} 右={y}");
         }
         _ => assert_eq!(left, right, "值不一致：{at}"),
     }
@@ -398,7 +395,14 @@ fn save_load_save_preserves_every_category() {
     assert_eq!(loaded.photos[0].masks.len(), 2);
     let dense = loaded.photos[0].faces[0].dense.as_ref().unwrap();
     assert_eq!(dense.topology_id, "face-68");
-    assert_eq!(dense.regions.iter().map(|region| region.points.len()).sum::<usize>(), 85);
+    assert_eq!(
+        dense
+            .regions
+            .iter()
+            .map(|region| region.points.len())
+            .sum::<usize>(),
+        85
+    );
     let level3 = loaded.photos[0].faces[0].level3.as_ref().unwrap();
     assert!(level3.dense_landmarks);
     assert!(level3.eyes.enabled);
@@ -411,11 +415,21 @@ fn save_load_save_preserves_every_category() {
     );
     // ROUND 9.1：RAW/色彩记录内嵌的未知字段同样不能丢。
     assert_eq!(
-        loaded.photos[0].raw.as_ref().unwrap().extra.get("futureRawField"),
+        loaded.photos[0]
+            .raw
+            .as_ref()
+            .unwrap()
+            .extra
+            .get("futureRawField"),
         Some(&json!("keep-raw"))
     );
     assert_eq!(
-        loaded.photos[0].color.as_ref().unwrap().extra.get("futureColorField"),
+        loaded.photos[0]
+            .color
+            .as_ref()
+            .unwrap()
+            .extra
+            .get("futureColorField"),
         Some(&json!(true))
     );
     assert_eq!(
@@ -496,7 +510,11 @@ fn twenty_roundtrips_are_identical() {
         assert_eq!(outcome.revision, 8 + round as u64);
         current = project::load(&path).unwrap();
         assert_equivalent(&snapshot(&current), &baseline, &format!("round-{round}"));
-        assert_eq!(mask_digest(&current), baseline_masks, "第 {round} 轮蒙版变化");
+        assert_eq!(
+            mask_digest(&current),
+            baseline_masks,
+            "第 {round} 轮蒙版变化"
+        );
         assert_eq!(
             serde_json::to_value(&current.photos[0].faces).unwrap(),
             baseline_faces,
@@ -551,7 +569,11 @@ fn stale_revision_and_foreign_project_are_rejected() {
         format!("{error}").contains("revision"),
         "旧快照必须被拒绝：{error}"
     );
-    assert_eq!(std::fs::read(&path).unwrap(), original, "拒绝时不得改动原文件");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        original,
+        "拒绝时不得改动原文件"
+    );
 
     let mut foreign = project::load(&path).unwrap();
     foreign.project_uuid = "another-project".into();
@@ -560,7 +582,11 @@ fn stale_revision_and_foreign_project_are_rejected() {
         format!("{error}").contains("另一个项目"),
         "不同项目不得互相覆盖：{error}"
     );
-    assert_eq!(std::fs::read(&path).unwrap(), original, "拒绝时不得改动原文件");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        original,
+        "拒绝时不得改动原文件"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -579,7 +605,11 @@ fn write_failure_keeps_original_and_leaves_no_partial_file() {
     let error = project::save_with_meta(&path, &loaded).unwrap_err();
     assert!(!format!("{error}").is_empty());
 
-    assert_eq!(std::fs::read(&path).unwrap(), original, "保存失败必须保留原文件");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        original,
+        "保存失败必须保留原文件"
+    );
     assert!(temporary.is_dir(), "失败后不得把半成品留在临时路径");
     // 原文件仍然可读。
     let reread = project::load(&path).unwrap();
@@ -630,7 +660,10 @@ fn legacy_project_without_identity_gets_uuid_and_keeps_created_at() {
 
     let reloaded = project::load(&path).unwrap();
     let second = project::save_with_meta(&path, &reloaded).unwrap();
-    assert_eq!(second.project_uuid, first.project_uuid, "UUID 不得每次保存都变化");
+    assert_eq!(
+        second.project_uuid, first.project_uuid,
+        "UUID 不得每次保存都变化"
+    );
     assert_eq!(second.revision, 2);
     assert_eq!(reloaded.created_at, "2026-11-20T10:00:00.000Z");
 

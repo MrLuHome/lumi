@@ -48,7 +48,9 @@ pub fn plan_face_slim(
     requested_strength: f32,
 ) -> (FaceShape, Vec<String>) {
     let mut notes = Vec::new();
-    let mut strength = requested_strength.clamp(0.0, 100.0).min(style.max_strength());
+    let mut strength = requested_strength
+        .clamp(0.0, 100.0)
+        .min(style.max_strength());
 
     if !contour.allow_aggressive {
         let cap = if contour.confidence < AGGRESSIVE_MIN_CONFIDENCE * 0.7 {
@@ -97,8 +99,8 @@ pub fn plan_face_slim(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::face_reshape::contour::analyze_face_contour;
     use crate::ai_engine::face_frame::{FaceFrame, NormPoint};
+    use crate::face_reshape::contour::analyze_face_contour;
 
     fn face(score: f32) -> FaceFrame {
         FaceFrame {
@@ -137,7 +139,9 @@ mod tests {
         assert!(!c.allow_aggressive);
         let (shape, notes) = plan_face_slim(&c, SlimStyle::Advanced, 100.0);
         assert!(shape.slim <= LOW_CONFIDENCE_CAP + 1.0);
-        assert!(notes.iter().any(|n| n.contains("禁止激进") || n.contains("降至")));
+        assert!(notes
+            .iter()
+            .any(|n| n.contains("禁止激进") || n.contains("降至")));
     }
 
     #[test]

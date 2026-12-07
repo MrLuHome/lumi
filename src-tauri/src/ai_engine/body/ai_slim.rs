@@ -40,7 +40,9 @@ pub fn plan_body_slim(
         return (BodyShape::default(), notes);
     }
 
-    let mut strength = requested_strength.clamp(0.0, 100.0).min(style.max_strength());
+    let mut strength = requested_strength
+        .clamp(0.0, 100.0)
+        .min(style.max_strength());
     // 遮挡越高越保守。
     let occ_penalty = 1.0 - analysis.occlusion.clamp(0.0, 0.7) * 0.5;
     if analysis.occlusion > 0.4 && strength > 40.0 {
@@ -193,7 +195,10 @@ mod tests {
     #[test]
     fn precheck_rejects_empty() {
         let a = analysis(false, 0.0, 1.0);
-        let shape = BodyShape { waist: -30.0, ..Default::default() };
+        let shape = BodyShape {
+            waist: -30.0,
+            ..Default::default()
+        };
         assert!(precheck_body_plan(&a, &shape).is_err());
     }
 }

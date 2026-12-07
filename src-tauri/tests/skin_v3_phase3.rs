@@ -189,12 +189,14 @@ fn recovery_is_exposed_in_face_retouch_report() {
     .expect("face retouch");
     println!(
         "report: recovered={} mean_recovery={:.4} risk={:.4} keep={:.4}",
-        report.texture_recovered, report.mean_recovery, report.over_smooth_risk, report.skin_keep_ratio
+        report.texture_recovered,
+        report.mean_recovery,
+        report.over_smooth_risk,
+        report.skin_keep_ratio
     );
     assert!(report.skin_engine_ran);
-    assert_eq!(
+    assert!(
         report.texture_recovered > 0,
-        true,
         "报告中应能看到局部恢复（生产链路可见）"
     );
 }

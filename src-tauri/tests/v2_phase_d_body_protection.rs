@@ -340,10 +340,10 @@ fn movable_anchor(parsing: &Parsing, min_clearance: f32) -> Option<(u32, u32, f3
 
     let mut best_index = usize::MAX;
     let mut best_distance = 0.0f32;
-    for index in 0..width * height {
-        if distance[index].is_finite() && distance[index] > best_distance {
+    for (index, &dist_val) in distance.iter().enumerate().take(width * height) {
+        if dist_val.is_finite() && dist_val > best_distance {
             best_index = index;
-            best_distance = distance[index];
+            best_distance = dist_val;
         }
     }
     if best_index == usize::MAX || best_distance < min_clearance {

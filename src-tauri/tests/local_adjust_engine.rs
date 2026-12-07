@@ -3,13 +3,11 @@
 //! 验收点：局部参数只影响蒙版内像素、选区外逐像素不变、反转/羽化/不透明度
 //! 行为正确、报告反映真实执行量。
 
-use lumi_retouch_lib::ai_engine::local_adjust::{
-    apply, LocalAdjustRequest, LocalAdjustments,
-};
+use lumi_retouch_lib::ai_engine::local_adjust::{apply, LocalAdjustRequest, LocalAdjustments};
 use lumi_retouch_lib::ai_engine::mask::MaskBuffer;
 use lumi_retouch_lib::image_engine::buffer::{Image16, CHANNEL_MAX};
-use lumi_retouch_lib::image_engine::color::luma;
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
+use lumi_retouch_lib::image_engine::color::luma;
 
 fn mid_gray(width: u32, height: u32) -> Image16 {
     let mut image = Image16::new(width, height);
@@ -93,7 +91,7 @@ fn exposure_changes_only_inside_mask() {
     // 蒙版外逐像素完全不变。
     for y in 0..height {
         for x in 0..width {
-            if x >= 20 && x < 60 && y >= 10 && y < 40 {
+            if (20..60).contains(&x) && (10..40).contains(&y) {
                 continue;
             }
             assert_eq!(
@@ -129,7 +127,10 @@ fn saturation_and_temperature_are_local() {
     assert!(after_gap < before_gap, "左侧应被去饱和");
 
     // 右侧不受影响。
-    assert_eq!(image.get_pixel(90, 30).0[..3], original.get_pixel(90, 30).0[..3]);
+    assert_eq!(
+        image.get_pixel(90, 30).0[..3],
+        original.get_pixel(90, 30).0[..3]
+    );
 }
 
 #[test]
@@ -150,7 +151,10 @@ fn inverted_mask_affects_outside_only() {
     let report = apply(&mut image, &request, &CancelToken::default()).unwrap();
     assert!(report.applied_pixels > 0);
     // 反转后：矩形内不变，外部压暗。
-    assert_eq!(image.get_pixel(20, 20).0[..3], original.get_pixel(20, 20).0[..3]);
+    assert_eq!(
+        image.get_pixel(20, 20).0[..3],
+        original.get_pixel(20, 20).0[..3]
+    );
     assert!(pixel_luma(&image, 90, 50) < pixel_luma(&original, 90, 50) - 0.01);
 }
 
@@ -201,7 +205,10 @@ fn feathered_mask_has_soft_edge() {
     // 硬边中心变化最大，边界内侧变化明显更小（羽化生效）。
     let center = (pixel_luma(&image, 40, 30) - pixel_luma(&original, 40, 30)).abs();
     let edge = (pixel_luma(&image, 21, 30) - pixel_luma(&original, 21, 30)).abs();
-    assert!(center > edge * 1.5, "羽化边缘应比中心弱：center={center}, edge={edge}");
+    assert!(
+        center > edge * 1.5,
+        "羽化边缘应比中心弱：center={center}, edge={edge}"
+    );
 }
 
 #[test]

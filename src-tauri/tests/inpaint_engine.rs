@@ -87,7 +87,7 @@ fn auto_fill_protects_outside_pixels() {
 fn patch_fill_reconstructs_periodic_texture() {
     // 垂直条纹：周期 8px。
     let stripes = |x: u32, _y: u32| {
-        if (x / 8) % 2 == 0 {
+        if (x / 8).is_multiple_of(2) {
             [0.62, 0.60, 0.57]
         } else {
             [0.40, 0.39, 0.37]
@@ -112,7 +112,10 @@ fn patch_fill_reconstructs_periodic_texture() {
         for x in 40..48 {
             let after = pixel01(&image, x, y);
             let clean = pixel01(&clean, x, y);
-            error += (0..3).map(|c| (after[c] - clean[c]).abs() as f64).sum::<f64>() / 3.0;
+            error += (0..3)
+                .map(|c| (after[c] - clean[c]).abs() as f64)
+                .sum::<f64>()
+                / 3.0;
         }
     }
     let mean_error = error / 64.0;
@@ -280,7 +283,7 @@ fn medium_selection_still_uses_patch_not_diffusion() {
     let mut count = 0u64;
     for y in 90..150 {
         for x in 110..210 {
-            if x < 100 || x >= 220 || y < 80 || y >= 160 {
+            if !(100..220).contains(&x) || !(80..160).contains(&y) {
                 continue;
             }
             let clean = pixel01(&pristine, x, y);

@@ -208,7 +208,12 @@ pub fn relight(
         });
     let (fx0, fy0, fw, fh) = match frame {
         Some((x0, y0, w, h)) => (x0, y0, w, h),
-        None => (0.0, 0.0, (width.saturating_sub(1)) as f32, (height.saturating_sub(1)) as f32),
+        None => (
+            0.0,
+            0.0,
+            (width.saturating_sub(1)) as f32,
+            (height.saturating_sub(1)) as f32,
+        ),
     };
     let mut processed_pixels = 0usize;
     let mut delta_sum = 0.0f32;
@@ -386,13 +391,26 @@ mod tests {
         };
         let report = relight(&mut image, settings, None, &CancelToken::default()).unwrap();
         assert!(report.processed_pixels > 0);
-        assert!(report.protected_highlights > 0, "highlight protection should trigger");
-        assert_eq!(image.get_pixel(40, 2).0, before_white, "highlights must stay untouched");
+        assert!(
+            report.protected_highlights > 0,
+            "highlight protection should trigger"
+        );
+        assert_eq!(
+            image.get_pixel(40, 2).0,
+            before_white,
+            "highlights must stay untouched"
+        );
         let shadow_after = mean_luma(&image, 10, 40, 60, 70);
-        assert!(shadow_after > 0.22 + 0.03, "shadows should be lifted: {shadow_after:.4}");
+        assert!(
+            shadow_after > 0.22 + 0.03,
+            "shadows should be lifted: {shadow_after:.4}"
+        );
         // 高光区（0.5）修正量应显著小于阴影区。
         let mid_after = mean_luma(&image, 100, 40, 150, 70);
-        assert!(shadow_after - 0.22 > (mid_after - 0.50) * 1.2, "shadow lift should dominate");
+        assert!(
+            shadow_after - 0.22 > (mid_after - 0.50) * 1.2,
+            "shadow lift should dominate"
+        );
     }
 
     #[test]
@@ -446,7 +464,10 @@ mod tests {
         relight(&mut image, settings, Some(&skin), &CancelToken::default()).unwrap();
         let background = mean_luma(&image, 0, 0, 20, 20);
         let subject = mean_luma(&image, 90, 90, 110, 110);
-        assert!(background > 0.45 + 0.02, "background should be brightened: {background:.4}");
+        assert!(
+            background > 0.45 + 0.02,
+            "background should be brightened: {background:.4}"
+        );
         assert!(
             background - 0.45 > (subject - 0.45) * 2.0,
             "background glow should dominate subject: bg={background:.4} subject={subject:.4}"

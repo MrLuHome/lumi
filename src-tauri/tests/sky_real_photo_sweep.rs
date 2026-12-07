@@ -111,7 +111,8 @@ fn real_photo_sky_sweep_is_honest_and_bounded() {
             light_harmonize: 0.0,
             strength: 100.0,
         };
-        let report = apply_sky(&mut image, &params, None, &CancelToken::default()).expect("apply_sky");
+        let report =
+            apply_sky(&mut image, &params, None, &CancelToken::default()).expect("apply_sky");
         let after = image::DynamicImage::ImageRgba16(image).to_rgba8();
 
         let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name);
@@ -146,7 +147,11 @@ fn real_photo_sky_sweep_is_honest_and_bounded() {
         .find(|row| row.name.starts_with("sky_island_dusk"))
         .expect("需要 sky_island_dusk_01.jpg 作为正例");
     assert!(island.applied, "开阔天空照片应发生替换");
-    assert!(island.coverage > 0.15, "开阔天空覆盖率过低：{}", island.coverage);
+    assert!(
+        island.coverage > 0.15,
+        "开阔天空覆盖率过低：{}",
+        island.coverage
+    );
     assert_eq!(island.mode, "gradient");
 
     // 2) 室内浅色墙面：不允许被整幅替换（遮挡兜底门控专治这个）。

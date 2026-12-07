@@ -47,7 +47,10 @@ fn auto_body_gate_follows_photo_composition() {
     );
     assert!(!plan.skipped, "全身照应允许自动瘦身");
     assert_eq!(plan.shape.shoulders, -3.0, "自然档肩膀 -3%");
-    assert!(plan.notes.iter().any(|note| note.contains("自动生成")), "应如实标注自动人物选区");
+    assert!(
+        plan.notes.iter().any(|note| note.contains("自动生成")),
+        "应如实标注自动人物选区"
+    );
 
     let Some(portrait) = load("skin-v3/real/normal-frontal-01-rainer.jpg") else {
         eprintln!("素材缺失，跳过近景用例");
@@ -67,7 +70,10 @@ fn auto_body_gate_follows_photo_composition() {
     );
     assert!(close.skipped, "近景人像不应自动瘦身");
     assert!(
-        close.notes.iter().any(|note| note.contains("近景") && note.contains("手绘")),
+        close
+            .notes
+            .iter()
+            .any(|note| note.contains("近景") && note.contains("手绘")),
         "近景跳过原因应说明避免上半身变形，并给出解决方式：{:?}",
         close.notes
     );

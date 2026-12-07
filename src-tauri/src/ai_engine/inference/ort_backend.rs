@@ -164,7 +164,12 @@ fn environment() -> Result<&'static ort::environment::Environment, InferenceErro
     let cached = ENVIRONMENT.get_or_init(|| {
         let dylib = resolve_dylib().map_err(|error| error.to_string())?;
         ort::init_from(&dylib)
-            .map_err(|error| format!("加载 ONNX Runtime 动态库失败（{}）：{error}", dylib.display()))?
+            .map_err(|error| {
+                format!(
+                    "加载 ONNX Runtime 动态库失败（{}）：{error}",
+                    dylib.display()
+                )
+            })?
             .with_name("lumi-retouch")
             .build()
             .map_err(|error| format!("初始化 ONNX Runtime 环境失败：{error}"))
@@ -296,28 +301,29 @@ impl OrtBackend {
     }
 
     fn build_session(&self, path: &Path, model_id: &str) -> Result<Session, InferenceError> {
-        let mut builder =
-            Session::builder(self.environment).map_err(|error| InferenceError::ModelLoadFailed {
+        let mut builder = Session::builder(self.environment).map_err(|error| {
+            InferenceError::ModelLoadFailed {
                 model_id: model_id.to_string(),
                 detail: format!("创建 ONNX Runtime Session 失败：{error}"),
-            })?;
+            }
+        })?;
         let threads = configured_threads();
         if threads > 0 {
-            builder =
-                builder
-                    .with_intra_threads(threads)
-                    .map_err(|error| InferenceError::ModelLoadFailed {
-                        model_id: model_id.to_string(),
-                        detail: format!("设置 ONNX Runtime 线程数失败：{error}"),
-                    })?;
-        }
-        if let Some(path) = &self.profiling_path {
-            builder = builder.with_profiling(path).map_err(|error| {
+            builder = builder.with_intra_threads(threads).map_err(|error| {
                 InferenceError::ModelLoadFailed {
                     model_id: model_id.to_string(),
-                    detail: format!("启用 ONNX Runtime profiling 失败：{error}"),
+                    detail: format!("设置 ONNX Runtime 线程数失败：{error}"),
                 }
             })?;
+        }
+        if let Some(path) = &self.profiling_path {
+            builder =
+                builder
+                    .with_profiling(path)
+                    .map_err(|error| InferenceError::ModelLoadFailed {
+                        model_id: model_id.to_string(),
+                        detail: format!("启用 ONNX Runtime profiling 失败：{error}"),
+                    })?;
         }
         if self.provider == OrtExecutionProvider::CoreMl {
             #[cfg(target_os = "macos")]
@@ -376,10 +382,7 @@ fn format_shape(shape: &[usize]) -> String {
 }
 
 /// 用只读 protobuf 视图与登记契约比对（与 tract 准入链同语义）。
-fn check_contract(
-    info: &OnnxGraphInfo,
-    spec: &ModelSpec,
-) -> Result<(), InferenceError> {
+fn check_contract(info: &OnnxGraphInfo, spec: &ModelSpec) -> Result<(), InferenceError> {
     if info.inputs.len() != 1 {
         return Err(InferenceError::ModelVersionMismatch {
             model_id: spec.id.to_string(),
@@ -492,10 +495,10 @@ impl InferenceBackend for OrtBackend {
         cancel: &CancelToken,
     ) -> Result<LoadedPlan, InferenceError> {
         map_cancel(cancel)?;
-        let info = onnx_proto::parse_file(path, &spec.id)?;
+        let info = onnx_proto::parse_file(path, spec.id)?;
         check_contract(&info, spec)?;
         map_cancel(cancel)?;
-        let session = self.build_session(path, &spec.id)?;
+        let session = self.build_session(path, spec.id)?;
         // Session 实际输入名必须与登记契约一致（不依赖硬编码 "input"）。
         if session.inputs().len() != 1 {
             return Err(InferenceError::ContractMismatch {
@@ -592,7 +595,12 @@ impl InferenceBackend for OrtBackend {
                 ),
             });
         }
-        let shape: Vec<i64> = plan.input_spec.shape.iter().map(|&dim| dim as i64).collect();
+        let shape: Vec<i64> = plan
+            .input_spec
+            .shape
+            .iter()
+            .map(|&dim| dim as i64)
+            .collect();
         let tensor = Tensor::from_array((shape, input.data.clone())).map_err(|error| {
             InferenceError::InvalidInput(format!("构造 ONNX Runtime 输入张量失败：{error}"))
         })?;
@@ -637,11 +645,14 @@ impl InferenceBackend for OrtBackend {
         map_cancel(cancel)?;
         let mut batches = Vec::with_capacity(plan.output_spec.len());
         for (index, name) in output_names.iter().enumerate() {
-            let (shape, data) = outputs[name.as_str()]
-                .try_extract_tensor::<f32>()
-                .map_err(|error| InferenceError::Runtime(format!(
-                    "提取第 {index} 个输出 `{name}` 失败：{error}"
-                )))?;
+            let (shape, data) =
+                outputs[name.as_str()]
+                    .try_extract_tensor::<f32>()
+                    .map_err(|error| {
+                        InferenceError::Runtime(format!(
+                            "提取第 {index} 个输出 `{name}` 失败：{error}"
+                        ))
+                    })?;
             let actual: Vec<usize> = shape.iter().map(|dim| *dim as usize).collect();
             let declared = &plan.output_spec[index];
             if !shape_matches(&actual, &declared.shape) {
@@ -691,7 +702,11 @@ mod tests {
         configure_dylib_search(dev_dirs());
         let backend = OrtBackend::cpu().expect("初始化 CPU backend");
         let capabilities = backend.capabilities();
-        assert!(capabilities.available, "{}", capabilities.unavailable_reason.unwrap_or_default());
+        assert!(
+            capabilities.available,
+            "{}",
+            capabilities.unavailable_reason.unwrap_or_default()
+        );
         assert!(!capabilities.gpu);
         assert_eq!(capabilities.max_batch, 1);
         assert_eq!(backend.id(), "onnxruntime-cpu");
@@ -732,7 +747,12 @@ mod tests {
         )
         .unwrap();
         let outputs = backend
-            .run(&plan, &input, &RunOptions::cpu_default(), &CancelToken::default())
+            .run(
+                &plan,
+                &input,
+                &RunOptions::cpu_default(),
+                &CancelToken::default(),
+            )
             .expect("CPU 推理");
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0].data.len(), 6 * 256 * 256);
@@ -769,10 +789,20 @@ mod tests {
             .load(&builtin::SELFIE_SKIN, &path, &CancelToken::default())
             .unwrap();
         let cpu_out = cpu
-            .run(&cpu_plan, &input, &RunOptions::cpu_default(), &CancelToken::default())
+            .run(
+                &cpu_plan,
+                &input,
+                &RunOptions::cpu_default(),
+                &CancelToken::default(),
+            )
             .unwrap();
         let coreml_out = coreml
-            .run(&coreml_plan, &input, &RunOptions::cpu_default(), &CancelToken::default())
+            .run(
+                &coreml_plan,
+                &input,
+                &RunOptions::cpu_default(),
+                &CancelToken::default(),
+            )
             .unwrap();
         // S0 报告实测：Selfie 在 CoreML NeuralNetwork 上与 CPU 的 max|Δ| 约 0.19
         // （fp16 / 融合导致），属已知数值差异，验收口径必须是「语义一致」：
@@ -802,9 +832,7 @@ mod tests {
             }
         }
         let agreement = agree as f64 / pixels as f64;
-        eprintln!(
-            "CoreML vs CPU: max_abs_diff={max_diff:.6}, top1_agreement={agreement:.6}"
-        );
+        eprintln!("CoreML vs CPU: max_abs_diff={max_diff:.6}, top1_agreement={agreement:.6}");
         assert!(
             max_diff < 0.25,
             "CoreML 与 CPU 输出差异超过 S0 实测上限：max_abs_diff={max_diff}"

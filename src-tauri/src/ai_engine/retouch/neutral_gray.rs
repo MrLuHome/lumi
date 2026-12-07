@@ -143,7 +143,9 @@ pub fn neutral_gray_retouch(
                 alpha.push(0.0);
                 continue;
             }
-            luma.push(pixel_luma(image.get_pixel(image_x as u32, image_y as u32).0));
+            luma.push(pixel_luma(
+                image.get_pixel(image_x as u32, image_y as u32).0,
+            ));
             let mask_local_x = min_x + local_x;
             let mask_local_y = min_y + local_y;
             alpha.push(mask.alpha[(mask_local_y * mask.width + mask_local_x) as usize]);
@@ -194,7 +196,8 @@ pub fn neutral_gray_retouch(
             let mut correction = (target_luma - low[index]) * DODGE_BURN_GAIN * strength;
             correction = correction.clamp(-MAX_CORRECTION, MAX_CORRECTION);
             // 近高光软衰减：越接近过曝越不处理。
-            let highlight_gate = 1.0 - smoothstep(HIGHLIGHT_FEATHER_START, HIGHLIGHT_LIMIT, original_luma);
+            let highlight_gate =
+                1.0 - smoothstep(HIGHLIGHT_FEATHER_START, HIGHLIGHT_LIMIT, original_luma);
             correction *= highlight_gate;
             if correction.abs() < 1.0 / 65535.0 {
                 continue;
@@ -229,10 +232,7 @@ pub fn neutral_gray_retouch(
             ..Default::default()
         });
     }
-    notes.push(format!(
-        "低频半径 {radius}px，目标灰度 {:.3}",
-        target_luma
-    ));
+    notes.push(format!("低频半径 {radius}px，目标灰度 {:.3}", target_luma));
     Ok(NeutralGrayReport {
         executed: true,
         skipped_reason: None,
@@ -269,12 +269,7 @@ mod tests {
             let r = (base + noise).clamp(0.0, 1.0) * 0.95;
             let g = (base + noise).clamp(0.0, 1.0) * 0.78;
             let b = (base + noise).clamp(0.0, 1.0) * 0.68;
-            Rgba([
-                to_u16(r),
-                to_u16(g),
-                to_u16(b),
-                65535,
-            ])
+            Rgba([to_u16(r), to_u16(g), to_u16(b), 65535])
         })
     }
 
@@ -377,7 +372,8 @@ mod tests {
         let mut image = gradient_skin(64, 64);
         let before = image.clone();
         let mask = skin_mask(64, 64, 0, 0, vec![0.0; 64 * 64]);
-        let report = neutral_gray_retouch(&mut image, &mask, 80.0, &CancelToken::default()).unwrap();
+        let report =
+            neutral_gray_retouch(&mut image, &mask, 80.0, &CancelToken::default()).unwrap();
         assert!(!report.executed);
         assert!(report.skipped_reason.is_some());
         assert_eq!(image.as_raw(), before.as_raw());

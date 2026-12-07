@@ -168,11 +168,8 @@ fn g16_real_portrait_face_slim_writes_comparisons() {
         };
         // 验收跑在预览分辨率，避免 24MP 拖垮测试。
         let preview = fit_within(&decoded.image, 1200);
-        let Some(detection) = detect_faces(
-            &preview,
-            decoded.image.width(),
-            decoded.image.height(),
-        ) else {
+        let Some(detection) = detect_faces(&preview, decoded.image.width(), decoded.image.height())
+        else {
             eprintln!("G16 无模型或检测失败：{}", path.display());
             continue;
         };
@@ -186,9 +183,7 @@ fn g16_real_portrait_face_slim_writes_comparisons() {
         let mut params = EditParams::default();
         let mut any = false;
         for face in &faces {
-            let Ok(contour) =
-                analyze_face_contour(face, preview.width(), preview.height())
-            else {
+            let Ok(contour) = analyze_face_contour(face, preview.width(), preview.height()) else {
                 continue;
             };
             if contour.notes.iter().any(|n| n.contains("侧脸")) {
@@ -227,7 +222,8 @@ fn g16_real_portrait_face_slim_writes_comparisons() {
 
         for r in &report.reshape {
             assert_eq!(
-                r.flipped_triangles, 0,
+                r.flipped_triangles,
+                0,
                 "真图瘦脸不得出现三角翻转：{}",
                 path.display()
             );

@@ -33,13 +33,25 @@ fn micro_breakdown() {
         eprintln!("跳过：缺少素材");
         return;
     };
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/models/yunet").join(MODEL_FILE);
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("resources/models/yunet")
+        .join(MODEL_FILE);
     let started = Instant::now();
     let engine = FaceEngine::default();
     let result: FaceDetectionResult = engine
-        .detect(&model, &image, image.width(), image.height(), &mut |_, _| {})
+        .detect(
+            &model,
+            &image,
+            image.width(),
+            image.height(),
+            &mut |_, _| {},
+        )
         .expect("detect");
-    println!("detect: {}ms faces={}", started.elapsed().as_millis(), result.faces.len());
+    println!(
+        "detect: {}ms faces={}",
+        started.elapsed().as_millis(),
+        result.faces.len()
+    );
     let faces: Vec<FaceFrame> = result
         .faces
         .iter()
@@ -51,11 +63,27 @@ fn micro_breakdown() {
     };
     let started = Instant::now();
     let mask = build_skin_mask(&image, face, &ManualMask::default()).expect("mask");
-    println!("skin_mask: {}ms {}x{}", started.elapsed().as_millis(), mask.width, mask.height);
+    println!(
+        "skin_mask: {}ms {}x{}",
+        started.elapsed().as_millis(),
+        mask.width,
+        mask.height
+    );
     let geometry = FaceGeometry::from_face(face, image.width(), image.height()).expect("geometry");
-    let beauty = lumi_retouch_lib::image_engine::params::BeautyParams { skin_smooth: 40.0, ..Default::default() };
+    let beauty = lumi_retouch_lib::image_engine::params::BeautyParams {
+        skin_smooth: 40.0,
+        ..Default::default()
+    };
     let started = Instant::now();
-    let out = skin_engine::run_skin_retouch(&mut image.clone(), &mask, &geometry, &beauty, 0.0, &CancelToken::default()).expect("engine");
+    let out = skin_engine::run_skin_retouch(
+        &mut image.clone(),
+        &mask,
+        &geometry,
+        &beauty,
+        0.0,
+        &CancelToken::default(),
+    )
+    .expect("engine");
     let stage = &out.stage_ms;
     println!(
         "skin_engine: {}ms grid_ran={} fused={} | extract={} protect={} split={} grid={} adaptive={} recovery={} quality={} fuse={}",
@@ -72,7 +100,17 @@ fn micro_breakdown() {
         stage.fuse
     );
     let started = Instant::now();
-    let params = EditParams { skin_smooth: 40.0, ..Default::default() };
-    let (_, _report) = pipeline::render_with_report(&image, &params, &faces, &CancelToken::default(), &mut |_, _| {}).expect("render");
+    let params = EditParams {
+        skin_smooth: 40.0,
+        ..Default::default()
+    };
+    let (_, _report) = pipeline::render_with_report(
+        &image,
+        &params,
+        &faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("render");
     println!("pipeline_beauty_only: {}ms", started.elapsed().as_millis());
 }

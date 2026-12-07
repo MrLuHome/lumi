@@ -166,8 +166,14 @@ fn all_features_params() -> EditParams {
 }
 
 fn render(image: &Image16, params: &EditParams, faces: &[FaceFrame]) -> (Image16, PipelineReport) {
-    pipeline::render_with_report(image, params, faces, &CancelToken::default(), &mut |_, _| {})
-        .expect("pipeline render")
+    pipeline::render_with_report(
+        image,
+        params,
+        faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("pipeline render")
 }
 
 fn mean_abs_delta(a: &Image16, b: &Image16) -> f64 {
@@ -191,7 +197,11 @@ fn all_features_run_together_and_reports_stay_honest() {
 
     // 1) 各阶段真实执行（不是空报告）。
     let sky = report.sky.as_ref().expect("天空阶段应执行");
-    assert!(sky.applied, "天空应真实替换，实际 warnings={:?}", sky.warnings);
+    assert!(
+        sky.applied,
+        "天空应真实替换，实际 warnings={:?}",
+        sky.warnings
+    );
     assert!(sky.sky_pixels > 0);
 
     assert_eq!(report.repair.len(), 1, "修复图层应有 1 条明细");
@@ -256,7 +266,10 @@ fn all_features_run_together_and_reports_stay_honest() {
         artifacts.blockiness_ratio
     );
     assert!(
-        !artifacts.warnings.iter().any(|warning| warning.contains("接缝")),
+        !artifacts
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("接缝")),
         "组合管线不应报告接缝：{:?}",
         artifacts.warnings
     );
@@ -332,5 +345,4 @@ fn combined_skips_carry_reasons() {
     );
     // 其余不依赖人脸的阶段仍应正常工作（缺的是人脸，不是功能故障）。
     assert!(report.sky.is_some());
-
 }

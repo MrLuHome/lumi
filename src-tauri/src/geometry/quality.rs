@@ -70,10 +70,7 @@ where
 
         if ok {
             if scale < 0.999 {
-                let note = format!(
-                    "参数超过安全范围，已将变形强度降至 {:.0}%",
-                    scale * 100.0
-                );
+                let note = format!("参数超过安全范围，已将变形强度降至 {:.0}%", scale * 100.0);
                 if !last.notes.contains(&note) {
                     last.notes.push(note);
                 }
@@ -110,8 +107,7 @@ where
         }
     }
     if !last.notes.iter().any(|n| n.contains("放弃")) {
-        last.notes
-            .push("几何检查未通过，已放弃本区域变形".into());
+        last.notes.push("几何检查未通过，已放弃本区域变形".into());
     }
     last
 }

@@ -4,9 +4,9 @@
 //! 处理低频做局部均匀，高频按纹理保护比例回注；禁止把五官边缘当皮肤纹理抹掉。
 
 use crate::ai_engine::retouch::filter::{box_mean, guided_filter, RgbPlanes};
+use crate::ai_engine::skin_segmentation::SkinMask;
 use crate::error::AppResult;
 use crate::image_engine::cancel::CancelToken;
-use crate::ai_engine::skin_segmentation::SkinMask;
 
 /// 频率分离结果（ROI 尺寸，0..1）。
 pub struct FrequencySplit {
@@ -194,11 +194,7 @@ pub fn recombine(
 ) -> ([Vec<f32>; 3], Vec<f32>) {
     let n = split.width as usize * split.height as usize;
     let keep = high_keep.clamp(0.0, 1.0);
-    let mut out: [Vec<f32>; 3] = [
-        vec![0f32; n],
-        vec![0f32; n],
-        vec![0f32; n],
-    ];
+    let mut out: [Vec<f32>; 3] = [vec![0f32; n], vec![0f32; n], vec![0f32; n]];
     let mut blend = vec![0f32; n];
     for i in 0..n {
         let m = mask_alpha.get(i).copied().unwrap_or(1.0).clamp(0.0, 1.0);
@@ -282,7 +278,10 @@ mod tests {
                 max_err = max_err.max((out[c][i] - src.planes[c][i]).abs());
             }
         }
-        assert!(max_err < 0.02, "recombine(keep=1) 应接近原图 max_err={max_err}");
+        assert!(
+            max_err < 0.02,
+            "recombine(keep=1) 应接近原图 max_err={max_err}"
+        );
         assert!(blend.iter().any(|b| *b > 0.5));
     }
 
@@ -315,7 +314,7 @@ mod tests {
         let (fw, fh) = (120u32, 120u32);
         let full = smooth_field(fw, fh);
         let radius = ((40_f32 * 0.04).round() as u32).clamp(6, 40); // roi_w=40 → radius6
-        // 全图参考：box_mean(full) 后按 k=0.55 混合。
+                                                                    // 全图参考：box_mean(full) 后按 k=0.55 混合。
         let means_full = box_mean(&full, fw, fh, radius);
         let k = 0.55f32;
         // ROI（内部，距边界 ≥ radius）
@@ -500,7 +499,10 @@ mod tests {
                     max_err = max_err.max((got - want).abs());
                 }
             }
-            assert!(max_err < 1e-4, "split Halo 应匹配全图滤波 c={c} err={max_err}");
+            assert!(
+                max_err < 1e-4,
+                "split Halo 应匹配全图滤波 c={c} err={max_err}"
+            );
         }
     }
 }

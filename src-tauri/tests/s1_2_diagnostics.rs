@@ -17,7 +17,6 @@ use serde_json::{json, Value};
 use lumi_retouch_lib::ai::face::FaceDetectionResult;
 use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::ai::FaceEngine;
-use lumi_retouch_lib::image_engine::analysis::{self, RetouchMode};
 use lumi_retouch_lib::ai_engine::face_frame::{FaceFrame, FaceGeometry};
 use lumi_retouch_lib::ai_engine::retouch::analyze::analyze_face;
 use lumi_retouch_lib::ai_engine::retouch::quality;
@@ -25,12 +24,11 @@ use lumi_retouch_lib::ai_engine::retouch::texture_protect;
 use lumi_retouch_lib::ai_engine::skin_segmentation::build_skin_mask;
 use lumi_retouch_lib::face_reshape::ai_slim::{plan_face_slim, SlimStyle};
 use lumi_retouch_lib::face_reshape::contour::analyze_face_contour;
+use lumi_retouch_lib::image_engine::analysis::{self, RetouchMode};
 use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
-use lumi_retouch_lib::image_engine::params::{
-    BeautyParams, EditParams, FaceReshape, ManualMask,
-};
+use lumi_retouch_lib::image_engine::params::{BeautyParams, EditParams, FaceReshape, ManualMask};
 use lumi_retouch_lib::image_engine::pipeline;
 
 fn repo_root() -> PathBuf {
@@ -215,15 +213,19 @@ fn phase_dump() {
             "多人照片素材未检测到 ≥2 张人脸（got {}）",
             frames.len()
         );
-        println!("[dump] 多人照片：{}（{} 张脸）", group.display(), frames.len());
+        println!(
+            "[dump] 多人照片：{}（{} 张脸）",
+            group.display(),
+            frames.len()
+        );
         photos.push(("group", group));
     }
 
     for (category, path) in &photos {
         let started = Instant::now();
         let stem = stem_of(path);
-        let decoded = decoder::decode(path)
-            .unwrap_or_else(|error| panic!("[dump] {stem} 解码失败：{error}"));
+        let decoded =
+            decoder::decode(path).unwrap_or_else(|error| panic!("[dump] {stem} 解码失败：{error}"));
         let full_w = decoded.image.width();
         let full_h = decoded.image.height();
         let preview = fit_within(&decoded.image, 1800);
@@ -256,7 +258,12 @@ fn phase_dump() {
         });
 
         // 整图光影/色调分析（与 ensureGlobalReport 相同的 analysis::analyze，standard）。
-        let report = analysis::analyze(&preview, &frames, &EditParams::default(), RetouchMode::Standard);
+        let report = analysis::analyze(
+            &preview,
+            &frames,
+            &EditParams::default(),
+            RetouchMode::Standard,
+        );
         let report: Value = serde_json::to_value(&report).expect("分析报告序列化");
 
         let input = analysis_json(path, category, &detection, &beauty, &report);
@@ -445,14 +452,7 @@ fn measure(
         }
     }
 
-    let q = quality::evaluate(
-        before_rgb,
-        after_rgb,
-        skin_full,
-        protect_full,
-        w,
-        h,
-    );
+    let q = quality::evaluate(before_rgb, after_rgb, skin_full, protect_full, w, h);
     json!({
         "changedRatio": changed as f32 / n as f32,
         "visibleChangedRatio": visible_changed as f32 / n as f32,
@@ -544,7 +544,11 @@ fn phase_render() {
 
         // 1) 输入与三档参数（TS 桥产物）
         let input_path = dir.join(format!("{stem}.input.json"));
-        assert!(input_path.is_file(), "缺少 {}（phase_dump 未产出）", input_path.display());
+        assert!(
+            input_path.is_file(),
+            "缺少 {}（phase_dump 未产出）",
+            input_path.display()
+        );
         let input: Value =
             serde_json::from_str(&std::fs::read_to_string(&input_path).expect("读 input"))
                 .expect("解析 input");
@@ -556,16 +560,15 @@ fn phase_render() {
                 "缺少 {}：TS 计划桥未运行或失败（三态：本阶段失败，不假绿）",
                 path.display()
             );
-            let params: EditParams = serde_json::from_str(
-                &std::fs::read_to_string(&path).expect("读 params"),
-            )
-            .unwrap_or_else(|error| panic!("[{stem}/{mode}] 参数反序列化失败：{error}"));
+            let params: EditParams =
+                serde_json::from_str(&std::fs::read_to_string(&path).expect("读 params"))
+                    .unwrap_or_else(|error| panic!("[{stem}/{mode}] 参数反序列化失败：{error}"));
             params_by_mode.push((mode.to_string(), params));
         }
 
         // 2) 真实检测（与 render_preview 相同：faces 来自检测结果）
-        let decoded = decoder::decode(&photo)
-            .unwrap_or_else(|error| panic!("[{stem}] 解码失败：{error}"));
+        let decoded =
+            decoder::decode(&photo).unwrap_or_else(|error| panic!("[{stem}] 解码失败：{error}"));
         let full_w = decoded.image.width();
         let full_h = decoded.image.height();
         let preview = fit_within(&decoded.image, 1800);
@@ -585,13 +588,23 @@ fn phase_render() {
         let mut protect_full = vec![1.0f32; (pw * ph) as usize];
         let mut coverage_pixels = 0u32;
         for frame in &frames {
-            let mask = build_skin_mask(&preview, frame, &ManualMask::default())
-                .expect("渲染阶段蒙版失败");
+            let mask =
+                build_skin_mask(&preview, frame, &ManualMask::default()).expect("渲染阶段蒙版失败");
             let geometry = FaceGeometry::from_face(frame, pw, ph).expect("几何失败");
-            let protect = texture_protect::build_texture_protection(&preview, &mask, &geometry, &cancel)
-                .expect("保护权重失败");
-            let skin_roi = compose_full(&mask.alpha, mask.x0, mask.y0, mask.width, mask.height, pw, ph);
-            let protect_roi = compose_full(&protect, mask.x0, mask.y0, mask.width, mask.height, pw, ph);
+            let protect =
+                texture_protect::build_texture_protection(&preview, &mask, &geometry, &cancel)
+                    .expect("保护权重失败");
+            let skin_roi = compose_full(
+                &mask.alpha,
+                mask.x0,
+                mask.y0,
+                mask.width,
+                mask.height,
+                pw,
+                ph,
+            );
+            let protect_roi =
+                compose_full(&protect, mask.x0, mask.y0, mask.width, mask.height, pw, ph);
             for i in 0..skin_full.len() {
                 skin_full[i] = skin_full[i].max(skin_roi[i]);
                 // 保护取最弱（允许变化权重取最小）
@@ -610,7 +623,14 @@ fn phase_render() {
         let mut skin_smooth_by_mode: Vec<(String, f32)> = Vec::new();
 
         for (mode, mut params) in params_by_mode {
-            let reshape_wrote = merge_reshape(&mut params, &frames, full_w, full_h, &mode, input["overall"].as_f64().unwrap_or(100.0) as f32);
+            let reshape_wrote = merge_reshape(
+                &mut params,
+                &frames,
+                full_w,
+                full_h,
+                &mode,
+                input["overall"].as_f64().unwrap_or(100.0) as f32,
+            );
             let skin_smooth = params
                 .faces
                 .iter()
@@ -619,14 +639,9 @@ fn phase_render() {
                 .fold(0.0f32, f32::max);
             skin_smooth_by_mode.push((mode.clone(), skin_smooth));
 
-            let (rendered, report) = pipeline::render_with_report(
-                &preview,
-                &params,
-                &frames,
-                &cancel,
-                &mut |_, _| {},
-            )
-            .unwrap_or_else(|error| panic!("[{stem}/{mode}] 渲染失败：{error}"));
+            let (rendered, report) =
+                pipeline::render_with_report(&preview, &params, &frames, &cancel, &mut |_, _| {})
+                    .unwrap_or_else(|error| panic!("[{stem}/{mode}] 渲染失败：{error}"));
             let after_rgb = image_to_rgb(&rendered);
             let pixels = measure(&before_rgb, &after_rgb, &skin_full, &protect_full, pw, ph);
             let chain = json!({
@@ -651,8 +666,14 @@ fn phase_render() {
                     &mut |_, _| {},
                 )
                 .expect("beauty-only 渲染");
-                natural_beauty_only =
-                    Some(measure(&before_rgb, &image_to_rgb(&bimg), &skin_full, &protect_full, pw, ph));
+                natural_beauty_only = Some(measure(
+                    &before_rgb,
+                    &image_to_rgb(&bimg),
+                    &skin_full,
+                    &protect_full,
+                    pw,
+                    ph,
+                ));
 
                 let mut tonal_only = params.clone();
                 zero_beauty(&mut tonal_only);
@@ -664,8 +685,14 @@ fn phase_render() {
                     &mut |_, _| {},
                 )
                 .expect("tonal-only 渲染");
-                natural_tonal_only =
-                    Some(measure(&before_rgb, &image_to_rgb(&timg), &skin_full, &protect_full, pw, ph));
+                natural_tonal_only = Some(measure(
+                    &before_rgb,
+                    &image_to_rgb(&timg),
+                    &skin_full,
+                    &protect_full,
+                    pw,
+                    ph,
+                ));
             }
 
             pixels_by_mode.push((mode.clone(), pixels));
@@ -696,7 +723,11 @@ fn phase_render() {
             "[{stem}] 没有逐脸美肤报告（run_skin_retouch 未到达）"
         );
         for face in faces_report {
-            assert_eq!(face["skinEngineRan"].as_bool(), Some(true), "[{stem}] run_skin_retouch 未执行");
+            assert_eq!(
+                face["skinEngineRan"].as_bool(),
+                Some(true),
+                "[{stem}] run_skin_retouch 未执行"
+            );
             assert_eq!(
                 face["bilateralGridRan"].as_bool(),
                 Some(true),
@@ -715,7 +746,9 @@ fn phase_render() {
 
         let beauty_only = natural_beauty_only.as_ref().expect("beauty-only 统计");
         let tonal_only = natural_tonal_only.as_ref().expect("tonal-only 统计");
-        let bo_keep = beauty_only["quality"]["skinKeepRatio"].as_f64().unwrap_or(1.0);
+        let bo_keep = beauty_only["quality"]["skinKeepRatio"]
+            .as_f64()
+            .unwrap_or(1.0);
         let bo_delta = beauty_only["quality"]["skinMeanAbsDelta"]
             .as_f64()
             .unwrap_or(0.0);
@@ -729,7 +762,9 @@ fn phase_render() {
             "[{stem}] beauty-only 的亮度漂移过大（疑似以提亮冒充美颜）：{bo_luma}"
         );
         // 对照：纯色调路径不应像美肤那样削掉皮肤高频（否则「变化」只是对比度）。
-        let tonal_keep = tonal_only["quality"]["skinKeepRatio"].as_f64().unwrap_or(1.0);
+        let tonal_keep = tonal_only["quality"]["skinKeepRatio"]
+            .as_f64()
+            .unwrap_or(1.0);
         assert!(
             bo_keep < tonal_keep - 0.01,
             "[{stem}] 皮肤纹理变化可由纯色调解释（美肤未贡献）：beauty_keep={bo_keep} tonal_keep={tonal_keep}"
@@ -765,7 +800,9 @@ fn phase_render() {
         );
 
         let nat_changed = natural_pixels["changedRatio"].as_f64().unwrap_or(0.0);
-        let nat_visible = natural_pixels["visibleChangedRatio"].as_f64().unwrap_or(0.0);
+        let nat_visible = natural_pixels["visibleChangedRatio"]
+            .as_f64()
+            .unwrap_or(0.0);
         let nat_mean = natural_pixels["meanAbsDelta"].as_f64().unwrap_or(0.0);
         assert!(
             nat_changed > 0.00005 && nat_visible > 0.0005 && nat_mean > 0.0002,
@@ -777,7 +814,9 @@ fn phase_render() {
         let _ = std::fs::remove_dir_all(&out);
         std::fs::create_dir_all(&out).expect("创建照片输出目录");
         let original = to_rgba(&preview);
-        original.save(out.join("original.png")).expect("save original");
+        original
+            .save(out.join("original.png"))
+            .expect("save original");
         let mut natural_img = None;
         for (mode, img) in &finals {
             let rgba = to_rgba(img);
@@ -809,7 +848,9 @@ fn phase_render() {
                 }
                 x += img.width() + gap;
             }
-            canvas.save(out.join("tier_compare.png")).expect("save tiers");
+            canvas
+                .save(out.join("tier_compare.png"))
+                .expect("save tiers");
         }
 
         // 区域放大（原图 | 自然档），100% / 200%
@@ -859,7 +900,8 @@ fn phase_render() {
                         .trim_end_matches(".json")
                         .to_string();
                     let params: EditParams =
-                        serde_json::from_str(&std::fs::read_to_string(&p).expect("读")).expect("解析");
+                        serde_json::from_str(&std::fs::read_to_string(&p).expect("读"))
+                            .expect("解析");
                     json!({ "mode": mode, "beauty": beauty_written(&params) })
                 })
                 .collect();

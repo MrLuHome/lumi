@@ -325,7 +325,10 @@ fn read_existing_identity(path: &Path) -> Option<(String, u64)> {
         .and_then(|entry| entry.as_str())
         .unwrap_or("")
         .to_string();
-    let revision = value.get("revision").and_then(|entry| entry.as_u64()).unwrap_or(0);
+    let revision = value
+        .get("revision")
+        .and_then(|entry| entry.as_u64())
+        .unwrap_or(0);
     Some((uuid, revision))
 }
 

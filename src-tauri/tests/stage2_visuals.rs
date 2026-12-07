@@ -65,7 +65,11 @@ fn save_strip(orig: &Image16, effect: &Image16, center: (f32, f32), radius: f32,
     for y in 0..crop_h {
         for x in 0..crop_w {
             strip.put_pixel(x, y, *orig.get_pixel(x0 as u32 + x, y0 as u32 + y));
-            strip.put_pixel(crop_w + x, y, *effect.get_pixel(x0 as u32 + x, y0 as u32 + y));
+            strip.put_pixel(
+                crop_w + x,
+                y,
+                *effect.get_pixel(x0 as u32 + x, y0 as u32 + y),
+            );
         }
     }
     image::DynamicImage::ImageRgba16(strip)

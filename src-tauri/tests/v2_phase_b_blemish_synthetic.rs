@@ -33,7 +33,6 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-
 /// 1600px 预览素材缓存（tests/fixtures/v2_preview/，由 `v2_preview_cache` 测试生成）。
 ///
 /// 直接解码 beauty-validation 的 7728×5152 原图单张要 ~9 秒，并且会把 16GB 机器的
@@ -41,7 +40,11 @@ fn repo_root() -> PathBuf {
 fn preview_path(rel: &str) -> PathBuf {
     let cached = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/v2_preview")
-        .join(rel.replace('/', "_").replace(".JPG", ".jpg").replace(".jpeg", ".jpg"));
+        .join(
+            rel.replace('/', "_")
+                .replace(".JPG", ".jpg")
+                .replace(".jpeg", ".jpg"),
+        );
     if cached.exists() {
         return cached;
     }
@@ -115,14 +118,19 @@ fn place_blots(image: &Image16, mask: &SkinMask, count: usize) -> Vec<Blot> {
     for y in 0..h {
         for x in 0..w {
             let v = luma_plane[y * w + x] as f64;
-            sums[(y + 1) * (w + 1) + (x + 1)] = v + sums[y * (w + 1) + (x + 1)] + sums[(y + 1) * (w + 1) + x] - sums[y * (w + 1) + x];
-            squares[(y + 1) * (w + 1) + (x + 1)] = v * v + squares[y * (w + 1) + (x + 1)] + squares[(y + 1) * (w + 1) + x] - squares[y * (w + 1) + x];
+            sums[(y + 1) * (w + 1) + (x + 1)] =
+                v + sums[y * (w + 1) + (x + 1)] + sums[(y + 1) * (w + 1) + x]
+                    - sums[y * (w + 1) + x];
+            squares[(y + 1) * (w + 1) + (x + 1)] =
+                v * v + squares[y * (w + 1) + (x + 1)] + squares[(y + 1) * (w + 1) + x]
+                    - squares[y * (w + 1) + x];
         }
     }
     let window = 5usize;
     let area = ((2 * window + 1) * (2 * window + 1)) as f64;
     let rect = |table: &Vec<f64>, x0: usize, y0: usize, x1: usize, y1: usize| -> f64 {
-        table[y1 * (w + 1) + x1] - table[y0 * (w + 1) + x1] - table[y1 * (w + 1) + x0] + table[y0 * (w + 1) + x0]
+        table[y1 * (w + 1) + x1] - table[y0 * (w + 1) + x1] - table[y1 * (w + 1) + x0]
+            + table[y0 * (w + 1) + x0]
     };
     let alpha_eroded = box_mean(&mask.alpha, mask.width, mask.height, 2);
     let base_big = box_mean(&luma_plane, mask.width, mask.height, 12);
@@ -139,8 +147,20 @@ fn place_blots(image: &Image16, mask: &SkinMask, count: usize) -> Vec<Blot> {
                 continue;
             }
             after_alpha += 1;
-            let s = rect(&sums, x - window, y - window, x + window + 1, y + window + 1);
-            let q = rect(&squares, x - window, y - window, x + window + 1, y + window + 1);
+            let s = rect(
+                &sums,
+                x - window,
+                y - window,
+                x + window + 1,
+                y + window + 1,
+            );
+            let q = rect(
+                &squares,
+                x - window,
+                y - window,
+                x + window + 1,
+                y + window + 1,
+            );
             let mean = s / area;
             let variance = (q / area - mean * mean).max(0.0);
             // 11×11 窗口标准差 < 0.018：无睫毛/唇纹/高光边缘这类五官纹理。
@@ -236,9 +256,9 @@ fn inject(image: &Image16, blots: &[Blot]) -> (Image16, Vec<Vec<u32>>) {
                 pixel.0[2] = (pixel.0[2] as f32 * green_blue_factor)
                     .clamp(0.0, CHANNEL_MAX)
                     .round() as u16;
-                pixels.push((y * image.width() + x) as u32);
+                pixels.push(y * image.width() + x);
                 if dist <= blot.radius * 0.7 {
-                    pixels.push((y * image.width() + x) as u32);
+                    pixels.push(y * image.width() + x);
                 }
             }
         }
@@ -298,7 +318,8 @@ fn collateral(
                 for dx in -3i32..=3 {
                     let nx = x as i32 + dx;
                     let ny = y as i32 + dy;
-                    if nx < 0 || ny < 0 || nx >= image.width() as i32 || ny >= image.height() as i32 {
+                    if nx < 0 || ny < 0 || nx >= image.width() as i32 || ny >= image.height() as i32
+                    {
                         continue;
                     }
                     marked[(ny as u32 * image.width() + nx as u32) as usize] = true;
@@ -328,7 +349,14 @@ fn collateral(
             count += 1;
         }
     }
-    (if count > 0 { (sum / count as f64) as f32 } else { 0.0 }, count)
+    (
+        if count > 0 {
+            (sum / count as f64) as f32
+        } else {
+            0.0
+        },
+        count,
+    )
 }
 
 /// 真值区域相对「无瑕疵原图」的平均亮度距离。
@@ -343,7 +371,14 @@ fn truth_distance(clean: &Image16, image: &Image16, truth: &[Vec<u32>]) -> (f32,
             count += 1;
         }
     }
-    (if count > 0 { (sum / count as f64) as f32 } else { 0.0 }, count)
+    (
+        if count > 0 {
+            (sum / count as f64) as f32
+        } else {
+            0.0
+        },
+        count,
+    )
 }
 
 #[test]
@@ -486,35 +521,79 @@ fn debug_blot_repair() {
             }
         }
     }
-    println!("\n变化像素 {} 个，包围盒 ({minx},{miny})-({maxx},{maxy})", changed);
+    println!(
+        "\n变化像素 {} 个，包围盒 ({minx},{miny})-({maxx},{maxy})",
+        changed
+    );
     // 变化像素到最近痘印中心的距离分布
     let mut near = [0usize; 6];
     let mut samples: Vec<(u32, u32)> = Vec::new();
     for y in 0..clean.height() {
         for x in 0..clean.width() {
             if (luma(dirty.get_pixel(x, y).0) - luma(fixed.get_pixel(x, y).0)).abs() > 1.0 / 255.0 {
-                if samples.len() < 12 { samples.push((x, y)); }
+                if samples.len() < 12 {
+                    samples.push((x, y));
+                }
                 let mut best = f32::MAX;
                 for blot in &blots {
-                    best = best.min(((x as f32 - blot.cx).powi(2) + (y as f32 - blot.cy).powi(2)).sqrt());
+                    best = best
+                        .min(((x as f32 - blot.cx).powi(2) + (y as f32 - blot.cy).powi(2)).sqrt());
                 }
-                let slot = if best < 3.0 { 0 } else if best < 6.0 { 1 } else if best < 10.0 { 2 } else if best < 20.0 { 3 } else if best < 40.0 { 4 } else { 5 };
+                let slot = if best < 3.0 {
+                    0
+                } else if best < 6.0 {
+                    1
+                } else if best < 10.0 {
+                    2
+                } else if best < 20.0 {
+                    3
+                } else if best < 40.0 {
+                    4
+                } else {
+                    5
+                };
                 near[slot] += 1;
             }
         }
     }
-    println!("到最近痘印中心距离: <3px={} <6={} <10={} <20={} <40={} >=40={}", near[0], near[1], near[2], near[3], near[4], near[5]);
+    println!(
+        "到最近痘印中心距离: <3px={} <6={} <10={} <20={} <40={} >=40={}",
+        near[0], near[1], near[2], near[3], near[4], near[5]
+    );
     println!("变化样本: {:?}", samples);
-    println!("mask ROI origin=({},{}) size={}x{} image={}x{}", mask.x0, mask.y0, mask.width, mask.height, clean.width(), clean.height());
+    println!(
+        "mask ROI origin=({},{}) size={}x{} image={}x{}",
+        mask.x0,
+        mask.y0,
+        mask.width,
+        mask.height,
+        clean.width(),
+        clean.height()
+    );
 
     println!("\n=== 统计 ===");
-    println!("ROI {}x{} skin={} base_r={} sigma={:.5}", mask.width, mask.height, stats.skin_pixels, stats.base_radius, stats.noise_sigma);
-    println!("cand={} ({:.2}%) conn={} 小={} 大={} 形={} 对比={} pass={}({}px) sel={} rep_px={}",
-        stats.candidate_pixels, stats.candidate_ratio * 100.0, stats.raw_components,
-        stats.dropped_too_small, stats.dropped_too_large, stats.dropped_shape,
-        stats.dropped_contrast, stats.passed_components, stats.passed_pixels,
-        stats.selected, stats.repaired_pixels);
-    println!("report detected={} repaired={}", report.detected, report.repaired);
+    println!(
+        "ROI {}x{} skin={} base_r={} sigma={:.5}",
+        mask.width, mask.height, stats.skin_pixels, stats.base_radius, stats.noise_sigma
+    );
+    println!(
+        "cand={} ({:.2}%) conn={} 小={} 大={} 形={} 对比={} pass={}({}px) sel={} rep_px={}",
+        stats.candidate_pixels,
+        stats.candidate_ratio * 100.0,
+        stats.raw_components,
+        stats.dropped_too_small,
+        stats.dropped_too_large,
+        stats.dropped_shape,
+        stats.dropped_contrast,
+        stats.passed_components,
+        stats.passed_pixels,
+        stats.selected,
+        stats.repaired_pixels
+    );
+    println!(
+        "report detected={} repaired={}",
+        report.detected, report.repaired
+    );
 
     println!("\n=== 中心点残差 vs 门限 ===");
     for (i, blot) in blots.iter().enumerate() {
@@ -526,7 +605,9 @@ fn debug_blot_repair() {
             for dx in -10..=10i32 {
                 let px = cx + dx;
                 let py = cy + dy;
-                if px < 0 || py < 0 || px as u32 >= dirty.width() || py as u32 >= dirty.height() { continue; }
+                if px < 0 || py < 0 || px as u32 >= dirty.width() || py as u32 >= dirty.height() {
+                    continue;
+                }
                 sum += luma(dirty.get_pixel(px as u32, py as u32).0);
                 n += 1.0;
             }
@@ -558,7 +639,14 @@ fn debug_blot_repair() {
             box_.3 - box_.1 + 1
         );
     }
-    println!("修复的组件: {:?}", stats.repaired_boxes.iter().map(|b| (mask.x0 + b.0, mask.y0 + b.1)).collect::<Vec<_>>());
+    println!(
+        "修复的组件: {:?}",
+        stats
+            .repaired_boxes
+            .iter()
+            .map(|b| (mask.x0 + b.0, mask.y0 + b.1))
+            .collect::<Vec<_>>()
+    );
 
     println!("\n=== 逐颗 ===");
     for (i, blot) in blots.iter().enumerate() {
@@ -576,7 +664,13 @@ fn debug_blot_repair() {
         let n = pixels.len() as f64;
         println!(
             "#{i:2} r={:.1} darken={:.2} 中心=({:.0},{:.0}) | 干净 {:.4} 脏 {:.4} 修复后 {:.4}",
-            blot.radius, blot.darken, blot.cx, blot.cy, c / n, d / n, f / n
+            blot.radius,
+            blot.darken,
+            blot.cx,
+            blot.cy,
+            c / n,
+            d / n,
+            f / n
         );
     }
 }
@@ -607,11 +701,7 @@ fn debug_dump_maps() {
         }
     }
     // 蒙版腐蚀：与 blemish.rs 的 skin_confidence 保持一致。
-    let alpha_plane: Vec<f32> = mask
-        .alpha
-        .iter()
-        .map(|a| a.clamp(0.0, 1.0))
-        .collect();
+    let alpha_plane: Vec<f32> = mask.alpha.iter().map(|a| a.clamp(0.0, 1.0)).collect();
     let skin_confidence = box_mean(&alpha_plane, mask.width, mask.height, 3);
     let r_large = ((mask.width as f32 * 0.075).round() as u32).clamp(10, 48);
     let base = box_mean(&luma_plane, mask.width, mask.height, r_large);
@@ -624,8 +714,7 @@ fn debug_dump_maps() {
             let index = y * w + x;
             let alpha = mask.alpha[index];
             let base_v = base[index];
-            let luma_scale =
-                (0.45 + 0.55 * (base_v / 0.55).clamp(0.40, 1.30)).clamp(0.60, 1.25);
+            let luma_scale = (0.45 + 0.55 * (base_v / 0.55).clamp(0.40, 1.30)).clamp(0.60, 1.25);
             let local_thresh = threshold * luma_scale;
             let local_dark_cut = -0.22 * (base_v / 0.55).clamp(0.45, 1.25);
             let residual = luma_plane[index] - base_v;
@@ -640,7 +729,12 @@ fn debug_dump_maps() {
             let px = if is_candidate {
                 Rgba([255, 0, 0, 255])
             } else if alpha > 0.35 {
-                Rgba([luma_plane[index].clamp(0.0, 1.0).mul_add(160.0, 40.0) as u8, 160, skin, 255])
+                Rgba([
+                    luma_plane[index].clamp(0.0, 1.0).mul_add(160.0, 40.0) as u8,
+                    160,
+                    skin,
+                    255,
+                ])
             } else {
                 Rgba([0, 0, 0, 255])
             };

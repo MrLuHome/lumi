@@ -176,7 +176,8 @@ pub fn build_auto_subject_mask(image: &Image16) -> SubjectMask {
     if width == 0 || height == 0 {
         return SubjectMask::empty(width, height);
     }
-    let Ok(parsing) = crate::ai_engine::perception::full_parsing::parse_full_image_cached(image) else {
+    let Ok(parsing) = crate::ai_engine::perception::full_parsing::parse_full_image_cached(image)
+    else {
         return SubjectMask::empty(width, height);
     };
     let person = parsing.resampled_to(width, height).person();

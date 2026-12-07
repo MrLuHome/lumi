@@ -122,7 +122,7 @@ pub fn inpaint(
     };
     // 工作 ROI 必须在选区外留出上下文环：补丁源采样、边界评分、羽化都以
     // 未选中像素为基准。只用 mask.bounds 会把上下文全部裁掉。
-    let span = (mx1 - mx0).max(my1 - my0).max(8) as i32;
+    let span = (mx1 - mx0).max(my1 - my0).max(8);
     // 补丁搜索的候选源距离是「组件 bbox 的 1.0/1.5/2.0 倍」，ROI 必须覆盖
     // 至少 2 倍 bbox 才能取到候选；旧实现的 clamp 上界 96px 会让稍大的
     // 选区永远找不到源（Patch 静默退化为扩散）。上界 512 兼顾内存。
@@ -142,7 +142,9 @@ pub fn inpaint(
     let mut alpha = vec![0.0f32; roi_w * roi_h];
     for y in 0..roi_h {
         for x in 0..roi_w {
-            let pixel = image.get_pixel((rx0 + x as i32) as u32, (ry0 + y as i32) as u32).0;
+            let pixel = image
+                .get_pixel((rx0 + x as i32) as u32, (ry0 + y as i32) as u32)
+                .0;
             let index = y * roi_w + x;
             rgb[index] = [
                 pixel[0] as f32 / 65535.0,
@@ -181,7 +183,13 @@ pub fn inpaint(
                 continue;
             }
             match patch_fill_component(
-                &mut rgb, &original, &alpha, roi_w, roi_h, (cx0, cy0, cx1, cy1), cancel,
+                &mut rgb,
+                &original,
+                &alpha,
+                roi_w,
+                roi_h,
+                (cx0, cy0, cx1, cy1),
+                cancel,
             )? {
                 true => any_patch = true,
                 false => {
@@ -211,7 +219,14 @@ pub fn inpaint(
 
     // 边界羽化：对羽化带内的写入做一次轻微平滑，避免硬边。
     if request.feather_px > 0 {
-        feather_blend(&mut rgb, &original, &alpha, roi_w, roi_h, request.feather_px);
+        feather_blend(
+            &mut rgb,
+            &original,
+            &alpha,
+            roi_w,
+            roi_h,
+            request.feather_px,
+        );
     }
 
     // 写回：只写 alpha > 0 的像素，强度按 strength 线性混合。
@@ -258,10 +273,14 @@ pub fn inpaint(
         quality.warnings.push("选区外像素被修改（保护约束失败）");
     }
     if quality.boundary_gradient > 0.08 {
-        quality.warnings.push("修复边界可能有接缝，建议扩大选区或降低强度");
+        quality
+            .warnings
+            .push("修复边界可能有接缝，建议扩大选区或降低强度");
     }
     if quality.residual_score > 0.35 {
-        quality.warnings.push("修复幅度较大，结果可能与周围环境不协调");
+        quality
+            .warnings
+            .push("修复幅度较大，结果可能与周围环境不协调");
     }
     Ok(quality)
 }
@@ -583,9 +602,7 @@ fn feather_blend(
                 blended[c] = accum[c] / count.max(1.0);
             }
             // 羽化本身不改动「完全未选区」，只平滑混合带。
-            for c in 0..3 {
-                rgb[index][c] = blended[c];
-            }
+            rgb[index].copy_from_slice(&blended);
             // 保持与原图的连续性（alpha 很小时以原图为主）。
             let t = alpha[index].clamp(0.0, 1.0);
             for c in 0..3 {
@@ -596,11 +613,7 @@ fn feather_blend(
 }
 
 /// 选区边界两侧的平均亮度跳变（0..1）。
-fn boundary_gradient(
-    image: &Image16,
-    mask: &MaskBuffer,
-    roi: (i32, i32, i32, i32),
-) -> f32 {
+fn boundary_gradient(image: &Image16, mask: &MaskBuffer, roi: (i32, i32, i32, i32)) -> f32 {
     let (rx0, ry0, rx1, ry1) = roi;
     let mut sum = 0.0f64;
     let mut count = 0.0f64;
@@ -650,7 +663,9 @@ mod tests {
 
     #[test]
     fn degrade_messages_are_honest() {
-        assert!(InpaintDegrade::ModelUnavailable.message().contains("传统补丁"));
+        assert!(InpaintDegrade::ModelUnavailable
+            .message()
+            .contains("传统补丁"));
         assert!(InpaintDegrade::NoValidSource.message().contains("扩散填充"));
     }
 }

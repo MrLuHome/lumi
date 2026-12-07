@@ -216,8 +216,7 @@ fn accept_photo(path: &Path) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("创建输出目录");
 
-    let decoded = decoder::decode(path)
-        .unwrap_or_else(|e| panic!("[FAIL] {stem} 解码失败：{e}"));
+    let decoded = decoder::decode(path).unwrap_or_else(|e| panic!("[FAIL] {stem} 解码失败：{e}"));
     let preview = fit_within(&decoded.image, 1200);
     let det = detect(&preview, preview.width(), preview.height())
         .unwrap_or_else(|| panic!("[FAIL] {stem} 人脸检测执行失败"));
@@ -286,11 +285,25 @@ fn accept_photo(path: &Path) {
         .save(dir.join("protect_mask.png"))
         .expect("save protect mask");
 
-    let freq_canvas = fuse_to_canvas(&preview, (mask.x0, mask.y0), &rgb_after_freq, &process_w, mw, mh);
+    let freq_canvas = fuse_to_canvas(
+        &preview,
+        (mask.x0, mask.y0),
+        &rgb_after_freq,
+        &process_w,
+        mw,
+        mh,
+    );
     to_rgba(&freq_canvas)
         .save(dir.join("frequency_output.png"))
         .expect("save freq");
-    let grid_canvas = fuse_to_canvas(&preview, (mask.x0, mask.y0), &rgb_after_grid, &process_w, mw, mh);
+    let grid_canvas = fuse_to_canvas(
+        &preview,
+        (mask.x0, mask.y0),
+        &rgb_after_grid,
+        &process_w,
+        mw,
+        mh,
+    );
     to_rgba(&grid_canvas)
         .save(dir.join("bilateral_grid_output.png"))
         .expect("save grid");
@@ -355,10 +368,7 @@ fn accept_photo(path: &Path) {
         for x in 0..preview.width() {
             let lx = x as i32 - mask.x0;
             let ly = y as i32 - mask.y0;
-            let inside = lx >= 0
-                && ly >= 0
-                && lx < mask.width as i32
-                && ly < mask.height as i32;
+            let inside = lx >= 0 && ly >= 0 && lx < mask.width as i32 && ly < mask.height as i32;
             if !inside {
                 assert_eq!(
                     preview.get_pixel(x, y),
@@ -406,7 +416,9 @@ fn s1_1_real_photo_reacceptance() {
         "缺少照片导致未执行：beauty-validation/ 下未找到 JPG（01-acne/02-rough-tone 等）"
     );
     // 必须包含痘痘组（真实皮肤纹理/痘痘）与肤色不均组。
-    let has_acne = photos.iter().any(|p| p.to_string_lossy().contains("01-acne"));
+    let has_acne = photos
+        .iter()
+        .any(|p| p.to_string_lossy().contains("01-acne"));
     let has_rough = photos
         .iter()
         .any(|p| p.to_string_lossy().contains("02-rough-tone"));

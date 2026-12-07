@@ -88,7 +88,9 @@ fn status_from_specs(
                 health.push(ModelFailure::Missing {
                     model_id: spec.id.to_string(),
                     searched: locate::describe(&locate::candidates(
-                        &base_dirs, spec.dir, spec.file_name,
+                        &base_dirs,
+                        spec.dir,
+                        spec.file_name,
                     )),
                 });
                 health

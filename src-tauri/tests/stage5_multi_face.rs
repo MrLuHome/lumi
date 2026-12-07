@@ -15,9 +15,7 @@ use lumi_retouch_lib::face_reshape::contour::analyze_face_contour;
 use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
-use lumi_retouch_lib::image_engine::params::{
-    BeautyParams, EditParams, FaceBeauty, FaceReshape,
-};
+use lumi_retouch_lib::image_engine::params::{BeautyParams, EditParams, FaceBeauty, FaceReshape};
 use lumi_retouch_lib::image_engine::pipeline;
 
 fn load(relative: &str) -> Option<Image16> {
@@ -61,9 +59,19 @@ fn base_params() -> EditParams {
     EditParams::default()
 }
 
-fn render(image: &Image16, params: &EditParams, faces: &[FaceFrame]) -> (Image16, pipeline::PipelineReport) {
-    pipeline::render_with_report(image, params, faces, &CancelToken::default(), &mut |_, _| {})
-        .expect("渲染")
+fn render(
+    image: &Image16,
+    params: &EditParams,
+    faces: &[FaceFrame],
+) -> (Image16, pipeline::PipelineReport) {
+    pipeline::render_with_report(
+        image,
+        params,
+        faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("渲染")
 }
 
 #[test]
@@ -110,8 +118,16 @@ fn one_click_like_plan_applies_to_every_detected_face() {
         report.faces.len(),
         report.reshape.len()
     );
-    assert_eq!(report.faces.len(), planned_faces, "每张脸的参数都应出现在报告里");
-    assert_eq!(report.reshape.len(), planned_reshape, "瘦脸报告数量应与参数一致");
+    assert_eq!(
+        report.faces.len(),
+        planned_faces,
+        "每张脸的参数都应出现在报告里"
+    );
+    assert_eq!(
+        report.reshape.len(),
+        planned_reshape,
+        "瘦脸报告数量应与参数一致"
+    );
 
     // 至少一半的脸真的处理了像素（远处小脸/侧脸允许如实跳过，不做「全脸必须全成功」的假断言）。
     let processed = report
@@ -128,7 +144,11 @@ fn one_click_like_plan_applies_to_every_detected_face() {
     let mut single = base_params();
     single.faces.push(params.faces[0].clone());
     let (_, single_report) = render(&image, &single, &faces);
-    assert_eq!(single_report.faces.len(), 1, "只有一张脸参数时不应处理其它脸");
+    assert_eq!(
+        single_report.faces.len(),
+        1,
+        "只有一张脸参数时不应处理其它脸"
+    );
 
     assert!(!after.as_raw().is_empty());
 }

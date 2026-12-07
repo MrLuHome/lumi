@@ -97,10 +97,13 @@ impl FaceEngine {
         let (available, error) = match model_path {
             Some(path) => {
                 let health = verify::check_shallow(&YUNET, path);
-                let error = health.blocking.as_ref().map(|failure| match failure.detail() {
-                    Some(detail) => format!("{}：{detail}", failure.message()),
-                    None => failure.message(),
-                });
+                let error = health
+                    .blocking
+                    .as_ref()
+                    .map(|failure| match failure.detail() {
+                        Some(detail) => format!("{}：{detail}", failure.message()),
+                        None => failure.message(),
+                    });
                 (health.blocking.is_none(), error)
             }
             None => (false, Some("未能解析到模型资源目录".to_string())),
@@ -282,12 +285,8 @@ impl FaceEngine {
 
         progress("推理", 0.45);
         let inference_started = Instant::now();
-        let outputs = CpuTractBackend::new().run(
-            &plan,
-            &tensor,
-            &RunOptions::cpu_default(),
-            cancel,
-        )?;
+        let outputs =
+            CpuTractBackend::new().run(&plan, &tensor, &RunOptions::cpu_default(), cancel)?;
         let inference_ms = inference_started.elapsed().as_millis() as u64;
         progress("后处理", 0.88);
 
@@ -408,8 +407,8 @@ mod tests {
     #[test]
     fn detect_and_detect_with_cancel_are_equivalent_on_a_real_portrait() {
         let engine = FaceEngine::default();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/images/portrait.jpg");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/images/portrait.jpg");
         let decoded = crate::image_engine::decoder::decode(&fixture).expect("fixture 缺失");
         let preview = crate::image_engine::buffer::fit_within(&decoded.image, 1800);
         let width = decoded.image.width();
@@ -443,7 +442,12 @@ mod tests {
         for (left, right) in legacy.faces.iter().zip(explicit.faces.iter()) {
             assert_eq!(left.id, right.id);
             assert_eq!(left.uuid, right.uuid);
-            assert!(close(left.score, right.score), "score {} != {}", left.score, right.score);
+            assert!(
+                close(left.score, right.score),
+                "score {} != {}",
+                left.score,
+                right.score
+            );
             assert!(close(left.x, right.x), "x {} != {}", left.x, right.x);
             assert!(close(left.y, right.y), "y {} != {}", left.y, right.y);
             assert!(close(left.width, right.width));
@@ -466,14 +470,8 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code(), "E_CANCELLED");
         // 旧签名路径同样不 panic，只是降级为 AppError。
-        let legacy = engine.detect_with_cancel(
-            &model_path(),
-            &preview,
-            64,
-            64,
-            &mut |_, _| {},
-            &cancel,
-        );
+        let legacy =
+            engine.detect_with_cancel(&model_path(), &preview, 64, 64, &mut |_, _| {}, &cancel);
         assert!(legacy.is_err());
     }
 }

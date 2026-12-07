@@ -5,10 +5,10 @@ use crate::ai_engine::body::{self, BodyReport, SubjectMasks};
 use crate::ai_engine::face_frame::{FaceFrame, FaceGeometry};
 use crate::ai_engine::repair::{apply_repair_layers, RepairLayerReport};
 use crate::ai_engine::retouch::relight::{self, RelightReport, RelightSettings};
-use crate::ai_engine::sky::{self as sky_stage, SkyReport};
 use crate::ai_engine::retouch::{apply_face_retouch, FaceRetouchReport};
 use crate::ai_engine::segmentation;
 use crate::ai_engine::skin_segmentation::{apply_ownership, build_skin_mask, SkinMask};
+use crate::ai_engine::sky::{self as sky_stage, SkyReport};
 use crate::error::AppResult;
 use crate::face_reshape::{self, FaceReshapeReport};
 use crate::image_engine::buffer::Image16;
@@ -306,8 +306,7 @@ pub fn render_with_report(
             let beauty_reports = apply_beauty(&mut output, &params, faces, cancel, &mut progress)?;
             if beauty_reports.is_empty() {
                 report.warnings.push(
-                    "美肤未执行：没有人脸携带生效参数（检查参数条目是否启用）或蒙版构建失败"
-                        .into(),
+                    "美肤未执行：没有人脸携带生效参数（检查参数条目是否启用）或蒙版构建失败".into(),
                 );
             } else {
                 for (idx, face_report) in beauty_reports.iter().enumerate() {
@@ -385,12 +384,7 @@ pub fn render_with_report(
         } else {
             None
         };
-        let sky_report = sky_stage::apply_sky(
-            &mut output,
-            &params.sky,
-            custom.as_deref(),
-            cancel,
-        )?;
+        let sky_report = sky_stage::apply_sky(&mut output, &params.sky, custom.as_deref(), cancel)?;
         for warning in &sky_report.warnings {
             report.warnings.push(warning.clone());
         }
@@ -564,9 +558,7 @@ pub fn render_with_report(
             }
             report.artifacts = Some(scan);
         }
-        Err(error) => report
-            .warnings
-            .push(format!("伪影扫描未执行：{error}")),
+        Err(error) => report.warnings.push(format!("伪影扫描未执行：{error}")),
     }
 
     progress.report(0.96, "编码");
@@ -972,10 +964,7 @@ mod tests {
             "暗角",
             "编码",
         ] {
-            assert!(
-                stages.iter().any(|stage| *stage == want),
-                "缺少阶段 {want}: {stages:?}"
-            );
+            assert!(stages.contains(&want), "缺少阶段 {want}: {stages:?}");
         }
         // 美肤被跳过时仍应产出"未评估"的统一 QC 报告，而不是 None/假分数。
         let qc = report.qc.expect("美肤阶段应产出 QC 报告");

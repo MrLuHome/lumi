@@ -3,8 +3,8 @@
 
 pub mod adaptive;
 pub mod analyze;
-pub mod blemish;
 pub mod bilateral_grid;
+pub mod blemish;
 pub mod eyes;
 pub mod filter;
 pub mod frequency;
@@ -182,14 +182,8 @@ pub fn apply_face_retouch(
     let mask = lip_filtered.as_ref().unwrap_or(mask);
 
     // S1 核心：双边网格 + 频率分离 + 纹理保护 + 融合
-    let out = skin_engine::run_skin_retouch(
-        image,
-        mask,
-        geometry,
-        beauty,
-        legacy_strength,
-        cancel,
-    )?;
+    let out =
+        skin_engine::run_skin_retouch(image, mask, geometry, beauty, legacy_strength, cancel)?;
     report.skin_engine_ran = true;
     report.bilateral_grid_ran = out.grid_ran;
     report.fused_pixels = out.fused_pixels;

@@ -104,8 +104,9 @@ pub fn run_skin_retouch(
     let eps = 0.004 + 0.02 * (1.0 - beauty.texture.clamp(0.0, 100.0) / 100.0);
     let tone_even = (beauty.tone_even.clamp(0.0, 100.0) / 100.0) * 0.7;
     let t = std::time::Instant::now();
-    let (low, high) =
-        split_planes(image, mask, &rgb, radius, eps, tone_even, &process_w, cancel)?;
+    let (low, high) = split_planes(
+        image, mask, &rgb, radius, eps, tone_even, &process_w, cancel,
+    )?;
     stage_ms.split = t.elapsed().as_millis();
     // 高频回注比例：按「目标纹理保留率」直接标定，而不是随手常数。
     // 目标（lap 能量口径，1600px 预览实测）：自然档 ≈0.70、精修 ≈0.62、
@@ -146,7 +147,9 @@ pub fn run_skin_retouch(
     //      粗糙皮肤 factor→1（全量磨皮），已光滑皮肤 factor→floor（基本不动），
     //      颈部/下颌线再降权；不改变滤波核，因此不引入新的伪影源。
     let luma_plane: Vec<f32> = (0..n)
-        .map(|i| 0.299 * orig_rgb[i * 3] + 0.587 * orig_rgb[i * 3 + 1] + 0.114 * orig_rgb[i * 3 + 2])
+        .map(|i| {
+            0.299 * orig_rgb[i * 3] + 0.587 * orig_rgb[i * 3 + 1] + 0.114 * orig_rgb[i * 3 + 2]
+        })
         .collect();
     let t = std::time::Instant::now();
     let adapt = adaptive::build_adaptive_attenuation(
@@ -410,8 +413,15 @@ mod tests {
             tone_even: 20.0,
             ..BeautyParams::default()
         };
-        let out = run_skin_retouch(&mut img, &mask, &geometry, &beauty, 0.0, &CancelToken::default())
-            .expect("engine");
+        let out = run_skin_retouch(
+            &mut img,
+            &mask,
+            &geometry,
+            &beauty,
+            0.0,
+            &CancelToken::default(),
+        )
+        .expect("engine");
         assert!(out.fused_pixels > 50, "应融合到像素");
         assert!(out.frequency.is_some());
         // 皮肤区应有变化
@@ -428,10 +438,7 @@ mod tests {
         let lash_before = before.get_pixel(40, 32);
         let lash_after = img.get_pixel(40, 32);
         let lash_delta = (lash_after.0[0] as i32 - lash_before.0[0] as i32).abs();
-        assert!(
-            lash_delta < 12_000,
-            "强边缘不应被抹平 Δ={lash_delta}"
-        );
+        assert!(lash_delta < 12_000, "强边缘不应被抹平 Δ={lash_delta}");
         // 纯噪声合成图在强度 55 下纹理保留率天然很低（它本来就是“噪声纹理”），
         // 质量门给出高 risk 是正确行为；这里只校验指标在有效域内。
         assert!((0.0..=1.0).contains(&out.quality.over_smooth_risk));
@@ -459,7 +466,15 @@ mod tests {
         let mask = build_skin_mask(&img, &face(), &ManualMask::default()).unwrap();
         let geometry = FaceGeometry::from_face(&face(), img.width(), img.height()).unwrap();
         let beauty = BeautyParams::default();
-        run_skin_retouch(&mut img, &mask, &geometry, &beauty, 0.0, &CancelToken::default()).unwrap();
+        run_skin_retouch(
+            &mut img,
+            &mask,
+            &geometry,
+            &beauty,
+            0.0,
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert_eq!(img.into_raw(), before.into_raw());
     }
 
@@ -514,17 +529,24 @@ mod tests {
         let radius = 6u32;
         let eps = 0.004f32;
         let ones = vec![1.0f32; (mask.width * mask.height) as usize];
-        let (low, high) =
-            split_planes(&img, &mask, &roi, radius, eps, 0.0, &ones, &CancelToken::default())
-                .unwrap();
+        let (low, high) = split_planes(
+            &img,
+            &mask,
+            &roi,
+            radius,
+            eps,
+            0.0,
+            &ones,
+            &CancelToken::default(),
+        )
+        .unwrap();
 
         // 参考：全图平面引导滤波 → 裁 ROI。
         for c in 0..3 {
             let mut plane = vec![0f32; 100 * 100];
             for y in 0..100u32 {
                 for x in 0..100u32 {
-                    plane[(y * 100 + x) as usize] =
-                        img.get_pixel(x, y).0[c] as f32 / 65535.0;
+                    plane[(y * 100 + x) as usize] = img.get_pixel(x, y).0[c] as f32 / 65535.0;
                 }
             }
             let full_low = guided_filter(&plane, 100, 100, radius, eps);
@@ -584,9 +606,8 @@ mod tests {
             }
         }
         // 列间梯度连续：首/末列跳变不得显著大于内部中位差。
-        let col_mean = |x: usize| -> f32 {
-            (0..48).map(|y| low[0][y * 48 + x]).sum::<f32>() / 48.0
-        };
+        let col_mean =
+            |x: usize| -> f32 { (0..48).map(|y| low[0][y * 48 + x]).sum::<f32>() / 48.0 };
         let mut jumps = Vec::new();
         for x in 1..48 {
             jumps.push((col_mean(x) - col_mean(x - 1)).abs());

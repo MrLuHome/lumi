@@ -197,7 +197,10 @@ mod tests {
                     .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-'),
                 "`{id}` 含非法字符（只允许 [a-z0-9-]）"
             );
-            assert!(!id.starts_with('-') && !id.ends_with('-'), "`{id}` 首尾不能是 -");
+            assert!(
+                !id.starts_with('-') && !id.ends_with('-'),
+                "`{id}` 首尾不能是 -"
+            );
             assert!(!id.contains("--"), "`{id}` 出现连续 -");
             assert!(
                 id.starts_with(task_prefix(spec.task)),

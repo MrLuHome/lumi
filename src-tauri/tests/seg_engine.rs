@@ -82,7 +82,12 @@ fn missing_tasks_degrade_without_fake_masks() {
         face_model_path: None,
         cancel: &cancel,
     };
-    for task in [SegTask::Person, SegTask::Sky, SegTask::Teeth, SegTask::Object] {
+    for task in [
+        SegTask::Person,
+        SegTask::Sky,
+        SegTask::Teeth,
+        SegTask::Object,
+    ] {
         let output = run(task, &ctx).expect("缺失任务应返回 Ok + 降级，而不是报错");
         assert_eq!(output.task, task);
         assert!(
@@ -115,7 +120,10 @@ fn face_detect_without_engine_degrades() {
     let output = run(SegTask::FaceDetect, &ctx).unwrap();
     assert!(matches!(
         output.degraded,
-        Some(SegDegrade::ModelUnavailable { task: SegTask::FaceDetect, .. })
+        Some(SegDegrade::ModelUnavailable {
+            task: SegTask::FaceDetect,
+            ..
+        })
     ));
     assert!(output.boxes.is_empty());
 }
@@ -170,7 +178,10 @@ fn skin_parsing_returns_real_mask_and_reports_model_state() {
         Some(other) => panic!("意外降级：{other:?}"),
     }
     // 本机模型状态必须与降级标注一致。
-    assert_eq!(skin_segmentation::model_available(), output.degraded.is_none());
+    assert_eq!(
+        skin_segmentation::model_available(),
+        output.degraded.is_none()
+    );
 }
 
 #[test]

@@ -45,10 +45,7 @@ pub enum InferenceError {
     },
 
     #[error("模型文件损坏：{model_id}")]
-    ModelCorrupt {
-        model_id: String,
-        detail: String,
-    },
+    ModelCorrupt { model_id: String, detail: String },
 
     #[error("模型版本与预期契约不符：{model_id}")]
     ModelVersionMismatch {
@@ -123,9 +120,9 @@ impl InferenceError {
     /// 供前端展示的补充细节（与 `message` 分开，避免拼成一整句）。
     pub fn detail(&self) -> Option<String> {
         match self {
-            InferenceError::LicenseNotCleared {
-                which, detail, ..
-            } => Some(format!("{which}：{detail}")),
+            InferenceError::LicenseNotCleared { which, detail, .. } => {
+                Some(format!("{which}：{detail}"))
+            }
             InferenceError::ModelMissing { searched, .. } => {
                 if searched.is_empty() {
                     None

@@ -52,12 +52,18 @@ pub struct OnnxGraphInfo {
 impl OnnxGraphInfo {
     /// 用于契约比对的输入形状（动态维为 0）。
     pub fn input_shapes(&self) -> Vec<Vec<usize>> {
-        self.inputs.iter().map(|value| value.shape.clone()).collect()
+        self.inputs
+            .iter()
+            .map(|value| value.shape.clone())
+            .collect()
     }
 
     /// 用于契约比对的输出形状（动态维为 0）。
     pub fn output_shapes(&self) -> Vec<Vec<usize>> {
-        self.outputs.iter().map(|value| value.shape.clone()).collect()
+        self.outputs
+            .iter()
+            .map(|value| value.shape.clone())
+            .collect()
     }
 
     /// 输出名（与 `output_shapes()` 一一对应），用于拒绝「head 顺序被换掉」的模型。
@@ -182,7 +188,8 @@ fn parse_graph(bytes: &[u8], info: &mut OnnxGraphInfo) -> Result<(), String> {
         }
     }
     // initializer 可能出现在 input 之后（protobuf 字段顺序不保证），最后再过滤一次。
-    info.inputs.retain(|value| !initializers.contains(&value.name));
+    info.inputs
+        .retain(|value| !initializers.contains(&value.name));
     annotate_specs(info, "input", true);
     annotate_specs(info, "output", false);
     Ok(())
@@ -421,7 +428,8 @@ impl<'a> Reader<'a> {
 
     fn string(&mut self) -> Result<String, String> {
         let bytes = self.bytes()?;
-        String::from_utf8(bytes.to_vec()).map_err(|error| format!("protobuf 字符串不是 UTF-8：{error}"))
+        String::from_utf8(bytes.to_vec())
+            .map_err(|error| format!("protobuf 字符串不是 UTF-8：{error}"))
     }
 
     fn skip(&mut self, wire: u8) -> Result<(), String> {
@@ -471,8 +479,8 @@ mod tests {
         assert_eq!(info.output_shapes(), vec![vec![1, 6, 256, 256]]);
         assert!(info.ir_version.unwrap_or_default() >= 3);
         assert!(info.opset.unwrap_or_default() >= 11);
-        assert_eq!(info.operator_count > 0, true);
-        assert!(info.output_names()[0].len() > 0);
+        assert!(info.operator_count > 0);
+        assert!(!info.output_names()[0].is_empty());
     }
 
     #[test]

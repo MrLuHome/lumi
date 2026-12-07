@@ -15,7 +15,10 @@ use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 #[test]
@@ -31,7 +34,9 @@ fn teeth_whitening_on_real_smile_photo() {
     let engine = FaceEngine::default();
     let detected = engine
         .detect(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/models/yunet").join(MODEL_FILE),
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("resources/models/yunet")
+                .join(MODEL_FILE),
             &image,
             w,
             h,
@@ -39,7 +44,11 @@ fn teeth_whitening_on_real_smile_photo() {
         )
         .expect("detect");
     assert!(!detected.faces.is_empty(), "应至少检测到一张脸");
-    let df = detected.faces.iter().max_by(|a, b| a.width.total_cmp(&b.width)).unwrap();
+    let df = detected
+        .faces
+        .iter()
+        .max_by(|a, b| a.width.total_cmp(&b.width))
+        .unwrap();
     let face = FaceFrame::from_detected(df, w, h);
     let geometry = FaceGeometry::from_face(&face, w, h).expect("geometry");
     let mut copy = image.clone();
@@ -67,8 +76,16 @@ fn teeth_whitening_on_real_smile_photo() {
         report.mean_delta,
         report.skipped_reason,
     );
-    assert!(report.detected, "真实露牙照片应检测到牙齿: {:?}", report.skipped_reason);
-    assert!(report.whitened_pixels > 60, "应处理足够像素: {}", report.whitened_pixels);
+    assert!(
+        report.detected,
+        "真实露牙照片应检测到牙齿: {:?}",
+        report.skipped_reason
+    );
+    assert!(
+        report.whitened_pixels > 60,
+        "应处理足够像素: {}",
+        report.whitened_pixels
+    );
     assert!(report.main_mean_luma > 0.40);
 
     // 唇/脸颊区域应基本不变：取嘴角外侧 0.35 眼距处 12×12 平均亮度差。
@@ -105,7 +122,8 @@ fn teeth_whitening_on_real_smile_photo() {
     let y1 = ((cy + half) as u32).min(h);
     let cw = x1 - x0;
     let ch = y1 - y0;
-    let mut strip: Image16 = image::ImageBuffer::from_pixel(cw * 2, ch, image::Rgba([0u16, 0, 0, 65535]));
+    let mut strip: Image16 =
+        image::ImageBuffer::from_pixel(cw * 2, ch, image::Rgba([0u16, 0, 0, 65535]));
     for y in 0..ch {
         for x in 0..cw {
             strip.put_pixel(x, y, *image.get_pixel(x0 + x, y0 + y));

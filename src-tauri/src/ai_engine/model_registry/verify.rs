@@ -177,7 +177,11 @@ fn failure_from_inference(
         },
         InferenceError::ContractMismatch { detail, .. } => ModelFailure::VersionMismatch {
             model_id: spec.id.to_string(),
-            expected: format!("{} 个 head / {}", spec.outputs.len(), spec.input.format_human()),
+            expected: format!(
+                "{} 个 head / {}",
+                spec.outputs.len(),
+                spec.input.format_human()
+            ),
             actual: detail,
         },
         other => ModelFailure::LoadFailed {
@@ -269,10 +273,7 @@ mod tests {
     use crate::ai_engine::model_registry::builtin;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "lumi-verify-{name}-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("lumi-verify-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

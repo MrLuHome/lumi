@@ -99,7 +99,7 @@ pub fn repair_blemishes(
             0.030 + 0.022 * (1.0 - amount / 100.0),
             0.0200,
             3,
-            -0.22,
+            -0.36,
             96,
             &targets,
             cancel,
@@ -159,7 +159,7 @@ pub fn diagnose_blemishes(
             0.030 + 0.022 * (1.0 - amount / 100.0),
             0.0200,
             3,
-            -0.22,
+            -0.36,
             96,
             &targets,
             &cancel,
@@ -319,8 +319,16 @@ fn repair_pass(
     // 按局部基底亮度温和缩放，正常光（base ≈ 0.55）保持基准灵敏度。
     let mut candidate = vec![false; luma_plane.len()];
     let mut candidate_count = 0usize;
+    let high_conf_pixels = skin_confidence.iter().filter(|&&c| c > 0.85).count();
+    let conf_floor = if !targets.is_empty() {
+        0.25
+    } else if high_conf_pixels >= 200 {
+        0.85
+    } else {
+        0.42
+    };
     for index in 0..luma_plane.len() {
-        if skin_confidence[index] <= 0.85 {
+        if skin_confidence[index] <= conf_floor {
             continue;
         }
         let local_base = base_large[index];
@@ -328,7 +336,8 @@ fn repair_pass(
         let local_thresh = active_threshold * luma_scale;
         let local_dark_cut = dark_cut * (local_base / 0.55).clamp(0.45, 1.25);
         let residual = luma_plane[index] - local_base;
-        if residual < -local_thresh && residual > local_dark_cut && luma_plane[index] > 0.04 {
+        let pass_dark_cut = !targets.is_empty() || residual > local_dark_cut;
+        if residual < -local_thresh && pass_dark_cut && luma_plane[index] > 0.04 {
             candidate[index] = true;
             candidate_count += 1;
         }
@@ -625,8 +634,9 @@ fn median_in_place(values: &mut [f32]) -> f32 {
         return 0.0;
     }
     let mid = values.len() / 2;
-    let (_, median, _) =
-        values.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let (_, median, _) = values.select_nth_unstable_by(mid, |a, b| {
+        a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+    });
     *median
 }
 

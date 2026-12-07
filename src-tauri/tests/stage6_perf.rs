@@ -17,7 +17,7 @@ use lumi_retouch_lib::image_engine::params::{
     SkyPresetKind,
 };
 use lumi_retouch_lib::image_engine::pipeline;
-use lumi_retouch_lib::image_engine::render_target::{RenderTarget, render_for_target};
+use lumi_retouch_lib::image_engine::render_target::{render_for_target, RenderTarget};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -32,7 +32,12 @@ fn model_path() -> PathBuf {
         .join(MODEL_FILE)
 }
 
-fn load_source() -> Option<(image::ImageBuffer<image::Rgba<u16>, Vec<u16>>, Vec<FaceFrame>)> {
+type LoadedSource = (
+    image::ImageBuffer<image::Rgba<u16>, Vec<u16>>,
+    Vec<FaceFrame>,
+);
+
+fn load_source() -> Option<LoadedSource> {
     let path = repo_root().join("test-assets/skin-v3/real/normal-frontal-01-rainer.jpg");
     let path = if path.is_file() {
         path
@@ -47,7 +52,13 @@ fn load_source() -> Option<(image::ImageBuffer<image::Rgba<u16>, Vec<u16>>, Vec<
     let decoded = lumi_retouch_lib::image_engine::decoder::decode(&path).ok()?;
     let engine = FaceEngine::default();
     let result: FaceDetectionResult = engine
-        .detect(&model_path(), &decoded.image, decoded.image.width(), decoded.image.height(), &mut |_, _| {})
+        .detect(
+            &model_path(),
+            &decoded.image,
+            decoded.image.width(),
+            decoded.image.height(),
+            &mut |_, _| {},
+        )
         .ok()?;
     let faces: Vec<FaceFrame> = result
         .faces
@@ -87,8 +98,16 @@ fn full_params() -> EditParams {
             kind: LocalMaskKind::Linear,
             opacity: 0.6,
             feather_px: 8,
-            linear: LocalLinearMask { x1: 0.0, y1: 0.6, x2: 1.0, y2: 0.2 },
-            adjustments: LocalAdjustments { exposure: 12.0, ..Default::default() },
+            linear: LocalLinearMask {
+                x1: 0.0,
+                y1: 0.6,
+                x2: 1.0,
+                y2: 0.2,
+            },
+            adjustments: LocalAdjustments {
+                exposure: 12.0,
+                ..Default::default()
+            },
             ..Default::default()
         }],
         ..Default::default()
@@ -111,7 +130,10 @@ fn preview_and_export_full_feature_timing() {
         &base,
         &params,
         &faces,
-        RenderTarget::Preview { max_edge: 1800, interactive: true },
+        RenderTarget::Preview {
+            max_edge: 1800,
+            interactive: true,
+        },
         &CancelToken::default(),
         &mut |_, _| {},
     )
@@ -138,7 +160,11 @@ fn preview_and_export_full_feature_timing() {
         exported.image.width(),
         exported.image.height(),
         export_ms,
-        exported.report.sky.as_ref().map(|report| (report.applied, report.mode)),
+        exported
+            .report
+            .sky
+            .as_ref()
+            .map(|report| (report.applied, report.mode)),
         exported.report.repair.len(),
         exported.report.local_adjust.len(),
         exported.report.color_match.is_some(),
@@ -193,7 +219,10 @@ fn warm_interactive_render_uses_caches() {
             &image,
             &params,
             &faces,
-            RenderTarget::Preview { max_edge: 1800, interactive: true },
+            RenderTarget::Preview {
+                max_edge: 1800,
+                interactive: true,
+            },
             &CancelToken::default(),
             &mut |_, _| {},
         )

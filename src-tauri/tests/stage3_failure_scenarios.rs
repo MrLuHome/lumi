@@ -94,7 +94,11 @@ fn save_strip(orig: &Image16, effect: &Image16, center: Option<(i32, i32)>, path
     for y in 0..crop_h {
         for x in 0..crop_w {
             strip.put_pixel(x, y, *orig.get_pixel(x0 as u32 + x, y0 as u32 + y));
-            strip.put_pixel(crop_w + x, y, *effect.get_pixel(x0 as u32 + x, y0 as u32 + y));
+            strip.put_pixel(
+                crop_w + x,
+                y,
+                *effect.get_pixel(x0 as u32 + x, y0 as u32 + y),
+            );
         }
     }
     if let Some(parent) = path.parent() {
@@ -141,10 +145,7 @@ fn run_case(file_name: &str, params: &EditParams) -> Option<Outcome> {
 
     let (w, h) = loaded.image.dimensions();
     let face = report.faces.first();
-    let artifacts = report
-        .artifacts
-        .as_ref()
-        .expect("非中性参数应产生伪影报告");
+    let artifacts = report.artifacts.as_ref().expect("非中性参数应产生伪影报告");
 
     let outcome = Outcome {
         name: loaded.name.clone(),
@@ -155,7 +156,10 @@ fn run_case(file_name: &str, params: &EditParams) -> Option<Outcome> {
         teeth_detected: face.map(|f| f.teeth_detected).unwrap_or(false),
         teeth_pixels: face.map(|f| f.teeth_pixels).unwrap_or(0),
         teeth_skipped: face.and_then(|f| f.teeth_skipped.clone()),
-        relight_highlights: report.relight.as_ref().map(|r| r.protected_highlights as u64),
+        relight_highlights: report
+            .relight
+            .as_ref()
+            .map(|r| r.protected_highlights as u64),
         relight_skin_delta: report.relight.as_ref().map(|r| r.skin_mean_delta),
         introduced_edges: artifacts.introduced_edge_pixels,
         blockiness: artifacts.blockiness_ratio,
@@ -182,16 +186,23 @@ fn run_case(file_name: &str, params: &EditParams) -> Option<Outcome> {
     }
 
     let strip = out_dir().join(format!("{}_orig_vs_effect.png", outcome.name));
-    save_strip(&loaded.image, &rendered, face_center(&loaded.faces, w, h), &strip);
+    save_strip(
+        &loaded.image,
+        &rendered,
+        face_center(&loaded.faces, w, h),
+        &strip,
+    );
     Some(outcome)
 }
 
 /// 戴眼镜：不应被当成牙齿/被磨平镜框；覆盖率低时要如实降级并给出原因。
 #[test]
 fn glasses_scenarios_degrade_honestly_and_keep_structure() {
-    let mut params = EditParams::default();
-    params.neutral_gray = 60.0;
-    params.teeth_whiten = 80.0;
+    let params = EditParams {
+        neutral_gray: 60.0,
+        teeth_whiten: 80.0,
+        ..Default::default()
+    };
 
     let frontal = run_case("glasses-frontal-11-bangladesh.jpg", &params);
     let elderly = run_case("glasses-elderly-16-rooster.jpg", &params);
@@ -214,9 +225,17 @@ fn glasses_scenarios_degrade_honestly_and_keep_structure() {
         );
         // 牙齿要么检出并有像素，要么明确给出跳过原因，不允许「检出但 0 像素」。
         if outcome.teeth_detected {
-            assert!(outcome.teeth_pixels > 0, "{}: 检出牙齿但 0 像素", outcome.name);
+            assert!(
+                outcome.teeth_pixels > 0,
+                "{}: 检出牙齿但 0 像素",
+                outcome.name
+            );
         } else {
-            assert!(outcome.teeth_skipped.is_some(), "{}: 未检出却没有原因", outcome.name);
+            assert!(
+                outcome.teeth_skipped.is_some(),
+                "{}: 未检出却没有原因",
+                outcome.name
+            );
         }
         // 覆盖率低时必须降级并写原因（眼镜/侧脸场景常见）。
         if outcome.coverage < 0.30 {
@@ -242,10 +261,12 @@ fn glasses_scenarios_degrade_honestly_and_keep_structure() {
 /// 强光：补光要保护高光（有跳过/限幅计数），结构扫描不报接缝。
 #[test]
 fn hardlight_relight_protects_highlights() {
-    let mut params = EditParams::default();
-    params.neutral_gray = 40.0;
-    params.relight_mode = RelightModeKind::Natural;
-    params.relight_amount = 60.0;
+    let params = EditParams {
+        neutral_gray: 40.0,
+        relight_mode: RelightModeKind::Natural,
+        relight_amount: 60.0,
+        ..Default::default()
+    };
 
     let Some(outcome) = run_case("hardlight-06-rice.jpg", &params) else {
         return;
@@ -266,20 +287,23 @@ fn hardlight_relight_protects_highlights() {
 /// 暗光侧脸：逆光补光应真实执行且皮肤区改动受控；结构扫描不报接缝。
 #[test]
 fn lowlight_profile_backlight_is_controlled() {
-    let mut params = EditParams::default();
-    params.skin_smooth = 60.0;
-    params.relight_mode = RelightModeKind::Backlight;
-    params.relight_amount = 50.0;
+    let params = EditParams {
+        skin_smooth: 60.0,
+        relight_mode: RelightModeKind::Backlight,
+        relight_amount: 50.0,
+        ..Default::default()
+    };
 
     let Some(outcome) = run_case("lowlight-profile-12-gnuckx.jpg", &params) else {
         return;
     };
-    let highlights = outcome.relight_highlights.expect("backlight 补光应产生报告");
+    let highlights = outcome
+        .relight_highlights
+        .expect("backlight 补光应产生报告");
     assert!(highlights > 0, "暗光照片应有高光保护计数");
-    let skin_delta = outcome.relight_skin_delta.expect("backlight 应报告皮肤区变化");
-    assert!(
-        skin_delta <= 0.06,
-        "逆光补光对皮肤区改动超限：{skin_delta}"
-    );
+    let skin_delta = outcome
+        .relight_skin_delta
+        .expect("backlight 应报告皮肤区变化");
+    assert!(skin_delta <= 0.06, "逆光补光对皮肤区改动超限：{skin_delta}");
     assert!(outcome.introduced_edges < 64, "暗光补光不应产生硬接缝");
 }

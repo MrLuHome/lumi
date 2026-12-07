@@ -172,7 +172,14 @@ fn export_writes_file_and_never_overwrites_original() {
     let image = fit_within(&decoded.image, 600);
     let settings = ExportSettings::default();
 
-    let overwrite = export::write(&source, &source, &image, settings.clone(), BitDepth::Eight, None);
+    let overwrite = export::write(
+        &source,
+        &source,
+        &image,
+        settings.clone(),
+        BitDepth::Eight,
+        None,
+    );
     assert!(overwrite.is_err(), "导出到原图路径必须被拒绝");
 
     let target = dir.join("out.png");

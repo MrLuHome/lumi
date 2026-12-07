@@ -46,10 +46,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "lumi-locate-{name}-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("lumi-locate-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -83,7 +80,9 @@ mod tests {
             "m.onnx",
         );
         assert_eq!(list.len(), 2);
-        assert!(list[0].to_string_lossy().contains("Resources/resources/models/yunet"));
+        assert!(list[0]
+            .to_string_lossy()
+            .contains("Resources/resources/models/yunet"));
         assert!(list[1].to_string_lossy().contains("Resources/models/yunet"));
     }
 

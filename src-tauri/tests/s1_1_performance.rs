@@ -116,7 +116,12 @@ fn image16_to_rgba(img: &Image16) -> RgbaImage {
             out.put_pixel(
                 x,
                 y,
-                image::Rgba([(p[0] / 257) as u8, (p[1] / 257) as u8, (p[2] / 257) as u8, 255]),
+                image::Rgba([
+                    (p[0] / 257) as u8,
+                    (p[1] / 257) as u8,
+                    (p[2] / 257) as u8,
+                    255,
+                ]),
             );
         }
     }
@@ -162,8 +167,7 @@ fn detect(preview: &Image16, full_w: u32, full_h: u32) -> Option<FaceDetectionRe
 }
 
 fn face_frame(preview: &Image16, full: &Image16) -> FaceFrame {
-    let det = detect(preview, full.width(), full.height())
-        .expect("人脸检测执行失败");
+    let det = detect(preview, full.width(), full.height()).expect("人脸检测执行失败");
     assert!(!det.faces.is_empty(), "真实照片未检测到人脸");
     FaceFrame::from_detected(&det.faces[0], det.image_width, det.image_height)
 }
@@ -186,7 +190,12 @@ fn highres_memory_and_performance_3_12_24_45mp() {
     for (label, w, h) in targets {
         let t = Instant::now();
         let image = resize_to(&base, w, h);
-        eprintln!("[{label}] resize {}x{} took {}ms", w, h, t.elapsed().as_millis());
+        eprintln!(
+            "[{label}] resize {}x{} took {}ms",
+            w,
+            h,
+            t.elapsed().as_millis()
+        );
         let mut img = image;
         run_pipeline_mutable(label, &mut img);
     }

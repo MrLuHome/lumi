@@ -6,9 +6,9 @@
 //!    （全分辨率渲染再缩图）在缩放到同一尺寸后差异很小；
 //! 3. 目标策略的工作尺寸与 `buffer::fit_within` 完全一致。
 
+use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::image_engine::buffer::{resize, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
-use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::image_engine::params::{
     EditParams, LocalAdjustLayer, LocalMaskKind, MaskPoint, MaskStroke, RelightModeKind,
     RepairFeatureKind, RepairLayer, RepairMethodKind, SkyParams, SkyPresetKind, SubjectMaskParams,
@@ -218,14 +218,16 @@ fn new_feature_stages_are_identical_at_same_resolution() {
     .expect("export render");
     // 天空阶段必须真实执行（否则这条一致性测试没覆盖到新能力）。
     assert!(
-        preview.report.sky.as_ref().map(|sky| sky.applied).unwrap_or(false),
+        preview
+            .report
+            .sky
+            .as_ref()
+            .map(|sky| sky.applied)
+            .unwrap_or(false),
         "天空替换未执行：{:?}",
         preview.report.sky
     );
-    assert!(
-        !preview.report.local_adjust.is_empty(),
-        "局部调色未执行"
-    );
+    assert!(!preview.report.local_adjust.is_empty(), "局部调色未执行");
     assert_eq!(
         preview.image.as_raw(),
         export.image.as_raw(),
@@ -365,11 +367,15 @@ fn masked_feature_stages_are_identical_at_same_resolution() {
         .map(|layer| (layer.kind, layer.applied_pixels))
         .collect();
     assert!(
-        applied.iter().any(|(kind, pixels)| *kind == "subject" && *pixels > 0),
+        applied
+            .iter()
+            .any(|(kind, pixels)| *kind == "subject" && *pixels > 0),
         "主体图层未生效：{applied:?}"
     );
     assert!(
-        applied.iter().any(|(kind, pixels)| *kind == "background" && *pixels > 0),
+        applied
+            .iter()
+            .any(|(kind, pixels)| *kind == "background" && *pixels > 0),
         "背景图层未生效：{applied:?}"
     );
     assert_eq!(

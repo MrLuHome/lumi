@@ -207,7 +207,12 @@ pub fn analyze_body(
             let inset = (row.right - row.left) * 0.25;
             let x = if matches!(
                 part,
-                BodyPart::ElbowLeft | BodyPart::WristLeft | BodyPart::ShoulderLeft | BodyPart::HipLeft | BodyPart::KneeLeft | BodyPart::AnkleLeft
+                BodyPart::ElbowLeft
+                    | BodyPart::WristLeft
+                    | BodyPart::ShoulderLeft
+                    | BodyPart::HipLeft
+                    | BodyPart::KneeLeft
+                    | BodyPart::AnkleLeft
             ) {
                 row.left + inset
             } else {
@@ -231,7 +236,10 @@ pub fn analyze_body(
         let r0 = metrics.sampled(f0);
         let r1 = metrics.sampled(f1);
         let left = r0.map(|r| r.left).unwrap_or(metrics.left).min(metrics.left);
-        let right = r0.map(|r| r.right).unwrap_or(metrics.right).max(metrics.right);
+        let right = r0
+            .map(|r| r.right)
+            .unwrap_or(metrics.right)
+            .max(metrics.right);
         let left2 = r1.map(|r| r.left).unwrap_or(left);
         let right2 = r1.map(|r| r.right).unwrap_or(right);
         [
@@ -277,10 +285,7 @@ pub fn analyze_body(
         occlusion = 0.55;
         notes.push("未检测到人脸，可能是背影或头部遮挡".into());
     } else {
-        let top_face = faces
-            .iter()
-            .map(|f| f.y)
-            .fold(f32::MAX, f32::min);
+        let top_face = faces.iter().map(|f| f.y).fold(f32::MAX, f32::min);
         if top_face > metrics.top / h + bbox[3] * 0.35 {
             occlusion = 0.45;
             notes.push("人脸不在主体上部，姿态/遮挡存疑".into());
@@ -364,7 +369,11 @@ mod tests {
         assert!(analysis.detected);
         assert_eq!(analysis.structure.source, SOURCE_SILHOUETTE);
         assert!(!analysis.structure.pose_model_available);
-        assert!(analysis.structure.keypoints.iter().all(|k| k.source == SOURCE_SILHOUETTE));
+        assert!(analysis
+            .structure
+            .keypoints
+            .iter()
+            .all(|k| k.source == SOURCE_SILHOUETTE));
         assert!(analysis.confidence > 0.0);
         assert!(analysis.notes.iter().any(|n| n.contains("轮廓")));
         // 无脸 → 遮挡升高。
@@ -384,10 +393,7 @@ mod tests {
         let alpha = rect_alpha(60, 120);
         let analysis = analyze_body("s1", &alpha, 60, 120, &[]);
         assert!(analysis.regions.clothes_protect.is_empty());
-        assert!(analysis
-            .notes
-            .iter()
-            .any(|n| n.contains("衣服保护区为空")));
+        assert!(analysis.notes.iter().any(|n| n.contains("衣服保护区为空")));
     }
 
     #[test]

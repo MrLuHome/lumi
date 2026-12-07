@@ -179,7 +179,9 @@ fn g13_low_confidence_face_does_not_aggressive_slim() {
     assert!(!contour.allow_aggressive);
     let (shape, notes) = plan_face_slim(&contour, SlimStyle::Advanced, 100.0);
     assert!(shape.slim <= 31.0, "低置信不得满档: {}", shape.slim);
-    assert!(notes.iter().any(|n| n.contains("激进") || n.contains("降至")));
+    assert!(notes
+        .iter()
+        .any(|n| n.contains("激进") || n.contains("降至")));
 }
 
 #[test]
@@ -200,8 +202,14 @@ fn g13_body_slim_changes_subject_edge_and_not_far_background() {
     let mut masks = SubjectMasks::new(W, H);
     masks.global = alpha.clone();
 
-    let reports = apply_body(&mut image, &mut masks, &[adjust], &[], &CancelToken::default())
-        .expect("apply_body");
+    let reports = apply_body(
+        &mut image,
+        &mut masks,
+        &[adjust],
+        &[],
+        &CancelToken::default(),
+    )
+    .expect("apply_body");
     assert_eq!(reports.len(), 1);
     let report = &reports[0];
     assert!(

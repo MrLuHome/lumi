@@ -129,18 +129,28 @@ fn skin_metrics(before: &Image16, after: &Image16, mask: &SkinMask) -> (f32, f32
         return (0.0, 1.0, 0.0);
     }
     let keep = if e_b > 1e-9 { (e_a / e_b) as f32 } else { 1.0 };
-    ((delta_sum / n) as f32, keep, (n / (mask.width * mask.height) as f64) as f32)
+    (
+        (delta_sum / n) as f32,
+        keep,
+        (n / (mask.width * mask.height) as f64) as f32,
+    )
 }
 
 fn tier_skin(factor: f32) -> BeautyParams {
-    let mut p = BeautyParams::default();
-    p.skin_smooth = 70.0 * factor;
-    p.texture = 55.0;
-    p.detail = 28.0;
-    p
+    BeautyParams {
+        skin_smooth: 70.0 * factor,
+        texture: 55.0,
+        detail: 28.0,
+        ..Default::default()
+    }
 }
 
-fn render(image: &Image16, mask: &SkinMask, geometry: &FaceGeometry, beauty: &BeautyParams) -> Image16 {
+fn render(
+    image: &Image16,
+    mask: &SkinMask,
+    geometry: &FaceGeometry,
+    beauty: &BeautyParams,
+) -> Image16 {
     let mut copy = image.clone();
     apply_face_retouch(
         &mut copy,
@@ -168,7 +178,11 @@ fn real_photo_set_three_tiers() {
         .expect("read dir")
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "jpg" || x == "JPG").unwrap_or(false))
+        .filter(|p| {
+            p.extension()
+                .map(|x| x == "jpg" || x == "JPG")
+                .unwrap_or(false)
+        })
         .collect();
     files.sort();
     assert!(
@@ -250,13 +264,7 @@ fn real_photo_set_three_tiers() {
         }
         rows.push(format!(
             "{:<34} Δnat={:.4} keep={:.3}/{:.3}/{:.3} mask={}x{}",
-            name,
-            nat_delta,
-            keeps[0],
-            keeps[1],
-            keeps[2],
-            mask.width,
-            mask.height
+            name, nat_delta, keeps[0], keeps[1], keeps[2], mask.width, mask.height
         ));
 
         // 输出 100% 局部对比条：以左颊为中心
@@ -266,8 +274,11 @@ fn real_photo_set_three_tiers() {
         let y0 = (cy - CROP / 2).clamp(0, image.height() as i32 - CROP);
         if x0 >= 0 && y0 >= 0 {
             let strip_w = (CROP * renders.len() as i32) as u32;
-            let mut strip: Image16 =
-                image::ImageBuffer::from_pixel(strip_w, CROP as u32, image::Rgba([0u16, 0, 0, 65535]));
+            let mut strip: Image16 = image::ImageBuffer::from_pixel(
+                strip_w,
+                CROP as u32,
+                image::Rgba([0u16, 0, 0, 65535]),
+            );
             for (index, (_, img, _, _)) in renders.iter().enumerate() {
                 for y in 0..CROP as u32 {
                     for x in 0..CROP as u32 {
@@ -284,7 +295,11 @@ fn real_photo_set_three_tiers() {
         processed += 1;
     }
 
-    println!("\n=== 真实照片测试集（{} 张，处理 {} 张） ===", files.len(), processed);
+    println!(
+        "\n=== 真实照片测试集（{} 张，处理 {} 张） ===",
+        files.len(),
+        processed
+    );
     for row in &rows {
         println!("{row}");
     }
@@ -300,7 +315,10 @@ fn real_photo_set_three_tiers() {
         assets.display()
     );
 
-    assert!(processed >= 8, "至少应处理 8 张真实照片（实际 {processed}）");
+    assert!(
+        processed >= 8,
+        "至少应处理 8 张真实照片（实际 {processed}）"
+    );
     assert!(
         monotone * 10 >= processed * 7,
         "三档高频保留应至少 70% 的图片单调（{monotone}/{processed}）"

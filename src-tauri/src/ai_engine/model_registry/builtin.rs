@@ -48,8 +48,7 @@ pub const YUNET_VERSION: &str = "2023mar";
 pub const YUNET_FILE: &str = "face_detection_yunet_2023mar.onnx";
 /// 实测 232,589 B（2026-11-22）。
 pub const YUNET_SIZE_BYTES: u64 = 232_589;
-pub const YUNET_SHA256: &str =
-    "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4";
+pub const YUNET_SHA256: &str = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4";
 /// SPDX 标识。未核实时应为 `None`，不留空串。
 pub const YUNET_LICENSE_SPDX: &str = "MIT";
 pub const YUNET_DIR: &str = "models/yunet";
@@ -302,12 +301,8 @@ mod tests {
         assert_eq!(SKIN_MODELS.len(), 1);
         assert_eq!(SKIN_MODELS[0].id, SELFIE_SKIN.id);
         assert!(
-            super::super::license::gate(
-                SELFIE_SKIN.origin,
-                &SELFIE_SKIN.license,
-                SELFIE_SKIN.id
-            )
-            .is_ok(),
+            super::super::license::gate(SELFIE_SKIN.origin, &SELFIE_SKIN.license, SELFIE_SKIN.id)
+                .is_ok(),
             "皮肤权重必须通过三字段许可闸门"
         );
         assert_eq!(
@@ -341,15 +336,18 @@ mod tests {
             .join(SELFIE_SKIN.file_name);
         let metadata = std::fs::metadata(&path).expect("随包 Selfie Multiclass ONNX 缺失");
         assert_eq!(metadata.len(), SELFIE_SKIN.size_bytes);
-        let license = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("resources/models/skin/LICENSE");
+        let license =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/models/skin/LICENSE");
         assert!(license.is_file(), "随包 Apache-2.0 许可文件缺失");
     }
 
     #[test]
     fn find_resolves_known_and_unknown_ids() {
         assert_eq!(find(YUNET.id).map(|spec| spec.id), Some(YUNET.id));
-        assert_eq!(find(SELFIE_SKIN.id).map(|spec| spec.id), Some(SELFIE_SKIN.id));
+        assert_eq!(
+            find(SELFIE_SKIN.id).map(|spec| spec.id),
+            Some(SELFIE_SKIN.id)
+        );
         assert!(find("no-such-model").is_none());
         assert_eq!(ids(), vec![YUNET.id, SELFIE_SKIN.id]);
     }

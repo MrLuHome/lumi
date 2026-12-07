@@ -293,16 +293,22 @@ fn edit_after_load_persists_without_losing_other_photos() {
 #[test]
 fn new_feature_params_do_not_look_neutral() {
     // 若这些参数被误判为 neutral，渲染管线会直接跳过它们而不报错。
-    let mut params = EditParams::default();
-    params.neutral_gray = 5.0;
+    let params = EditParams {
+        neutral_gray: 5.0,
+        ..Default::default()
+    };
     assert!(!params.is_neutral(), "中性灰强度应使参数不再 neutral");
 
-    let mut params = EditParams::default();
-    params.teeth_whiten = 5.0;
+    let params = EditParams {
+        teeth_whiten: 5.0,
+        ..Default::default()
+    };
     assert!(!params.is_neutral(), "牙齿美白强度应使参数不再 neutral");
 
-    let mut params = EditParams::default();
-    params.relight_amount = 5.0;
+    let params = EditParams {
+        relight_amount: 5.0,
+        ..Default::default()
+    };
     assert!(!params.is_neutral(), "补光强度应使参数不再 neutral");
 
     let mut params = EditParams::default();
@@ -310,12 +316,16 @@ fn new_feature_params_do_not_look_neutral() {
     params.sky.preset = SkyPresetKind::Blue;
     assert!(!params.is_neutral(), "启用天空替换应使参数不再 neutral");
 
-    let mut params = EditParams::default();
-    params.repair_layers = sample_params().repair_layers;
+    let params = EditParams {
+        repair_layers: sample_params().repair_layers,
+        ..Default::default()
+    };
     assert!(!params.is_neutral(), "修复图层应使参数不再 neutral");
 
-    let mut params = EditParams::default();
-    params.local_adjust_layers = sample_params().local_adjust_layers;
+    let params = EditParams {
+        local_adjust_layers: sample_params().local_adjust_layers,
+        ..Default::default()
+    };
     assert!(!params.is_neutral(), "局部调色图层应使参数不再 neutral");
 
     // 主体蒙版本身只是「选区来源」，不直接产生像素变化；真正效果来自引用它的图层。
@@ -363,11 +373,13 @@ fn unknown_field_bag_is_actually_empty_by_default() {
 #[test]
 fn repair_layer_id_zero_still_round_trips() {
     // 前端生成图层 id；0 是合法值，不能被 serde 默认值覆盖。
-    let mut params = EditParams::default();
-    params.repair_layers = vec![RepairLayer {
-        id: 0,
+    let params = EditParams {
+        repair_layers: vec![RepairLayer {
+            id: 0,
+            ..Default::default()
+        }],
         ..Default::default()
-    }];
+    };
     let doc = doc_with(params.clone());
     let path = scratch("repair-id-zero.lumi");
     project::save_with_meta(&path, &doc).expect("保存项目失败");
@@ -378,8 +390,10 @@ fn repair_layer_id_zero_still_round_trips() {
 #[test]
 fn extra_field_bag_survives_params_serialization() {
     // 后端可能写入前端还不认识的参数；BTreeMap flatten 保证它们不丢失。
-    let mut params = EditParams::default();
-    params.extra = BTreeMap::new();
+    let mut params = EditParams {
+        extra: BTreeMap::new(),
+        ..Default::default()
+    };
     params
         .extra
         .insert("futureParam".into(), serde_json::json!({"v": 2}));

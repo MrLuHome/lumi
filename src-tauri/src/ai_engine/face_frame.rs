@@ -402,11 +402,26 @@ mod tests {
                 width: width_px,
                 height: width_px * 1.2,
                 landmarks: vec![
-                    FacePoint { x: x_px + width_px * 0.5 - eye_px * 0.5, y: 200.0 },
-                    FacePoint { x: x_px + width_px * 0.5 + eye_px * 0.5, y: 200.0 },
-                    FacePoint { x: x_px + width_px * 0.5, y: 260.0 },
-                    FacePoint { x: x_px + width_px * 0.42, y: 300.0 },
-                    FacePoint { x: x_px + width_px * 0.58, y: 300.0 },
+                    FacePoint {
+                        x: x_px + width_px * 0.5 - eye_px * 0.5,
+                        y: 200.0,
+                    },
+                    FacePoint {
+                        x: x_px + width_px * 0.5 + eye_px * 0.5,
+                        y: 200.0,
+                    },
+                    FacePoint {
+                        x: x_px + width_px * 0.5,
+                        y: 260.0,
+                    },
+                    FacePoint {
+                        x: x_px + width_px * 0.42,
+                        y: 300.0,
+                    },
+                    FacePoint {
+                        x: x_px + width_px * 0.58,
+                        y: 300.0,
+                    },
                 ],
             };
             FaceFrame::from_detected(&detected, 1600, 1200)
@@ -428,5 +443,4 @@ mod tests {
         let tiny = frame(0.55, 90.0, 90.0 * 0.20, 20.0);
         assert!(is_trustworthy_detection(&tiny));
     }
-
 }

@@ -198,10 +198,7 @@ pub fn infer(
 
 /// 从包围盒取方形裁剪并缩放到 256×256 RGB。
 /// 返回 (裁剪图, 裁剪左上角 x, 裁剪左上角 y, 裁剪边长)。
-fn build_crop(
-    image: &Image16,
-    bbox: (i32, i32, u32, u32),
-) -> (RgbImage, f32, f32, f32) {
+fn build_crop(image: &Image16, bbox: (i32, i32, u32, u32)) -> (RgbImage, f32, f32, f32) {
     let (x0, y0, width, height) = bbox;
     let center_x = x0 as f32 + width as f32 * 0.5;
     let center_y = y0 as f32 + height as f32 * 0.5;
@@ -265,9 +262,7 @@ pub fn infer_full(image: &Image16) -> AppResult<RawParsing> {
         return Err(AppError::InvalidInput("空图像无法做整图解析".into()));
     }
     let plan = load().ok_or_else(|| {
-        AppError::Unsupported(
-            last_failure().unwrap_or_else(|| "皮肤解析模型不可用".to_string()),
-        )
+        AppError::Unsupported(last_failure().unwrap_or_else(|| "皮肤解析模型不可用".to_string()))
     })?;
     let side = image.width().max(image.height()).max(16) as f32;
     let center_x = image.width() as f32 * 0.5;
@@ -414,8 +409,7 @@ pub fn class_alpha_roi(
         for local_x in 0..width {
             let gx = (x0 + local_x as i32) as f32;
             let gy = (y0 + local_y as i32) as f32;
-            out[(local_y * width + local_x) as usize] =
-                sample_prob_at(raw, class, gx, gy);
+            out[(local_y * width + local_x) as usize] = sample_prob_at(raw, class, gx, gy);
         }
     }
     out
@@ -538,10 +532,10 @@ fn bilinear(map: &[f32], x: f32, y: f32) -> f32 {
     let y1 = (y0 + 1).min((INPUT_SIDE - 1) as usize);
     let fx = x - x0 as f32;
     let fy = y - y0 as f32;
-    let row0 = map[y0 * INPUT_SIDE as usize + x0] * (1.0 - fx)
-        + map[y0 * INPUT_SIDE as usize + x1] * fx;
-    let row1 = map[y1 * INPUT_SIDE as usize + x0] * (1.0 - fx)
-        + map[y1 * INPUT_SIDE as usize + x1] * fx;
+    let row0 =
+        map[y0 * INPUT_SIDE as usize + x0] * (1.0 - fx) + map[y0 * INPUT_SIDE as usize + x1] * fx;
+    let row1 =
+        map[y1 * INPUT_SIDE as usize + x0] * (1.0 - fx) + map[y1 * INPUT_SIDE as usize + x1] * fx;
     (row0 * (1.0 - fy) + row1 * fy).clamp(0.0, 1.0)
 }
 
@@ -568,7 +562,9 @@ mod tests {
         assert!(probs.iter().all(|value| *value >= 0.0 && value.is_finite()));
         // 一个像素的 6 类概率位于 class*pixels + pixel（不是相邻 6 个）。
         for pixel in [0usize, 1, pixels - 1] {
-            let sum: f32 = (0..CLASSES).map(|class| probs[class * pixels + pixel]).sum();
+            let sum: f32 = (0..CLASSES)
+                .map(|class| probs[class * pixels + pixel])
+                .sum();
             assert!((sum - 1.0).abs() < 1e-5, "像素 {pixel} 概率和 {sum}");
         }
         let skin = skin_alpha_from_probs(&probs);
@@ -600,7 +596,10 @@ mod tests {
         };
         let dirs = locate::dev_base_dirs();
         let error = load_from_spec(&bad, &dirs).unwrap_err();
-        assert!(error.contains("许可") || error.contains("不允许"), "{error}");
+        assert!(
+            error.contains("许可") || error.contains("不允许"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -615,8 +614,8 @@ mod tests {
 
     #[test]
     fn load_from_spec_rejects_missing_weight() {
-        let error = load_from_spec(&builtin::SELFIE_SKIN, &[PathBuf::from("/nonexistent")])
-            .unwrap_err();
+        let error =
+            load_from_spec(&builtin::SELFIE_SKIN, &[PathBuf::from("/nonexistent")]).unwrap_err();
         assert!(error.contains("缺失"), "{error}");
     }
 
@@ -627,7 +626,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumi-skin-shallow-{}", std::process::id()));
         let fake = dir.join(builtin::SELFIE_SKIN.file_name);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&fake, vec![0x08u8; builtin::SELFIE_SKIN.size_bytes as usize]).unwrap();
+        std::fs::write(
+            &fake,
+            vec![0x08u8; builtin::SELFIE_SKIN.size_bytes as usize],
+        )
+        .unwrap();
 
         let shallow = verify::check_shallow(&builtin::SELFIE_SKIN, &fake);
         assert!(
@@ -650,7 +653,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumi-skin-noread-{}", std::process::id()));
         let fake = dir.join(builtin::SELFIE_SKIN.file_name);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&fake, vec![0x08u8; builtin::SELFIE_SKIN.size_bytes as usize]).unwrap();
+        std::fs::write(
+            &fake,
+            vec![0x08u8; builtin::SELFIE_SKIN.size_bytes as usize],
+        )
+        .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::read(&fake).is_ok() {
             std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o644)).ok();

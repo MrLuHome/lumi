@@ -15,11 +15,16 @@ use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn yunet_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/models/yunet").join(MODEL_FILE)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources/models/yunet")
+        .join(MODEL_FILE)
 }
 
 #[test]
@@ -37,7 +42,11 @@ fn scan_real_teeth() {
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "jpg" || x == "JPG").unwrap_or(false))
+        .filter(|p| {
+            p.extension()
+                .map(|x| x == "jpg" || x == "JPG")
+                .unwrap_or(false)
+        })
         .collect();
     files.sort();
     let engine = FaceEngine::default();
@@ -45,7 +54,9 @@ fn scan_real_teeth() {
     let mut rows = Vec::new();
     for file in &files {
         let name = file.file_stem().unwrap().to_string_lossy().to_string();
-        let Ok(decoded) = decoder::decode(file) else { continue };
+        let Ok(decoded) = decoder::decode(file) else {
+            continue;
+        };
         let image = fit_within(&decoded.image, 1600);
         let (w, h) = image.dimensions();
         let Ok(detected) = engine.detect(&yunet_path(), &image, w, h, &mut |_, _| {}) else {
@@ -54,9 +65,12 @@ fn scan_real_teeth() {
         let mut notes = Vec::new();
         for (i, df) in detected.faces.iter().enumerate() {
             let face = FaceFrame::from_detected(df, w, h);
-            let Ok(geometry) = FaceGeometry::from_face(&face, w, h) else { continue };
+            let Ok(geometry) = FaceGeometry::from_face(&face, w, h) else {
+                continue;
+            };
             let mut copy = image.clone();
-            let Ok(report) = whiten_teeth(&mut copy, &geometry, 80.0, &CancelToken::default()) else {
+            let Ok(report) = whiten_teeth(&mut copy, &geometry, 80.0, &CancelToken::default())
+            else {
                 continue;
             };
             notes.push(format!(
@@ -104,5 +118,8 @@ fn scan_real_teeth() {
     for r in &rows {
         println!("{r}");
     }
-    println!("\n检测到可信牙齿且脸宽≥120px 的样本：{hits}；输出目录：{}", out.display());
+    println!(
+        "\n检测到可信牙齿且脸宽≥120px 的样本：{hits}；输出目录：{}",
+        out.display()
+    );
 }

@@ -148,8 +148,8 @@ pub fn apply(
     // 只对 ROI 跑一次全局调色，成本与选区面积成正比。
     let roi_width = (x1 - x0) as u32;
     let roi_height = (y1 - y0) as u32;
-    let mut roi = image::imageops::crop_imm(image, x0 as u32, y0 as u32, roi_width, roi_height)
-        .to_image();
+    let mut roi =
+        image::imageops::crop_imm(image, x0 as u32, y0 as u32, roi_width, roi_height).to_image();
     let graded = GradePlan::build(&request.adjustments.to_edit_params())?;
     graded.apply(&mut roi, cancel)?;
 

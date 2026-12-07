@@ -23,15 +23,25 @@ fn face0(image: &Image16) -> Option<FaceFrame> {
     let (w, h) = image.dimensions();
     let engine = FaceEngine::default();
     let detected = engine.detect(&yunet(), image, w, h, &mut |_, _| {}).ok()?;
-    detected.faces.first().map(|face| FaceFrame::from_detected(face, w, h))
+    detected
+        .faces
+        .first()
+        .map(|face| FaceFrame::from_detected(face, w, h))
 }
 
 fn summarize(name: &str, image: &Image16, frame: &FaceFrame) -> Option<()> {
     let current = build_skin_mask(image, frame, &Default::default()).ok()?;
-    let parsed = face_parsing::parse_face_cached(image, frame).ok().flatten()?;
+    let parsed = face_parsing::parse_face_cached(image, frame)
+        .ok()
+        .flatten()?;
     let fine = &parsed.skin;
     let (w, h) = image.dimensions();
-    let (x0, y0, x1, y1) = (fine.x0, fine.y0, fine.x0 + fine.width as i32, fine.y0 + fine.height as i32);
+    let (x0, y0, x1, y1) = (
+        fine.x0,
+        fine.y0,
+        fine.x0 + fine.width as i32,
+        fine.y0 + fine.height as i32,
+    );
 
     let mut hair_n = 0u64;
     let mut hair_in_current = 0u64;
@@ -46,7 +56,10 @@ fn summarize(name: &str, image: &Image16, frame: &FaceFrame) -> Option<()> {
     for y in y0.max(0)..y1.min(h as i32) {
         for x in x0.max(0)..x1.min(w as i32) {
             let hair = parsed.hair.at(x as u32, y as u32);
-            let lips = parsed.lips.at(x as u32, y as u32).max(parsed.mouth_inner.at(x as u32, y as u32));
+            let lips = parsed
+                .lips
+                .at(x as u32, y as u32)
+                .max(parsed.mouth_inner.at(x as u32, y as u32));
             let skin = fine.at(x as u32, y as u32);
             let current_alpha = if x >= current.x0
                 && y >= current.y0
@@ -100,7 +113,11 @@ fn summarize(name: &str, image: &Image16, frame: &FaceFrame) -> Option<()> {
     for y in 0..h {
         for x in 0..w {
             let pixel = image.get_pixel(x, y).0;
-            let base = [(pixel[0] >> 8) as u8, (pixel[1] >> 8) as u8, (pixel[2] >> 8) as u8];
+            let base = [
+                (pixel[0] >> 8) as u8,
+                (pixel[1] >> 8) as u8,
+                (pixel[2] >> 8) as u8,
+            ];
             let skin = fine.at(x, y);
             let hair = parsed.hair.at(x, y);
             let lips = parsed.lips.at(x, y).max(parsed.mouth_inner.at(x, y));
@@ -114,7 +131,8 @@ fn summarize(name: &str, image: &Image16, frame: &FaceFrame) -> Option<()> {
             } else {
                 0.0
             };
-            let r = (base[0] as f32 * 0.65 + if hair > 0.5 || lips > 0.5 { 90.0 } else { 0.0 }) as u8;
+            let r =
+                (base[0] as f32 * 0.65 + if hair > 0.5 || lips > 0.5 { 90.0 } else { 0.0 }) as u8;
             let g = (base[1] as f32 * 0.65 + skin * 90.0) as u8;
             let b = (base[2] as f32 * 0.55 + current_alpha * 110.0) as u8;
             out.put_pixel(x, y, Rgba([r, g, b, 255]));
@@ -142,7 +160,10 @@ fn skin_mask_ab_real_photos() {
             eprintln!("[mask-ab] {} 未检测到人脸，跳过", path.display());
             continue;
         };
-        let Some(parsed) = face_parsing::parse_face_cached(&image, &frame).ok().flatten() else {
+        let Some(parsed) = face_parsing::parse_face_cached(&image, &frame)
+            .ok()
+            .flatten()
+        else {
             eprintln!("[mask-ab] 人脸分区模型缺失，跳过");
             return;
         };

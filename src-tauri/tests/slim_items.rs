@@ -118,7 +118,8 @@ fn with_eye_wrinkles(mut image: Image16) -> Image16 {
             for x in x0..=x1 {
                 let pixel = image.get_pixel_mut(x as u32, y as u32);
                 for channel in 0..3 {
-                    pixel.0[channel] = (pixel.0[channel] as f32 * factor).clamp(0.0, 65535.0) as u16;
+                    pixel.0[channel] =
+                        (pixel.0[channel] as f32 * factor).clamp(0.0, 65535.0) as u16;
                 }
             }
         }
@@ -343,7 +344,10 @@ fn item_light_and_color_change_whole_image() {
     );
     let light_diff = mean_abs_diff(&base, &light, WHOLE);
     println!("item 5 light: whole-image mean |Δ| = {light_diff:.5}");
-    assert!(light_diff > 0.005, "光影调整必须改变整图，实测 {light_diff}");
+    assert!(
+        light_diff > 0.005,
+        "光影调整必须改变整图，实测 {light_diff}"
+    );
 
     let color = render(
         &base,
@@ -357,7 +361,10 @@ fn item_light_and_color_change_whole_image() {
     );
     let color_diff = mean_abs_diff(&base, &color, WHOLE);
     println!("item 6 color: whole-image mean |Δ| = {color_diff:.5}");
-    assert!(color_diff > 0.002, "照片色调必须改变整图，实测 {color_diff}");
+    assert!(
+        color_diff > 0.002,
+        "照片色调必须改变整图，实测 {color_diff}"
+    );
 }
 
 #[test]
@@ -605,9 +612,21 @@ fn one_click_three_modes_are_visible_and_balanced() {
         );
     }
 
-    assert!(cheek_diffs[0] >= 0.008, "自然档脸颊变化不足：{}", cheek_diffs[0]);
-    assert!(cheek_diffs[1] >= 0.015, "精致档脸颊变化不足：{}", cheek_diffs[1]);
-    assert!(cheek_diffs[2] >= 0.020, "高级档脸颊变化不足：{}", cheek_diffs[2]);
+    assert!(
+        cheek_diffs[0] >= 0.008,
+        "自然档脸颊变化不足：{}",
+        cheek_diffs[0]
+    );
+    assert!(
+        cheek_diffs[1] >= 0.015,
+        "精致档脸颊变化不足：{}",
+        cheek_diffs[1]
+    );
+    assert!(
+        cheek_diffs[2] >= 0.020,
+        "高级档脸颊变化不足：{}",
+        cheek_diffs[2]
+    );
     assert!(cheek_diffs[1] > cheek_diffs[0], "精致档必须强于自然档");
     assert!(cheek_diffs[2] > cheek_diffs[1], "高级档必须强于精致档");
     // 组间比：最强档 / 最弱档 ≥ 1.4，证明三档不是同一个结果套三份文案。
@@ -657,7 +676,11 @@ fn one_click_texture_flat_and_exposure_gradient() {
         .iter()
         .map(|m| one_click_tonal(std::slice::from_ref(&exposure), *m).exposure)
         .collect();
-    assert_eq!(exposures, vec![4.0, 6.5, 8.0], "三档曝光必须分层：{exposures:?}");
+    assert_eq!(
+        exposures,
+        vec![4.0, 6.5, 8.0],
+        "三档曝光必须分层：{exposures:?}"
+    );
 
     // texture/detail 固定用满档剖面 × severity，不乘档位增益。
     let suggested = BeautyParams {
@@ -702,7 +725,10 @@ fn one_click_turning_off_an_item_removes_its_effect() {
     let full_cheek = mean_abs_diff(&base, &full_img, CHEEK);
     let off_cheek = mean_abs_diff(&base, &skin_off_img, CHEEK);
     println!("skin off: gap={skin_gap:.5} full={full_cheek:.5} off={off_cheek:.5}");
-    assert!(skin_gap > 0.001, "关闭磨皮后该项效果应消失，实测 {skin_gap}");
+    assert!(
+        skin_gap > 0.001,
+        "关闭磨皮后该项效果应消失，实测 {skin_gap}"
+    );
     assert!(off_cheek < full_cheek, "关闭磨皮后脸颊变化应减小");
 
     // 关掉「祛痘祛斑」：用干净的「肤底 + 三个暗斑」fixture 单独看这一项，
@@ -710,7 +736,10 @@ fn one_click_turning_off_an_item_removes_its_effect() {
     let spot_base = with_spots(skin_image());
     let (spot_suggested, spot_density) = one_click_analyze(&spot_base);
     let spot_full = one_click_beauty(&spot_suggested, spot_density, OneClickMode::Advanced);
-    let spot_full_img = render(&spot_base, &params_for(spot_full.clone(), &EditParams::default()));
+    let spot_full_img = render(
+        &spot_base,
+        &params_for(spot_full.clone(), &EditParams::default()),
+    );
     let spot_blemish = spot_full.blemish;
     let mut blemish_off = spot_full;
     blemish_off.blemish = 0.0;
@@ -718,8 +747,14 @@ fn one_click_turning_off_an_item_removes_its_effect() {
     blemish_off.blackheads = 0.0;
     let blemish_off_img = render(&spot_base, &params_for(blemish_off, &EditParams::default()));
     let blemish_gap = mean_abs_diff(&spot_full_img, &blemish_off_img, SPOTS);
-    println!("blemish off: blemish={:.1} gap={blemish_gap:.5}", spot_blemish);
-    assert!(blemish_gap > 0.001, "关闭祛痘后该项效果应消失，实测 {blemish_gap}");
+    println!(
+        "blemish off: blemish={:.1} gap={blemish_gap:.5}",
+        spot_blemish
+    );
+    assert!(
+        blemish_gap > 0.001,
+        "关闭祛痘后该项效果应消失，实测 {blemish_gap}"
+    );
 }
 
 #[test]
@@ -742,5 +777,8 @@ fn one_click_undo_is_byte_identical_to_original() {
     let undone = render(&base, &original);
     assert_eq!(before.as_raw(), undone.as_raw(), "撤销后必须字节级回到原图");
     // 真正中性（faces=[]）时直接复用原图，不经过引擎。
-    assert_eq!(base.as_raw(), render(&base, &EditParams::default()).as_raw());
+    assert_eq!(
+        base.as_raw(),
+        render(&base, &EditParams::default()).as_raw()
+    );
 }

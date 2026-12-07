@@ -112,7 +112,9 @@ fn real_photos() -> Vec<PathBuf> {
             .filter(|path| {
                 path.extension()
                     .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png"))
+                    .is_some_and(|ext| {
+                        matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
+                    })
             })
             .collect(),
         Err(error) => {
@@ -129,7 +131,9 @@ fn preprocess(image: &DynamicImage) -> (Vec<f32>, [u32; 2]) {
     let side = image.width().min(image.height());
     let x = (image.width() - side) / 2;
     let y = (image.height() - side) / 2;
-    let crop = image.crop_imm(x, y, side, side).resize_exact(SIDE, SIDE, FilterType::Triangle);
+    let crop = image
+        .crop_imm(x, y, side, side)
+        .resize_exact(SIDE, SIDE, FilterType::Triangle);
     let plane = (SIDE * SIDE) as usize;
     let mut data = vec![0f32; 3 * plane];
     for (index, pixel) in crop.to_rgb8().pixels().enumerate() {
@@ -169,11 +173,7 @@ fn colorize(classes: &[u8]) -> RgbImage {
     let mut output = RgbImage::new(SIDE, SIDE);
     for (index, class) in classes.iter().enumerate() {
         let color = PALETTE[(*class as usize).min(CLASSES - 1)];
-        output.put_pixel(
-            (index as u32) % SIDE,
-            (index as u32) / SIDE,
-            Rgb(color),
-        );
+        output.put_pixel((index as u32) % SIDE, (index as u32) / SIDE, Rgb(color));
     }
     output
 }
@@ -233,7 +233,9 @@ fn run(
 fn median_95_p95(mut values: Vec<f64>) -> (f64, f64) {
     values.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let median = values[values.len() / 2];
-    let index = ((values.len() as f64 * 0.95).ceil() as usize).saturating_sub(1).min(values.len() - 1);
+    let index = ((values.len() as f64 * 0.95).ceil() as usize)
+        .saturating_sub(1)
+        .min(values.len() - 1);
     (median, values[index])
 }
 
@@ -279,10 +281,10 @@ fn profile_run(
             .get("args")
             .and_then(|args| args.get("provider"))
             .and_then(|value| value.as_str())
-            .or_else(|| {
+            .or(
                 // CPU EP 的部分 ORT 版本不写 provider 字段：Node 事件默认 CPU。
-                Some("CPUExecutionProvider")
-            })
+                Some("CPUExecutionProvider"),
+            )
         {
             *counts.entry(provider.to_string()).or_insert(0) += 1;
         }
@@ -314,7 +316,8 @@ fn s1_1_ort_selfie_real_photos_evidence() {
 
     // ① 走生产准入链（许可 → 存在 → SHA → 契约 → ORT load），真实加载计时。
     let load_started = Instant::now();
-    let plan = onnx::load_from_spec(&spec, &locate::dev_base_dirs()).expect("selfie 准入链必须成功");
+    let plan =
+        onnx::load_from_spec(&spec, &locate::dev_base_dirs()).expect("selfie 准入链必须成功");
     let load_ms = load_started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(plan.backend, "onnxruntime-cpu", "默认 provider 必须是 CPU");
     assert_eq!(plan.sha256, spec.sha256);
@@ -393,7 +396,10 @@ fn s1_1_ort_selfie_real_photos_evidence() {
         let tract_logits = run(&tract, &tract_plan, &input).expect("tract 对照推理");
         let tract_diff = max_abs_diff(&cpu_logits, &tract_logits);
         let tract_agreement = top1_agreement(&cpu_logits, &tract_logits);
-        assert!(tract_diff < 1e-3, "{file} ORT vs tract 差异过大：{tract_diff}");
+        assert!(
+            tract_diff < 1e-3,
+            "{file} ORT vs tract 差异过大：{tract_diff}"
+        );
         assert!(tract_agreement > 0.999, "{file} ORT vs tract top1 不一致");
 
         // ④ 与 CoreML 对照（可选）。
@@ -417,8 +423,7 @@ fn s1_1_ort_selfie_real_photos_evidence() {
         for class in &classes {
             histogram[*class as usize] += 1;
         }
-        let skin_share =
-            (histogram[2] + histogram[3]) as f64 / (SIDE * SIDE) as f64;
+        let skin_share = (histogram[2] + histogram[3]) as f64 / (SIDE * SIDE) as f64;
 
         let mut side_by_side = RgbImage::new(SIDE * 2, SIDE);
         let original = image
@@ -472,8 +477,14 @@ fn s1_1_ort_selfie_real_photos_evidence() {
     }
 
     let loads: Vec<f64> = evidence.iter().map(|photo| photo.ort_cpu_load_ms).collect();
-    let medians: Vec<f64> = evidence.iter().map(|photo| photo.ort_cpu_warm_median_ms).collect();
-    let p95s: Vec<f64> = evidence.iter().map(|photo| photo.ort_cpu_warm_p95_ms).collect();
+    let medians: Vec<f64> = evidence
+        .iter()
+        .map(|photo| photo.ort_cpu_warm_median_ms)
+        .collect();
+    let p95s: Vec<f64> = evidence
+        .iter()
+        .map(|photo| photo.ort_cpu_warm_p95_ms)
+        .collect();
     let median_load = median_95_p95(loads).0;
     let median_warm = median_95_p95(medians).0;
     let median_p95 = median_95_p95(p95s).0;
@@ -514,8 +525,8 @@ fn s1_1_ort_selfie_real_photos_evidence() {
         );
     }
 
-    let runtime = lumi_retouch_lib::ai_engine::inference::ort_backend::runtime_info()
-        .expect("运行时证据");
+    let runtime =
+        lumi_retouch_lib::ai_engine::inference::ort_backend::runtime_info().expect("运行时证据");
     let report = Evidence {
         runtime: runtime.ort_info,
         dylib_path: runtime.dylib_path,
@@ -563,8 +574,8 @@ fn s1_1_ort_coreml_available_is_reported() {
     if !cfg!(target_os = "macos") {
         return;
     }
-    let info = lumi_retouch_lib::ai_engine::inference::ort_backend::runtime_info()
-        .expect("运行时证据");
+    let info =
+        lumi_retouch_lib::ai_engine::inference::ort_backend::runtime_info().expect("运行时证据");
     eprintln!(
         "ORT {} | dylib={} | coreml_available={}",
         info.ort_info, info.dylib_path, info.coreml_ep_available

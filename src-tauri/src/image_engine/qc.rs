@@ -171,8 +171,9 @@ impl QcReport {
         for face in &face_qc {
             summary.skin_pixels = summary.skin_pixels.saturating_add(face.skin_pixels);
             summary.fused_pixels = summary.fused_pixels.saturating_add(face.fused_pixels);
-            summary.max_over_smooth_risk =
-                summary.max_over_smooth_risk.max(finite(face.over_smooth_risk));
+            summary.max_over_smooth_risk = summary
+                .max_over_smooth_risk
+                .max(finite(face.over_smooth_risk));
             summary.max_protected_leak =
                 summary.max_protected_leak.max(finite(face.protected_leak));
             if face.skin_pixels == 0 {
@@ -249,7 +250,8 @@ pub fn metric_catalog() -> Vec<QcMetricInfo> {
             key: "overSmoothRisk",
             class: QcMetricClass::VisualProxy,
             unit: "0..1",
-            description: "retouch 上报的过度磨皮风险（结构量 + 经验阈值）。当前实现标定不可靠，仅透传。",
+            description:
+                "retouch 上报的过度磨皮风险（结构量 + 经验阈值）。当前实现标定不可靠，仅透传。",
         },
         QcMetricInfo {
             key: "protectedLeak",

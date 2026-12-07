@@ -437,10 +437,7 @@ fn apply_operation(raw: &mut Value, operation: &Operation) -> Result<(), ChangeS
         }
         Operation::UpdateManualMask { photo, patch } => {
             let index = photo_index(raw, photo)?;
-            ensure_patch(
-                patch,
-                &struct_keys::<ManualMask>(ManualMask::default()),
-            )?;
+            ensure_patch(patch, &struct_keys::<ManualMask>(ManualMask::default()))?;
             let target = raw["photos"][index]["params"]["manualMask"]
                 .as_object_mut()
                 .ok_or_else(|| invalid(format!("{photo} 缺少 params.manualMask")))?;
@@ -636,7 +633,8 @@ fn apply_operation(raw: &mut Value, operation: &Operation) -> Result<(), ChangeS
                 .as_array_mut()
                 .ok_or_else(|| invalid("项目缺少 photos"))?;
             let before = photos.len();
-            photos.retain(|entry| entry.get("path").and_then(Value::as_str) != Some(photo.as_str()));
+            photos
+                .retain(|entry| entry.get("path").and_then(Value::as_str) != Some(photo.as_str()));
             if photos.len() == before {
                 return Err(not_found(format!("照片 {photo}")));
             }
@@ -780,10 +778,12 @@ fn source_keys() -> BTreeSet<String> {
 }
 
 fn mask_keys() -> BTreeSet<String> {
-    ["id", "name", "kind", "enabled", "invert", "feather", "opacity", "points"]
-        .iter()
-        .map(|key| key.to_string())
-        .collect()
+    [
+        "id", "name", "kind", "enabled", "invert", "feather", "opacity", "points",
+    ]
+    .iter()
+    .map(|key| key.to_string())
+    .collect()
 }
 
 /// Debug 构建的持久化往返断言：
@@ -851,7 +851,12 @@ fn compare_values(path: &str, left: &Value, right: &Value, out: &mut Vec<String>
         }
         (Value::Array(a), Value::Array(b)) => {
             if a.len() != b.len() {
-                out.push(format!("{} 长度不同（{} != {}）", label(path), a.len(), b.len()));
+                out.push(format!(
+                    "{} 长度不同（{} != {}）",
+                    label(path),
+                    a.len(),
+                    b.len()
+                ));
                 return;
             }
             for (index, (a, b)) in a.iter().zip(b.iter()).enumerate() {
@@ -968,10 +973,7 @@ mod tests {
         assert_eq!(doc.photos[0].params.exposure, 12.0);
         assert_eq!(doc.photos[0].params.contrast, 0.0);
         assert_eq!(doc.photos[0].source_hash, "abc");
-        assert_eq!(
-            doc.photos[0].extra.get("futurePhotoField"),
-            Some(&json!(7))
-        );
+        assert_eq!(doc.photos[0].extra.get("futurePhotoField"), Some(&json!(7)));
         assert_eq!(
             doc.photos[0].params.extra.get("futureParamField"),
             Some(&json!({ "keep": true }))

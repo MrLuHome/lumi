@@ -156,8 +156,8 @@ pub fn apply_texture_recovery(orig_rgb: &[f32], processed_rgb: &mut [f32], recov
         let keep = 1.0 - r;
         for c in 0..3 {
             let idx = i * 3 + c;
-            processed_rgb[idx] = (orig_rgb[idx] + (processed_rgb[idx] - orig_rgb[idx]) * keep)
-                .clamp(0.0, 1.0);
+            processed_rgb[idx] =
+                (orig_rgb[idx] + (processed_rgb[idx] - orig_rgb[idx]) * keep).clamp(0.0, 1.0);
         }
     }
 }
@@ -198,7 +198,10 @@ mod tests {
             &CancelToken::default(),
         )
         .unwrap();
-        let right: f32 = (0..n).filter(|i| (*i as u32 % w) >= w / 2).map(|i| recovery[i]).sum::<f32>()
+        let right: f32 = (0..n)
+            .filter(|i| (*i as u32 % w) >= w / 2)
+            .map(|i| recovery[i])
+            .sum::<f32>()
             / (n / 2) as f32;
         let left_clean: f32 = (0..n)
             .filter(|i| ((*i as u32) % w) < w / 4)
@@ -250,7 +253,7 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let i = (y * w + x) as usize;
-                if x >= 40 && x < 60 {
+                if (40..60).contains(&x) {
                     let checker = ((x / 2 + y / 2) % 2) as f32;
                     orig[i] = 0.5 + (checker - 0.5) * 0.09;
                     flat[i] = 0.5;

@@ -10,8 +10,8 @@
 //! 这是「色彩统计匹配」，不是生成式 AI；报告里明确写出采样点与保护像素数。
 
 use std::collections::hash_map::DefaultHasher;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
@@ -425,8 +425,14 @@ mod tests {
             protect_skin: false,
             protect_highlights: false,
         };
-        let report = match_colors(&mut image, &reference, &settings, None, &CancelToken::default())
-            .unwrap();
+        let report = match_colors(
+            &mut image,
+            &reference,
+            &settings,
+            None,
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert!(report.applied);
         assert!(report.applied_pixels > 0);
         let pixel = image.get_pixel(16, 16);
@@ -444,8 +450,14 @@ mod tests {
             strength: 0.0,
             ..Default::default()
         };
-        let report = match_colors(&mut image, &reference, &settings, None, &CancelToken::default())
-            .unwrap();
+        let report = match_colors(
+            &mut image,
+            &reference,
+            &settings,
+            None,
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert!(!report.applied);
         assert_eq!(image.as_raw(), before.as_raw());
     }
@@ -463,8 +475,14 @@ mod tests {
             protect_skin: false,
             protect_highlights: true,
         };
-        let report = match_colors(&mut image, &reference, &settings, None, &CancelToken::default())
-            .unwrap();
+        let report = match_colors(
+            &mut image,
+            &reference,
+            &settings,
+            None,
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert!(report.protected_highlight_pixels > 0);
         let after = image.get_pixel(8, 8);
         let delta = (after[0] as i32 - before.get_pixel(8, 8)[0] as i32).abs();
@@ -484,8 +502,14 @@ mod tests {
             protect_skin: true,
             protect_highlights: false,
         };
-        let report = match_colors(&mut image, &reference, &settings, Some(&skin), &CancelToken::default())
-            .unwrap();
+        let report = match_colors(
+            &mut image,
+            &reference,
+            &settings,
+            Some(&skin),
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert!(report.protected_skin_pixels > 0);
         let pixel = image.get_pixel(8, 8);
         // 肤色保护后蓝通道不会完全贴到参考图的极端蓝。

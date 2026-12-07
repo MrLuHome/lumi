@@ -169,6 +169,7 @@ pub fn run() {
             commands::segmentation::segmentation_capability,
             commands::segmentation::preview_subject_mask,
             commands::body::body_capability,
+            commands::body::detect_pose,
             commands::body::body_anchor_presets,
             commands::shape_plan::plan_face_shape,
             commands::shape_plan::plan_body_shape,

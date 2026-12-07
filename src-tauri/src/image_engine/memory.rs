@@ -64,7 +64,10 @@ mod tests {
     #[test]
     fn large_images_warn_with_actionable_text() {
         let warning = memory_warning(7300, 5480).expect("40MP 应提示");
-        assert!(warning.contains("40.0MP") || warning.contains("40.0"), "{warning}");
+        assert!(
+            warning.contains("40.0MP") || warning.contains("40.0"),
+            "{warning}"
+        );
         assert!(warning.contains("峰值内存"), "{warning}");
         assert!(warning.contains("不会阻止导出"), "{warning}");
     }

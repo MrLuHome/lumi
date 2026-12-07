@@ -75,7 +75,7 @@ pub fn treat_eye_area(
                 }
                 // 单像素提亮上限 12 L*（黑眼圈通常 5–10 L*），避免局部过曝；
                 // 系数 0.70 使满强度、权重 0.85 时仍留有余量，观感自然。
-                let lift = (cheek_lstar - lab[0]).max(0.0).min(12.0) * 0.70 * amount * weight;
+                let lift = (cheek_lstar - lab[0]).clamp(0.0, 12.0) * 0.70 * amount * weight;
                 lab[0] += lift;
                 lab[0] = lab[0].min(96.0);
                 // 降低偏紫/偏蓝的色度，避免眼下发青。

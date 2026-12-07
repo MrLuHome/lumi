@@ -25,9 +25,7 @@ use lumi_retouch_lib::ai_engine::skin_segmentation::{self, build_skin_mask};
 use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
-use lumi_retouch_lib::image_engine::params::{
-    BeautyParams, EditParams, FaceBeauty, ManualMask,
-};
+use lumi_retouch_lib::image_engine::params::{BeautyParams, EditParams, FaceBeauty, ManualMask};
 use lumi_retouch_lib::image_engine::pipeline;
 
 // ────────────────────────────── 素材与输出 ──────────────────────────────
@@ -100,8 +98,8 @@ fn high_freq_energy(image: &Image16, mask: &skin_segmentation::SkinMask) -> f32 
             }
             let c = image.get_pixel(x, y).0;
             let mut lap = 0f64;
-            for ch in 0..3 {
-                let center = c[ch] as f64;
+            for (ch, &center_u16) in c.iter().enumerate().take(3) {
+                let center = center_u16 as f64;
                 let neigh = image.get_pixel(x - 1, y).0[ch] as f64
                     + image.get_pixel(x + 1, y).0[ch] as f64
                     + image.get_pixel(x, y - 1).0[ch] as f64
@@ -146,11 +144,7 @@ fn mask_coverage(mask: &skin_segmentation::SkinMask) -> f32 {
 /// - gain：texture/detail 固定 1，其余乘 MODE_FACTOR
 /// - severity = 0.85 + 0.3 × clamp(suggested / AI_SUGGEST_CAP, 0, 1)
 /// - overall = strength/100（默认 100）
-fn tier_beauty(
-    mode: &str,
-    skin_smooth_suggested: f32,
-    blemish_density: f32,
-) -> BeautyParams {
+fn tier_beauty(mode: &str, skin_smooth_suggested: f32, blemish_density: f32) -> BeautyParams {
     let factor = match mode {
         "natural" => 0.45,
         "refined" => 0.70,
@@ -177,10 +171,8 @@ fn tier_beauty(
     let mut p = BeautyParams::default();
     let has_blemish = blemish_density >= 0.003;
     for (key, peak, cap) in peaks {
-        if key.starts_with("blemish") || key == "spots" || key == "blackheads" {
-            if !has_blemish {
-                continue;
-            }
+        if (key.starts_with("blemish") || key == "spots" || key == "blackheads") && !has_blemish {
+            continue;
         }
         // 用 skin_smooth 的建议值近似所有字段的问题严重度（审计基线足够）。
         let sev = severity(skin_smooth_suggested, cap);
@@ -215,12 +207,7 @@ fn save_png(image: &Image16, path: &Path) {
     let mut buf = RgbaImage::new(image.width(), image.height());
     for (x, y, px) in buf.enumerate_pixels_mut() {
         let p = image.get_pixel(x, y).0;
-        *px = Rgba([
-            (p[0] >> 8) as u8,
-            (p[1] >> 8) as u8,
-            (p[2] >> 8) as u8,
-            255,
-        ]);
+        *px = Rgba([(p[0] >> 8) as u8, (p[1] >> 8) as u8, (p[2] >> 8) as u8, 255]);
     }
     buf.save(path).expect("写 PNG");
 }
@@ -256,8 +243,12 @@ fn save_diff(before: &Image16, after: &Image16, path: &Path) {
 /// 局部放大裁剪（便于人眼检查毛孔/纹理）。
 fn crop(image: &Image16, cx: u32, cy: u32, size: u32) -> Image16 {
     let half = size / 2;
-    let x0 = cx.saturating_sub(half).min(image.width().saturating_sub(size.min(image.width())));
-    let y0 = cy.saturating_sub(half).min(image.height().saturating_sub(size.min(image.height())));
+    let x0 = cx
+        .saturating_sub(half)
+        .min(image.width().saturating_sub(size.min(image.width())));
+    let y0 = cy
+        .saturating_sub(half)
+        .min(image.height().saturating_sub(size.min(image.height())));
     let w = size.min(image.width() - x0);
     let h = size.min(image.height() - y0);
     let mut out: Image16 = Image16::new(w, h);
@@ -283,7 +274,11 @@ fn detect_first(image: &Image16) -> Option<FaceFrame> {
         )
         .ok()?;
     let detected = result.faces.into_iter().next()?;
-    Some(FaceFrame::from_detected(&detected, image.width(), image.height()))
+    Some(FaceFrame::from_detected(
+        &detected,
+        image.width(),
+        image.height(),
+    ))
 }
 
 #[test]
@@ -293,7 +288,11 @@ fn phase0_beauty_baseline() {
     let mut rows = Vec::new();
 
     for (name, path) in samples() {
-        assert!(path.is_file(), "缺少审计素材（任务书 §12.1）：{}", path.display());
+        assert!(
+            path.is_file(),
+            "缺少审计素材（任务书 §12.1）：{}",
+            path.display()
+        );
         let decoded = decoder::decode(&path).expect("解码");
         // 基线统一到 1600px 长边（与预览路径一致），保证可重复。
         let working = fit_within(&decoded.image, 1600);
@@ -314,10 +313,10 @@ fn phase0_beauty_baseline() {
         save_mask(&mask, &dir.join(format!("{name}_skinmask.png")));
 
         // 五官保护检查：蒙版在眼睛/鼻子/嘴上的权重越大，越可能把五官当皮肤磨掉。
-        let alpha_at_px = |p: (f32, f32)| -> f32 {
-            mask.at(p.0.max(0.0) as u32, p.1.max(0.0) as u32)
-        };
-        let eye_alpha = ((alpha_at_px(geometry.eyes[0]) + alpha_at_px(geometry.eyes[1])) / 2.0) as f64;
+        let alpha_at_px =
+            |p: (f32, f32)| -> f32 { mask.at(p.0.max(0.0) as u32, p.1.max(0.0) as u32) };
+        let eye_alpha =
+            ((alpha_at_px(geometry.eyes[0]) + alpha_at_px(geometry.eyes[1])) / 2.0) as f64;
         let nose_alpha = alpha_at_px(geometry.nose) as f64;
         let mouth_alpha =
             ((alpha_at_px(geometry.mouth[0]) + alpha_at_px(geometry.mouth[1])) / 2.0) as f64;
@@ -349,7 +348,11 @@ fn phase0_beauty_baseline() {
             let hf_keep = if base_hf > 0.0 { hf / base_hf } else { 1.0 };
 
             save_png(&rendered, &dir.join(format!("{name}_{mode}.png")));
-            save_diff(&working, &rendered, &dir.join(format!("{name}_{mode}_diff.png")));
+            save_diff(
+                &working,
+                &rendered,
+                &dir.join(format!("{name}_{mode}_diff.png")),
+            );
 
             tier_rows.push(json!({
                 "mode": mode,

@@ -259,7 +259,7 @@ fn run_face_detect(ctx: &SegContext, start: Instant) -> AppResult<SegOutput> {
         .faces
         .iter()
         .map(|face| FaceFrame::from_detected(face, width, height))
-        .filter(|frame| is_trustworthy_detection(frame))
+        .filter(is_trustworthy_detection)
         .collect();
     let boxes: Vec<SegBox> = frames
         .iter()
@@ -375,17 +375,18 @@ mod tests {
             SegTask::Teeth,
             SegTask::Object,
         ] {
-            assert!(
-                caps.iter().any(|c| c.task == task),
-                "能力表缺少 {:?}",
-                task
-            );
+            assert!(caps.iter().any(|c| c.task == task), "能力表缺少 {:?}", task);
         }
     }
 
     #[test]
     fn missing_tasks_have_honest_reasons() {
-        for task in [SegTask::Person, SegTask::Sky, SegTask::Teeth, SegTask::Object] {
+        for task in [
+            SegTask::Person,
+            SegTask::Sky,
+            SegTask::Teeth,
+            SegTask::Object,
+        ] {
             let cap = capabilities().into_iter().find(|c| c.task == task).unwrap();
             assert!(!cap.available);
             assert!(cap.reason.is_some());

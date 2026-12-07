@@ -23,7 +23,9 @@ pub enum Verdict3 {
     Allowed,
     NotAllowed,
     /// 未核实：必须携带「该去核对什么」，避免只留一个含糊的“未知”。
-    Unverified { what_to_check: &'static str },
+    Unverified {
+        what_to_check: &'static str,
+    },
 }
 
 impl Verdict3 {
@@ -139,11 +141,8 @@ impl LicenseRecord {
 }
 
 /// 需要参与闸门判定的三个字段（训练数据许可不阻塞分发，只做披露）。
-const GATED_FIELDS: [(&str, usize); 3] = [
-    ("weights", 0),
-    ("commercialUse", 1),
-    ("redistribution", 2),
-];
+const GATED_FIELDS: [(&str, usize); 3] =
+    [("weights", 0), ("commercialUse", 1), ("redistribution", 2)];
 
 fn gated_verdict(record: &LicenseRecord, index: usize) -> Verdict3 {
     match index {
@@ -178,7 +177,11 @@ fn failure_for(
 /// - `UserImported`（用户自备，Q1 裁决）：只拦 `NotAllowed`，`Unverified` 放行并
 ///   在状态里标注「未审核 · 仅本地」。这与 `ModelHub::license_state` 恒返回
 ///   `UserUnverified` 的既有语义一致，不会让已有的导入功能失效。
-pub fn gate(origin: ModelOrigin, record: &LicenseRecord, model_id: &str) -> Result<(), ModelFailure> {
+pub fn gate(
+    origin: ModelOrigin,
+    record: &LicenseRecord,
+    model_id: &str,
+) -> Result<(), ModelFailure> {
     // ① 明确禁止的一律先拒（与来源无关）。
     for (field, index) in GATED_FIELDS {
         let verdict = gated_verdict(record, index);
@@ -280,7 +283,10 @@ mod tests {
         let bad = record(Verdict3::NotAllowed, ALLOWED, ALLOWED, ALLOWED);
         let failure = gate(ModelOrigin::Builtin, &bad, "m").unwrap_err();
         assert!(failure.is_permanent());
-        assert_eq!(license_state(ModelOrigin::Builtin, &bad), LicenseState::Prohibited);
+        assert_eq!(
+            license_state(ModelOrigin::Builtin, &bad),
+            LicenseState::Prohibited
+        );
     }
 
     #[test]

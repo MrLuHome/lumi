@@ -126,6 +126,8 @@ pub fn refine_mask_with_face_parsing(
     let skin = &parsed.skin;
     let mut alpha = base.alpha.clone();
     let (mask_x0, mask_y0) = (base.x0, base.y0);
+    let mut base_skin_count = 0usize;
+    let mut kept_skin_count = 0usize;
     for row in 0..base.height {
         for column in 0..base.width {
             let x = mask_x0 + column as i32;
@@ -133,14 +135,29 @@ pub fn refine_mask_with_face_parsing(
             if x < 0 || y < 0 {
                 continue;
             }
+            let index = row as usize * base.width as usize + column as usize;
+            let was_skin = base.alpha[index] > 0.5;
+            if was_skin {
+                base_skin_count += 1;
+            }
             let (x, y) = (x as u32, y as u32);
             if head.at(x, y) <= 0.5 {
+                if was_skin {
+                    kept_skin_count += 1;
+                }
                 continue;
             }
             let fine = skin.at(x, y).clamp(0.0, 1.0);
-            let index = row as usize * base.width as usize + column as usize;
             alpha[index] *= fine;
+            if was_skin && alpha[index] > 0.5 {
+                kept_skin_count += 1;
+            }
         }
+    }
+    // 若 19 类分区把原皮肤蒙版的大部分区域误判为非皮肤（例如合成纯色图或极端遮挡），
+    // 说明可选分区模型对该图失效，保留原蒙版而不是把皮肤整片清零。
+    if base_skin_count > 0 && (kept_skin_count as f32 / base_skin_count as f32) < 0.35 {
+        return base;
     }
     SkinMask {
         x0: base.x0,
@@ -150,7 +167,6 @@ pub fn refine_mask_with_face_parsing(
         alpha,
     }
 }
-
 
 /// 由人类解析结果生成皮肤蒙版。
 ///
@@ -238,12 +254,8 @@ pub(crate) fn face_bbox(
     let margin = d * 0.35;
     let x0 = (min_x - margin).floor().max(0.0) as i32;
     let y0 = (min_y - margin).floor().max(0.0) as i32;
-    let x1 = (max_x + margin)
-        .ceil()
-        .min(image_width.max(1) as f32) as i32;
-    let y1 = (max_y + margin)
-        .ceil()
-        .min(image_height.max(1) as f32) as i32;
+    let x1 = (max_x + margin).ceil().min(image_width.max(1) as f32) as i32;
+    let y1 = (max_y + margin).ceil().min(image_height.max(1) as f32) as i32;
     (x0, y0, (x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32)
 }
 
@@ -323,9 +335,7 @@ fn geometry_alpha(
 /// 五官局部坐标（眼/鼻/嘴），几何与模型两条路径共用。
 // 返回 4 个局部坐标点；就地放行类型复杂度 lint，避免为一个调用点引入别名。
 #[allow(clippy::type_complexity)]
-fn feature_points(
-    geometry: &FaceGeometry,
-) -> ((f32, f32), (f32, f32), (f32, f32), (f32, f32)) {
+fn feature_points(geometry: &FaceGeometry) -> ((f32, f32), (f32, f32), (f32, f32), (f32, f32)) {
     let [eye_right, eye_left] = geometry.eyes;
     let eye_right_local = geometry.to_local(eye_right.0, eye_right.1);
     let eye_left_local = geometry.to_local(eye_left.0, eye_left.1);
@@ -412,7 +422,10 @@ fn finalize_mask(
     // 而融合只写 ROI 内 → bbox 底边/侧边可能出现一条直线接缝。
     // 只在 ROI 不贴图像边（外面还有像素）时，把边界 2px 线性收敛到 0；
     // 贴图像边的方向不收敛（外面没有像素，收敛反而会切掉可见皮肤）。
-    let ramp = 2u32.min(width.saturating_sub(1) / 2).min(height.saturating_sub(1) / 2).max(1);
+    let ramp = 2u32
+        .min(width.saturating_sub(1) / 2)
+        .min(height.saturating_sub(1) / 2)
+        .max(1);
     let interior_left = x0 > 0;
     let interior_right = (x0 as i64 + width as i64) < image_width as i64;
     let interior_top = y0 > 0;
@@ -834,8 +847,8 @@ mod tests {
         let geometry_alpha = geometry_alpha(&image, &geometry, x0, y0, width, height);
 
         let index_of = |point: (f32, f32)| -> usize {
-            ((point.1 as i32 - y0).max(0) as u32 * width
-                + (point.0 as i32 - x0).max(0) as u32) as usize
+            ((point.1 as i32 - y0).max(0) as u32 * width + (point.0 as i32 - x0).max(0) as u32)
+                as usize
         };
         let cheek = index_of(geometry.from_local(0.45, 0.35));
         let eye = index_of(geometry.eyes[0]);

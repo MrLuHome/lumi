@@ -14,7 +14,9 @@ fn main() {
             );
         }
         Some(flag) if flag == predict => {
-            std::process::exit(lumi_retouch_lib::face_intelligence::eval_export::run_cli(&argv));
+            std::process::exit(lumi_retouch_lib::face_intelligence::eval_export::run_cli(
+                &argv,
+            ));
         }
         _ => {}
     }

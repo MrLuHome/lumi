@@ -39,7 +39,11 @@ fn mean_rgb(image: &Image16) -> [f64; 3] {
         }
         count += 1;
     }
-    [sum[0] / count as f64, sum[1] / count as f64, sum[2] / count as f64]
+    [
+        sum[0] / count as f64,
+        sum[1] / count as f64,
+        sum[2] / count as f64,
+    ]
 }
 
 fn params(reference: &str, strength: f32) -> EditParams {
@@ -83,7 +87,10 @@ fn real_photo_reference_applies_and_reports() {
     let shift = (0..3)
         .map(|index| (after[index] - before[index]).abs())
         .fold(0.0f64, f64::max);
-    assert!(shift > 1e-4, "mean RGB should shift, before={before:?} after={after:?}");
+    assert!(
+        shift > 1e-4,
+        "mean RGB should shift, before={before:?} after={after:?}"
+    );
     // 参考图差异应被真实读取：LAB 均值来自参考照片而不是零。
     assert!(matched.reference_mean_lab[0] > 0.0);
 }
@@ -140,9 +147,11 @@ fn synthetic_warm_reference_pulls_blue_source_warm() {
         Rgba([30000u16 + (x as u16) * 20, 32000, 42000, 65535])
     });
     let reference_path = std::env::temp_dir().join("lumi_color_match_ref.png");
-    ImageBuffer::from_fn(32, 32, |_, _| Rgba([62000u16, 40000u16, 22000u16, 65535u16]))
-        .save(&reference_path)
-        .unwrap();
+    ImageBuffer::from_fn(32, 32, |_, _| {
+        Rgba([62000u16, 40000u16, 22000u16, 65535u16])
+    })
+    .save(&reference_path)
+    .unwrap();
     let before = mean_rgb(&source);
     let (rendered, report) = pipeline::render_with_report(
         &source,
@@ -178,7 +187,12 @@ fn report_serializes_camel_case() {
     )
     .unwrap();
     let json = serde_json::to_string(&report.color_match.expect("report")).unwrap();
-    for key in ["appliedPixels", "referenceMeanLab", "lightTransfer", "protectedSkinPixels"] {
+    for key in [
+        "appliedPixels",
+        "referenceMeanLab",
+        "lightTransfer",
+        "protectedSkinPixels",
+    ] {
         assert!(json.contains(key), "missing {key}: {json}");
     }
 }

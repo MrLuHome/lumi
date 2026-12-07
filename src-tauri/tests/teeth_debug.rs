@@ -12,11 +12,16 @@ use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn yunet_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/models/yunet").join(MODEL_FILE)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources/models/yunet")
+        .join(MODEL_FILE)
 }
 
 #[test]
@@ -30,13 +35,17 @@ fn teeth_debug_passerby() {
     let image = fit_within(&decoded.image, 1600);
     let (w, h) = image.dimensions();
     let engine = FaceEngine::default();
-    let detected = engine.detect(&yunet_path(), &image, w, h, &mut |_, _| {}).unwrap();
+    let detected = engine
+        .detect(&yunet_path(), &image, w, h, &mut |_, _| {})
+        .unwrap();
     println!("faces={} image={}x{}", detected.faces.len(), w, h);
     let out = repo_root().join("docs/assets/ai_suite/stage3/debug");
     std::fs::create_dir_all(&out).unwrap();
     for (i, df) in detected.faces.iter().enumerate() {
         let face = FaceFrame::from_detected(df, w, h);
-        let Ok(geometry) = FaceGeometry::from_face(&face, w, h) else { continue };
+        let Ok(geometry) = FaceGeometry::from_face(&face, w, h) else {
+            continue;
+        };
         let mut copy = image.clone();
         let report = whiten_teeth(&mut copy, &geometry, 80.0, &CancelToken::default()).unwrap();
         let eye = geometry.eye_distance;

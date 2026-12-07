@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 
 use image::Rgba;
 use lumi_retouch_lib::ai_engine::face_frame::{FaceFrame, FaceGeometry, NormPoint};
-use lumi_retouch_lib::ai_engine::inference::{
-    InferenceBackend, OrtBackend, OrtExecutionProvider,
-};
+use lumi_retouch_lib::ai_engine::inference::{InferenceBackend, OrtBackend, OrtExecutionProvider};
 use lumi_retouch_lib::ai_engine::model_registry::builtin;
 use lumi_retouch_lib::ai_engine::model_registry::locate;
 use lumi_retouch_lib::ai_engine::skin_segmentation::onnx;
@@ -67,7 +65,10 @@ fn selfie_skin_contract_matches_the_actual_onnx_file() {
     // inspect() 只读结构、不编译 runnable；S1.1 起由零依赖 protobuf 解析器提供。
     let backend = OrtBackend::new(OrtExecutionProvider::Cpu).unwrap();
     let introspection = backend
-        .inspect(&path, &lumi_retouch_lib::image_engine::cancel::CancelToken::default())
+        .inspect(
+            &path,
+            &lumi_retouch_lib::image_engine::cancel::CancelToken::default(),
+        )
         .unwrap();
     assert_eq!(introspection.input_shapes(), vec![vec![1, 3, 256, 256]]);
     assert_eq!(introspection.output_shapes(), vec![vec![1, 6, 256, 256]]);
@@ -88,8 +89,8 @@ fn app_path_loads_real_onnx_and_runs_inference() {
     let image = skin_image(400, 400);
     let face = frame(400, 400);
     let geometry = FaceGeometry::from_face(&face, 400, 400).unwrap();
-    let mask = onnx::infer(&plan, &image, &geometry, &ManualMask::default())
-        .expect("应用路径推理失败");
+    let mask =
+        onnx::infer(&plan, &image, &geometry, &ManualMask::default()).expect("应用路径推理失败");
     assert!(mask.width > 0 && mask.height > 0);
     assert!(!mask.alpha.is_empty());
     assert!(
@@ -111,8 +112,8 @@ fn build_skin_mask_dispatches_to_the_model_branch_without_changing_signature() {
         status.method,
         "onnx:skin-parse-mediapipe-selfie-multiclass-256"
     );
-    let mask = build_skin_mask(&image, &face, &ManualMask::default())
-        .expect("分派到模型分支后不得失败");
+    let mask =
+        build_skin_mask(&image, &face, &ManualMask::default()).expect("分派到模型分支后不得失败");
     assert!(mask.width > 0);
     assert!(mask.height > 0);
 }
@@ -125,11 +126,15 @@ fn softmax_output_is_a_probability_distribution_not_raw_logits() {
     logits[0] = -1.4928; // 负数不能当概率使用
     logits[1] = 3.0486;
     let probabilities = onnx::softmax_classes(&logits).unwrap();
-    assert!(probabilities.iter().all(|value| *value >= 0.0 && *value <= 1.0));
+    assert!(probabilities
+        .iter()
+        .all(|value| *value >= 0.0 && *value <= 1.0));
     // 模型输出是 NCHW [1,6,256,256]：同一像素的 6 类概率在 class*pixels + pixel，
     // 不是相邻 6 个 flat 元素（后者是 6 个不同像素的同一类别）。
     for pixel in [0usize, 7, pixels - 1] {
-        let sum: f32 = (0..6).map(|class| probabilities[class * pixels + pixel]).sum();
+        let sum: f32 = (0..6)
+            .map(|class| probabilities[class * pixels + pixel])
+            .sum();
         assert!((sum - 1.0).abs() < 1e-5, "像素 {pixel} 概率和 {sum}");
     }
     let skin = onnx::skin_alpha_from_probs(&probabilities);
@@ -162,9 +167,8 @@ fn skin_mask_tracks_image_content_left_vs_right() {
     let probabilities = onnx::softmax_classes(&logits).unwrap();
     let skin = onnx::skin_alpha_from_probs(&probabilities);
 
-    let column = |x: usize| -> f32 {
-        (0..256usize).map(|y| skin[y * 256 + x]).sum::<f32>() / 256.0
-    };
+    let column =
+        |x: usize| -> f32 { (0..256usize).map(|y| skin[y * 256 + x]).sum::<f32>() / 256.0 };
     let left = column(64);
     let right = column(192);
     assert!(
@@ -268,7 +272,10 @@ fn failure_injection_never_panics_and_never_loads_untrusted_bytes() {
         ..builtin::SELFIE_SKIN.clone()
     };
     let error = onnx::load_from_spec(&bad_license, &locate::dev_base_dirs()).unwrap_err();
-    assert!(error.contains("不允许") || error.contains("许可"), "{error}");
+    assert!(
+        error.contains("不允许") || error.contains("许可"),
+        "{error}"
+    );
 
     // ② SHA 不符：即使文件是真实 ONNX，也必须拒绝。
     let bad_sha = ModelSpec {
@@ -279,9 +286,8 @@ fn failure_injection_never_panics_and_never_loads_untrusted_bytes() {
     assert!(error.contains("SHA256 不符"), "{error}");
 
     // ③ 权重缺失：不得 panic，报缺失。
-    let error =
-        onnx::load_from_spec(&builtin::SELFIE_SKIN, &[PathBuf::from("/nonexistent/lumi")])
-            .unwrap_err();
+    let error = onnx::load_from_spec(&builtin::SELFIE_SKIN, &[PathBuf::from("/nonexistent/lumi")])
+        .unwrap_err();
     assert!(error.contains("缺失"), "{error}");
 
     // ④ 非 ONNX 内容塞进正确路径：体积对齐、伪装头合法，也必须被 SHA 挡下。
@@ -289,7 +295,11 @@ fn failure_injection_never_panics_and_never_loads_untrusted_bytes() {
     let nested = dir.join(builtin::SELFIE_SKIN.dir);
     std::fs::create_dir_all(&nested).unwrap();
     let fake = nested.join(builtin::SELFIE_SKIN.file_name);
-    std::fs::write(&fake, vec![0x08u8; builtin::SELFIE_SKIN.size_bytes as usize]).unwrap();
+    std::fs::write(
+        &fake,
+        vec![0x08u8; builtin::SELFIE_SKIN.size_bytes as usize],
+    )
+    .unwrap();
     let error =
         onnx::load_from_spec(&builtin::SELFIE_SKIN, std::slice::from_ref(&dir)).unwrap_err();
     assert!(
@@ -299,7 +309,11 @@ fn failure_injection_never_panics_and_never_loads_untrusted_bytes() {
     std::fs::remove_dir_all(&dir).ok();
 
     // 所有注入之后，几何蒙版仍可用（不崩溃）。
-    let mask = build_skin_mask(&skin_image(300, 300), &frame(300, 300), &ManualMask::default())
-        .expect("模型失败必须回退几何蒙版而不是报错");
+    let mask = build_skin_mask(
+        &skin_image(300, 300),
+        &frame(300, 300),
+        &ManualMask::default(),
+    )
+    .expect("模型失败必须回退几何蒙版而不是报错");
     assert!(mask.active_pixels() > 0);
 }

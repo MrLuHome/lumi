@@ -91,7 +91,11 @@ fn reshape_for(image: &Image16, frame: &FaceFrame, style: SlimStyle) -> FaceResh
     }
 }
 
-fn render(image: &Image16, faces: &[FaceFrame], reshapes: Vec<FaceReshape>) -> (Image16, PipelineReport) {
+fn render(
+    image: &Image16,
+    faces: &[FaceFrame],
+    reshapes: Vec<FaceReshape>,
+) -> (Image16, PipelineReport) {
     let params = EditParams {
         reshape: reshapes,
         ..Default::default()
@@ -128,7 +132,14 @@ fn max_delta_in_face(before: &Image16, after: &Image16, face: &FaceFrame) -> f32
 }
 
 /// 区域逐字节一致（用于「椭圆外不动」断言）。
-fn region_is_identical(before: &Image16, after: &Image16, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+fn region_is_identical(
+    before: &Image16,
+    after: &Image16,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> bool {
     let (w, h) = before.dimensions();
     for y in y0.min(h - 1)..=y1.min(h - 1) {
         for x in x0.min(w - 1)..=x1.min(w - 1) {
@@ -142,8 +153,14 @@ fn region_is_identical(before: &Image16, after: &Image16, x0: u32, y0: u32, x1: 
 
 fn save_quad(before: &Image16, after: [&Image16; 3], center: (u32, u32), size: u32, path: &Path) {
     let half = size / 2;
-    let x0 = center.0.saturating_sub(half).min(before.width().saturating_sub(size));
-    let y0 = center.1.saturating_sub(half).min(before.height().saturating_sub(size));
+    let x0 = center
+        .0
+        .saturating_sub(half)
+        .min(before.width().saturating_sub(size));
+    let y0 = center
+        .1
+        .saturating_sub(half)
+        .min(before.height().saturating_sub(size));
     let mut strip: ImageBufferAlias = ImageBufferAlias::new(size * 4, size);
     for y in 0..size {
         for x in 0..size {
@@ -165,7 +182,10 @@ type ImageBufferAlias = image::ImageBuffer<Rgba<u16>, Vec<u16>>;
 
 fn landmark_px(frame: &FaceFrame, image: &Image16, index: usize) -> Option<(f32, f32)> {
     let point = frame.landmarks.get(index)?;
-    Some((point.x * image.width() as f32, point.y * image.height() as f32))
+    Some((
+        point.x * image.width() as f32,
+        point.y * image.height() as f32,
+    ))
 }
 
 #[test]
@@ -193,7 +213,11 @@ fn three_tiers_reshape_real_faces_feature_safe_and_free_of_artifacts() {
         let (eye_distance, eye_left, eye_right) = {
             let left = landmark_px(face, &image, 0).expect("左眼");
             let right = landmark_px(face, &image, 1).expect("右眼");
-            (((left.0 - right.0).powi(2) + (left.1 - right.1).powi(2)).sqrt(), left, right)
+            (
+                ((left.0 - right.0).powi(2) + (left.1 - right.1).powi(2)).sqrt(),
+                left,
+                right,
+            )
         };
         let cheek_center = (
             (eye_left.0 + eye_right.0) / 2.0,
@@ -206,11 +230,7 @@ fn three_tiers_reshape_real_faces_feature_safe_and_free_of_artifacts() {
             let reshape = reshape_for(&image, face, style);
             let reshape_for_mesh = reshape.clone();
             let (after, report) = render(&image, &faces, vec![reshape]);
-            let reshape_report = report
-                .reshape
-                .first()
-                .expect("应有瘦脸报告")
-                .clone();
+            let reshape_report = report.reshape.first().expect("应有瘦脸报告").clone();
             eprintln!(
                 "[stage3] {name}/{tier}: applied_scale={:.3} maxDisp={:.3} warped={} degraded={} minArea={:.2} maxArea={:.2} notes={:?}",
                 reshape_report.applied_scale,
@@ -222,7 +242,10 @@ fn three_tiers_reshape_real_faces_feature_safe_and_free_of_artifacts() {
                 reshape_report.notes,
             );
             // 档位必须真实作用且受质量门约束。
-            assert!(reshape_report.applied_scale > 0.2, "{name}/{tier}: 强度被压到几乎为 0");
+            assert!(
+                reshape_report.applied_scale > 0.2,
+                "{name}/{tier}: 强度被压到几乎为 0"
+            );
             assert!(
                 reshape_report.max_displacement_ratio > 0.005,
                 "{name}/{tier}: 位移比过小（{}），用户看不到效果",
@@ -233,7 +256,10 @@ fn three_tiers_reshape_real_faces_feature_safe_and_free_of_artifacts() {
                 "{name}/{tier}: 位移比过大（{}），有拉扯风险",
                 reshape_report.max_displacement_ratio
             );
-            assert!(reshape_report.warped_pixels > 500, "{name}/{tier}: 变形像素过少");
+            assert!(
+                reshape_report.warped_pixels > 500,
+                "{name}/{tier}: 变形像素过少"
+            );
 
             // 形变必须肉眼可见：位移比换算成像素、且脸内存在明显像素变化。
             let displacement_px = reshape_report.max_displacement_ratio * eye_distance;
@@ -252,8 +278,13 @@ fn three_tiers_reshape_real_faces_feature_safe_and_free_of_artifacts() {
 
             // 五官保护（网格级）：瘦脸只允许移动脸型环；五个真实锚点及其局部环
             // （眼/鼻/嘴）必须零位移。这比「像素变化量」更直接：锚点若动，五官必被拉扯。
-            let geometry = FaceGeometry::from_face(face, image.width(), image.height()).expect("几何");
-            let mesh = lumi_retouch_lib::face_reshape::face_mesh::build(&geometry, &reshape_for_mesh, None);
+            let geometry =
+                FaceGeometry::from_face(face, image.width(), image.height()).expect("几何");
+            let mesh = lumi_retouch_lib::face_reshape::face_mesh::build(
+                &geometry,
+                &reshape_for_mesh,
+                None,
+            );
             let mut face_moved_points = 0usize;
             for point in &mesh.points {
                 match point.tag {
@@ -317,17 +348,17 @@ fn three_tiers_reshape_real_faces_feature_safe_and_free_of_artifacts() {
             eprintln!("[stage3] {name}/{tier}: 脸框外可验证角落 {outside_checked} 个");
 
             let displacement_hint = lumi_retouch_lib::image_engine::pipeline::displacement_hint_px(
-            &report,
-            image.width(),
-            image.height(),
-        );
-        let artifacts = artifact::scan_with_displacement(
-            &image,
-            &after,
-            displacement_hint,
-            &CancelToken::default(),
-        )
-        .expect("伪影扫描");
+                &report,
+                image.width(),
+                image.height(),
+            );
+            let artifacts = artifact::scan_with_displacement(
+                &image,
+                &after,
+                displacement_hint,
+                &CancelToken::default(),
+            )
+            .expect("伪影扫描");
             eprintln!(
                 "[stage3] {name}/{tier}: 伪影 introduced={} displaced={} maxGrad={:.3} blockiness={:.3}",
                 artifacts.introduced_edge_pixels,
@@ -377,7 +408,11 @@ fn second_face_is_not_touched_when_only_first_face_is_reshaped() {
     let second = &faces[1];
     let reshape = reshape_for(&image, first, SlimStyle::Advanced);
     let (after, report) = render(&image, &faces, vec![reshape]);
-    assert_eq!(report.reshape.len(), 1, "只给第一张脸参数时不应处理第二张脸");
+    assert_eq!(
+        report.reshape.len(),
+        1,
+        "只给第一张脸参数时不应处理第二张脸"
+    );
     let (w, h) = image.dimensions();
     let cx = second.x * w as f32 + second.width * w as f32 / 2.0;
     let cy = second.y * h as f32 + second.height * h as f32 / 2.0;
@@ -417,12 +452,18 @@ fn side_face_reshape_degrades_honestly_instead_of_distorting() {
     let reshape_report = report.reshape.first().expect("应有瘦脸报告");
     eprintln!(
         "[stage3] 侧脸高级档：applied_scale={:.3} maxDisp={:.3} degraded={} notes={:?}",
-        reshape_report.applied_scale, reshape_report.max_displacement_ratio, reshape_report.degraded, reshape_report.notes
+        reshape_report.applied_scale,
+        reshape_report.max_displacement_ratio,
+        reshape_report.degraded,
+        reshape_report.notes
     );
     // 侧脸要么降强度/降级并有可读原因，要么位移被质量门限制在安全范围。
     let honest = reshape_report.degraded
         || reshape_report.applied_scale < 0.999
-        || reshape_report.notes.iter().any(|note| note.contains("侧脸") || note.contains("降"));
+        || reshape_report
+            .notes
+            .iter()
+            .any(|note| note.contains("侧脸") || note.contains("降"));
     assert!(
         honest,
         "侧脸不应按正脸满强度处理：applied_scale={} degraded={} notes={:?}",
@@ -434,16 +475,16 @@ fn side_face_reshape_degrades_honestly_instead_of_distorting() {
         reshape_report.max_displacement_ratio
     );
     let displacement_hint = lumi_retouch_lib::image_engine::pipeline::displacement_hint_px(
-            &report,
-            image.width(),
-            image.height(),
-        );
-        let artifacts = artifact::scan_with_displacement(
-            &image,
-            &after,
-            displacement_hint,
-            &CancelToken::default(),
-        )
-        .expect("伪影扫描");
+        &report,
+        image.width(),
+        image.height(),
+    );
+    let artifacts = artifact::scan_with_displacement(
+        &image,
+        &after,
+        displacement_hint,
+        &CancelToken::default(),
+    )
+    .expect("伪影扫描");
     assert!(artifacts.warnings.is_empty(), "侧脸瘦脸出现结构性伪影警告");
 }

@@ -50,11 +50,11 @@ pub const CATALOG: &[ModelEntry] = &[
     },
     ModelEntry {
         id: "mediapipe-pose",
-        name: "MediaPipe Pose Landmarker（候选）",
+        name: "MediaPipe Pose Landmarker (Full)",
         task: "body-pose",
         license: "Apache-2.0",
-        status: ModelStatus::Disabled,
-        reason: "桌面端 .task 模型分发路径未确定，与第四轮 478 点评估的阻塞相同。",
+        status: ModelStatus::Verified,
+        reason: "随包提供 pose_landmarker_full.task（Apache-2.0），经隔离 perception worker 运行。",
     },
     ModelEntry {
         id: "rvm",
@@ -83,10 +83,19 @@ mod tests {
 
     #[test]
     fn no_model_is_marked_verified_without_weights() {
-        assert!(verified_models().is_empty());
+        let pose_weights = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources/models/mediapipe/pose_landmarker_full.task");
         for model in CATALOG {
-            assert_ne!(model.status, ModelStatus::Verified);
             assert!(!model.reason.is_empty());
+            if model.status == ModelStatus::Verified {
+                assert_eq!(model.id, "mediapipe-pose");
+                assert!(
+                    pose_weights.is_file(),
+                    "mediapipe-pose 标记为 Verified 但缺少随包权重 {}",
+                    pose_weights.display()
+                );
+            }
         }
+        assert_eq!(verified_models().len(), 1);
     }
 }

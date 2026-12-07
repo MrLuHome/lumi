@@ -190,9 +190,13 @@ pub enum ModelRuntimeState {
     VersionMismatch(ModelFailure),
     LoadFailed(ModelFailure),
     /// 通过闸门与校验，但尚未加载进内存。
-    Verified { path: std::path::PathBuf },
+    Verified {
+        path: std::path::PathBuf,
+    },
     /// 已加载进内存（plan 已缓存）。
-    Ready { path: std::path::PathBuf },
+    Ready {
+        path: std::path::PathBuf,
+    },
 }
 
 impl ModelRuntimeState {

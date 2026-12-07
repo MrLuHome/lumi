@@ -38,7 +38,11 @@ fn subject_mask(with_strokes: bool) -> SubjectMaskParams {
     SubjectMaskParams {
         enabled: with_strokes,
         feather: 0.0,
-        strokes: if with_strokes { subject_strokes() } else { Vec::new() },
+        strokes: if with_strokes {
+            subject_strokes()
+        } else {
+            Vec::new()
+        },
         ..Default::default()
     }
 }
@@ -111,8 +115,20 @@ fn subject_layer_only_changes_subject_pixels() {
     let mask_params = subject_mask(true);
     let mut image = two_tone_image();
     let before_inner = mean_luma(&image, INNER.0, INNER.1, INNER.2, INNER.3);
-    let before_left = mean_luma(&image, OUTER_LEFT.0, OUTER_LEFT.1, OUTER_LEFT.2, OUTER_LEFT.3);
-    let before_right = mean_luma(&image, OUTER_RIGHT.0, OUTER_RIGHT.1, OUTER_RIGHT.2, OUTER_RIGHT.3);
+    let before_left = mean_luma(
+        &image,
+        OUTER_LEFT.0,
+        OUTER_LEFT.1,
+        OUTER_LEFT.2,
+        OUTER_LEFT.3,
+    );
+    let before_right = mean_luma(
+        &image,
+        OUTER_RIGHT.0,
+        OUTER_RIGHT.1,
+        OUTER_RIGHT.2,
+        OUTER_RIGHT.3,
+    );
 
     let reports = apply_layers(
         &mut image,
@@ -125,14 +141,32 @@ fn subject_layer_only_changes_subject_pixels() {
     assert!(reports[0].skipped_reason.is_none());
 
     let after_inner = mean_luma(&image, INNER.0, INNER.1, INNER.2, INNER.3);
-    let after_left = mean_luma(&image, OUTER_LEFT.0, OUTER_LEFT.1, OUTER_LEFT.2, OUTER_LEFT.3);
-    let after_right = mean_luma(&image, OUTER_RIGHT.0, OUTER_RIGHT.1, OUTER_RIGHT.2, OUTER_RIGHT.3);
+    let after_left = mean_luma(
+        &image,
+        OUTER_LEFT.0,
+        OUTER_LEFT.1,
+        OUTER_LEFT.2,
+        OUTER_LEFT.3,
+    );
+    let after_right = mean_luma(
+        &image,
+        OUTER_RIGHT.0,
+        OUTER_RIGHT.1,
+        OUTER_RIGHT.2,
+        OUTER_RIGHT.3,
+    );
     assert!(
         (after_inner - before_inner).abs() > 0.02,
         "主体内部应被提亮：{before_inner:.4} → {after_inner:.4}"
     );
-    assert!((after_left - before_left).abs() < 1e-6, "主体外左侧必须逐字节不变");
-    assert!((after_right - before_right).abs() < 1e-6, "主体外右侧必须逐字节不变");
+    assert!(
+        (after_left - before_left).abs() < 1e-6,
+        "主体外左侧必须逐字节不变"
+    );
+    assert!(
+        (after_right - before_right).abs() < 1e-6,
+        "主体外右侧必须逐字节不变"
+    );
 }
 
 #[test]
@@ -140,8 +174,20 @@ fn background_layer_only_changes_outside_subject() {
     let mask_params = subject_mask(true);
     let mut image = two_tone_image();
     let before_inner = mean_luma(&image, INNER.0, INNER.1, INNER.2, INNER.3);
-    let before_left = mean_luma(&image, OUTER_LEFT.0, OUTER_LEFT.1, OUTER_LEFT.2, OUTER_LEFT.3);
-    let before_right = mean_luma(&image, OUTER_RIGHT.0, OUTER_RIGHT.1, OUTER_RIGHT.2, OUTER_RIGHT.3);
+    let before_left = mean_luma(
+        &image,
+        OUTER_LEFT.0,
+        OUTER_LEFT.1,
+        OUTER_LEFT.2,
+        OUTER_LEFT.3,
+    );
+    let before_right = mean_luma(
+        &image,
+        OUTER_RIGHT.0,
+        OUTER_RIGHT.1,
+        OUTER_RIGHT.2,
+        OUTER_RIGHT.3,
+    );
 
     let reports = apply_layers(
         &mut image,
@@ -154,8 +200,20 @@ fn background_layer_only_changes_outside_subject() {
     assert!(reports[0].skipped_reason.is_none());
 
     let after_inner = mean_luma(&image, INNER.0, INNER.1, INNER.2, INNER.3);
-    let after_left = mean_luma(&image, OUTER_LEFT.0, OUTER_LEFT.1, OUTER_LEFT.2, OUTER_LEFT.3);
-    let after_right = mean_luma(&image, OUTER_RIGHT.0, OUTER_RIGHT.1, OUTER_RIGHT.2, OUTER_RIGHT.3);
+    let after_left = mean_luma(
+        &image,
+        OUTER_LEFT.0,
+        OUTER_LEFT.1,
+        OUTER_LEFT.2,
+        OUTER_LEFT.3,
+    );
+    let after_right = mean_luma(
+        &image,
+        OUTER_RIGHT.0,
+        OUTER_RIGHT.1,
+        OUTER_RIGHT.2,
+        OUTER_RIGHT.3,
+    );
     assert!(
         (after_left - before_left).abs() > 0.02,
         "背景左侧应被压暗：{before_left:.4} → {after_left:.4}"
@@ -183,7 +241,11 @@ fn subject_layer_without_mask_reports_honest_reason() {
     assert_eq!(reports[0].applied_pixels, 0);
     let reason = reports[0].skipped_reason.expect("必须给出跳过原因");
     assert!(reason.contains("主体选区不可用"), "实际原因：{reason}");
-    assert_eq!(image.as_raw(), two_tone_image().as_raw(), "跳过时图像不能被改动");
+    assert_eq!(
+        image.as_raw(),
+        two_tone_image().as_raw(),
+        "跳过时图像不能被改动"
+    );
 }
 
 #[test]
@@ -199,5 +261,9 @@ fn background_layer_without_mask_reports_honest_reason() {
     assert_eq!(reports[0].applied_pixels, 0);
     let reason = reports[0].skipped_reason.expect("必须给出跳过原因");
     assert!(reason.contains("背景选区不可用"), "实际原因：{reason}");
-    assert_eq!(image.as_raw(), two_tone_image().as_raw(), "跳过时图像不能被改动");
+    assert_eq!(
+        image.as_raw(),
+        two_tone_image().as_raw(),
+        "跳过时图像不能被改动"
+    );
 }

@@ -8,13 +8,13 @@ use std::path::Path;
 use serde::Serialize;
 use tauri::State;
 
+use crate::ai_engine::body::one_click::BodyShapePlan;
 use crate::ai_engine::face_frame::FaceFrame;
 use crate::error::{AppError, AppResult};
 use crate::face_reshape::ai_slim::{plan_face_slim, SlimStyle};
 use crate::face_reshape::contour::analyze_face_contour;
 use crate::image_engine::buffer::fit_within;
 use crate::image_engine::params::{FaceShape, SubjectMaskParams};
-use crate::ai_engine::body::one_click::BodyShapePlan;
 use crate::image_engine::PREVIEW_MAX_EDGE;
 use crate::state::ImageCache;
 
@@ -121,14 +121,16 @@ pub async fn plan_body_shape(
     tauri::async_runtime::spawn_blocking(move || {
         let cached = cache.load(Path::new(&path))?;
         let working = fit_within(&cached.preview, PREVIEW_MAX_EDGE);
-        Ok(crate::ai_engine::body::one_click::plan_body_shape_with_auto_mask(
-            &working,
-            &mask,
-            &subject_id,
-            style,
-            strength,
-            composition,
-        ))
+        Ok(
+            crate::ai_engine::body::one_click::plan_body_shape_with_auto_mask(
+                &working,
+                &mask,
+                &subject_id,
+                style,
+                strength,
+                composition,
+            ),
+        )
     })
     .await
     .map_err(|error| AppError::Unsupported(error.to_string()))?

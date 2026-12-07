@@ -143,7 +143,12 @@ fn high_freq(image: &Image16, rect: (i32, i32, i32, i32), mask: &SkinMask) -> f3
     (s / c.max(1.0)) as f32
 }
 
-fn region_delta(before: &Image16, after: &Image16, rect: (i32, i32, i32, i32), mask: &SkinMask) -> f32 {
+fn region_delta(
+    before: &Image16,
+    after: &Image16,
+    rect: (i32, i32, i32, i32),
+    mask: &SkinMask,
+) -> f32 {
     let mut s = 0.0f64;
     let mut c = 0.0f64;
     for y in rect.1..rect.3 {
@@ -225,14 +230,24 @@ fn tier(strength: f32) -> BeautyParams {
     }
 }
 
-fn render(image: &Image16, mask: &SkinMask, geometry: &FaceGeometry, beauty: &BeautyParams) -> Image16 {
+fn render(
+    image: &Image16,
+    mask: &SkinMask,
+    geometry: &FaceGeometry,
+    beauty: &BeautyParams,
+) -> Image16 {
     let mut out = image.clone();
     let cancel = CancelToken::default();
     run_skin_retouch(&mut out, mask, geometry, beauty, 0.0, &cancel).expect("skin engine");
     out
 }
 
-fn mean_keep(before: &Image16, after: &Image16, rect: (i32, i32, i32, i32), mask: &SkinMask) -> f32 {
+fn mean_keep(
+    before: &Image16,
+    after: &Image16,
+    rect: (i32, i32, i32, i32),
+    mask: &SkinMask,
+) -> f32 {
     let hb = high_freq(before, rect, mask);
     let ha = high_freq(after, rect, mask);
     ha / hb.max(1e-6)
@@ -245,7 +260,12 @@ fn adaptive_smoothing_acts_on_rough_patch_and_spares_clean_skin() {
     let p = prepare("01-acne_DSCF0030.jpg");
     let patch = (-0.85, 0.45, 0.50, 0.32); // 左脸颊
     let rect = rect_from_local(&p.geometry, patch);
-    let clean_keep = mean_keep(&p.image, &render(&p.image, &p.mask, &p.geometry, &tier(31.5)), rect, &p.mask);
+    let clean_keep = mean_keep(
+        &p.image,
+        &render(&p.image, &p.mask, &p.geometry, &tier(31.5)),
+        rect,
+        &p.mask,
+    );
     let clean_removed = 1.0 - clean_keep;
 
     let mut injected = p.image.clone();
@@ -273,10 +293,7 @@ fn adaptive_smoothing_acts_on_rough_patch_and_spares_clean_skin() {
         injected_abs > 0.004,
         "注入的粗糙纹理应被实质抹除 injected_abs={injected_abs:.5}"
     );
-    assert!(
-        delta > 0.004,
-        "注入区应有可见处理量 Δ={delta:.5}"
-    );
+    assert!(delta > 0.004, "注入区应有可见处理量 Δ={delta:.5}");
 }
 
 /// 由局部坐标矩形算出全局像素矩形（clamp 到图像内）。
@@ -295,7 +312,12 @@ fn rect_from_local(geometry: &FaceGeometry, patch: (f32, f32, f32, f32)) -> (i32
 #[test]
 fn three_tiers_are_ordered_on_rough_patch() {
     let mut p = prepare("02-rough-tone_DSCF0053.jpg");
-    let rect = inject_roughness(&mut p.image, &p.mask, &p.geometry, (-0.55, 0.20, 0.26, 0.18));
+    let rect = inject_roughness(
+        &mut p.image,
+        &p.mask,
+        &p.geometry,
+        (-0.55, 0.20, 0.26, 0.18),
+    );
     let mut keeps = Vec::new();
     for (name, s) in [("natural", 31.5f32), ("refined", 49.0), ("advanced", 70.0)] {
         let out = render(&p.image, &p.mask, &p.geometry, &tier(s));

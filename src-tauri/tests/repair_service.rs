@@ -133,11 +133,8 @@ fn point_selection_repairs_small_object() {
     let (mut image, object) = street_scene(160, 120);
     let center_x = object.0 + object.2 / 2;
     let center_y = object.1 + object.3 / 2;
-    let selection = selection_from_points(&[(
-        center_x as f32 / 160.0,
-        center_y as f32 / 120.0,
-        0.10,
-    )]);
+    let selection =
+        selection_from_points(&[(center_x as f32 / 160.0, center_y as f32 / 120.0, 0.10)]);
     let request = RepairRequest {
         feature: RepairFeature::Object,
         selection: &selection,

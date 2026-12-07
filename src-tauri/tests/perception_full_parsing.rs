@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use image::ImageBuffer;
 use lumi_retouch_lib::ai::face::FaceDetectionResult;
 use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::ai::FaceEngine;
@@ -17,7 +18,6 @@ use lumi_retouch_lib::ai_engine::perception::{
 };
 use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::decoder;
-use image::ImageBuffer;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -84,9 +84,9 @@ fn tinted(source: &Image16, mask: &Mask, tint: [u16; 3], strength: f32) -> Image
                 continue;
             }
             let pixel = out.get_pixel_mut(x, y);
-            for channel in 0..3 {
+            for (channel, &tint_val) in tint.iter().enumerate() {
                 let base = pixel.0[channel] as f32;
-                let target = tint[channel] as f32;
+                let target = tint_val as f32;
                 pixel.0[channel] = (base * (1.0 - alpha) + target * alpha).round() as u16;
             }
         }
@@ -103,8 +103,7 @@ fn save_four_panel(original: &Image16, parsing: &FullParsing, relative: &str) {
     let panels = [original.clone(), person, hair, skin];
     let width = original.width();
     let height = original.height();
-    let mut strip: ImageBuffer<image::Rgba<u16>, Vec<u16>> =
-        ImageBuffer::new(width * 4, height);
+    let mut strip: ImageBuffer<image::Rgba<u16>, Vec<u16>> = ImageBuffer::new(width * 4, height);
     for (index, panel) in panels.iter().enumerate() {
         for y in 0..height {
             for x in 0..width {
@@ -112,10 +111,7 @@ fn save_four_panel(original: &Image16, parsing: &FullParsing, relative: &str) {
             }
         }
     }
-    let path = dir.join(format!(
-        "{}.png",
-        relative.replace(['/', '.'], "_")
-    ));
+    let path = dir.join(format!("{}.png", relative.replace(['/', '.'], "_")));
     strip.save(&path).expect("save preview");
     eprintln!("[stage1] 取证图：{}", path.display());
 }
@@ -130,7 +126,12 @@ struct Measurement {
     elapsed_ms: u128,
 }
 
-fn measure(parsing: &FullParsing, preview: &Image16, face_rect: Option<[f32; 4]>, elapsed_ms: u128) -> Measurement {
+fn measure(
+    parsing: &FullParsing,
+    preview: &Image16,
+    face_rect: Option<[f32; 4]>,
+    elapsed_ms: u128,
+) -> Measurement {
     let (face_skin_in_face, background_in_face) = match face_rect {
         Some(rect) => (
             alpha_in_rect(&parsing.face_skin, preview.width(), preview.height(), rect)
@@ -311,9 +312,8 @@ fn landmarks_are_sane(face: &lumi_retouch_lib::ai::face::DetectedFace) -> bool {
     let nose = &face.landmarks[2];
     let right_mouth = &face.landmarks[3];
     let left_mouth = &face.landmarks[4];
-    let eye_distance = ((left_eye.x - right_eye.x).powi(2)
-        + (left_eye.y - right_eye.y).powi(2))
-    .sqrt();
+    let eye_distance =
+        ((left_eye.x - right_eye.x).powi(2) + (left_eye.y - right_eye.y).powi(2)).sqrt();
     let eye_y = (right_eye.y + left_eye.y) * 0.5;
     let mouth_y = (right_mouth.y + left_mouth.y) * 0.5;
     eye_distance > face.width * 0.20
@@ -456,7 +456,10 @@ fn stage1_perception_coverage_summary_on_real_photo_set() {
     }
     // 解析必须对全部素材可用（模型随包，失败就是缺陷）。
     assert_eq!(parsed, total, "整图解析在真实素材上失败");
-    assert!(has_face >= 3, "真实素材中检测到人脸的太少：{has_face}/{total}");
+    assert!(
+        has_face >= 3,
+        "真实素材中检测到人脸的太少：{has_face}/{total}"
+    );
     assert!(faces_checked >= 5, "人脸总数太少：{faces_checked}");
     assert!(
         faces_sane as f32 / faces_checked as f32 >= 0.9,
@@ -491,10 +494,7 @@ fn full_parsing_result_is_cached_by_content() {
     assert_eq!(misses, 1, "首次应为未命中");
     assert_eq!(hits, 1, "同图第二次应命中缓存");
     assert_eq!(misses_after, 1, "命中不应增加未命中");
-    assert_eq!(
-        first.width, second.width,
-        "缓存结果应与首次结果同尺寸"
-    );
+    assert_eq!(first.width, second.width, "缓存结果应与首次结果同尺寸");
     assert!(
         (first.confidence - second.confidence).abs() < 1e-6,
         "缓存结果应与首次结果一致"

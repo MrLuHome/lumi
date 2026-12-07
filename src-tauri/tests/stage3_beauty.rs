@@ -57,9 +57,19 @@ fn prepare(name: &str) -> Option<(Image16, Vec<FaceFrame>)> {
     Some((preview, faces))
 }
 
-fn render(image: &Image16, params: &EditParams, faces: &[FaceFrame]) -> (Image16, pipeline::PipelineReport) {
-    pipeline::render_with_report(image, params, faces, &CancelToken::default(), &mut |_, _| {})
-        .expect("pipeline render")
+fn render(
+    image: &Image16,
+    params: &EditParams,
+    faces: &[FaceFrame],
+) -> (Image16, pipeline::PipelineReport) {
+    pipeline::render_with_report(
+        image,
+        params,
+        faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("pipeline render")
 }
 
 fn mean_luma(image: &Image16) -> f64 {
@@ -104,7 +114,10 @@ fn neutral_gray_runs_on_real_face_and_keeps_pixels_elsewhere() {
         face_report.neutral_gray_executed,
         "真实照片上应执行中性灰磨皮：{face_report:?}"
     );
-    assert!(face_report.neutral_gray_pixels > 500, "处理像素过少：{face_report:?}");
+    assert!(
+        face_report.neutral_gray_pixels > 500,
+        "处理像素过少：{face_report:?}"
+    );
     // 中性灰只做小幅度低频匀化，不应造成整图平均亮度的大幅漂移。
     let delta = (mean_luma(&neutral) - mean_luma(&baseline)).abs();
     assert!(delta < 0.02, "中性灰不应明显改变整图亮度：{delta:.4}");
@@ -172,7 +185,10 @@ fn relight_patterns_change_tonality_and_protect_highlights() {
         report.skin_mean_delta
     );
     assert!(
-        !report.notes.iter().any(|note| note.contains("未提供皮肤蒙版")),
+        !report
+            .notes
+            .iter()
+            .any(|note| note.contains("未提供皮肤蒙版")),
         "检测到人脸时不应退化为无蒙版全图限幅：{:?}",
         report.notes
     );
@@ -238,7 +254,8 @@ fn zero_relight_is_identity() {
 #[test]
 fn stage3_params_serde_is_backward_compatible_and_camel_case() {
     // 旧项目文件没有阶段 3 字段：必须能解析并落到默认值。
-    let old_json = r#"{"exposure":12.0,"faces":[],"reshape":[],"body":[],"manualMask":{},"repairPoints":[]}"#;
+    let old_json =
+        r#"{"exposure":12.0,"faces":[],"reshape":[],"body":[],"manualMask":{},"repairPoints":[]}"#;
     let parsed: EditParams = serde_json::from_str(old_json).expect("旧项目文件应可解析");
     assert_eq!(parsed.neutral_gray, 0.0);
     assert_eq!(parsed.teeth_whiten, 0.0);

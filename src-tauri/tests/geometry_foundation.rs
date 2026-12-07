@@ -4,10 +4,10 @@
 //! 单模块测试见各文件 `mod tests`。
 
 use lumi_retouch_lib::geometry::{
-    compose_protection, degrade_scale, merge_ops, normalized_to_pixel, pixel_to_normalized,
-    region_to_pixels, apply_to_delta, ControlPointOp, GeometryFoundationCapability,
-    GeometryQualityReport, LocalWarpOp, ProtectionLayer, ProtectionMask, RegionBox,
-    WarpStrength, DEFAULT_MAX_DISPLACEMENT_RATIO,
+    apply_to_delta, compose_protection, degrade_scale, merge_ops, normalized_to_pixel,
+    pixel_to_normalized, region_to_pixels, ControlPointOp, GeometryFoundationCapability,
+    GeometryQualityReport, LocalWarpOp, ProtectionLayer, ProtectionMask, RegionBox, WarpStrength,
+    DEFAULT_MAX_DISPLACEMENT_RATIO,
 };
 
 #[test]

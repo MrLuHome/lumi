@@ -87,11 +87,7 @@ fn blemish_bottleneck() {
             }
         };
         let full = decoded.image;
-        println!(
-            "\n=== {name}  原图 {}x{} ===",
-            full.width(),
-            full.height()
-        );
+        println!("\n=== {name}  原图 {}x{} ===", full.width(), full.height());
 
         for edge in [1600u32] {
             let working = fit_within(&full, edge);

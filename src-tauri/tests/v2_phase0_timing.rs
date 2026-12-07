@@ -10,9 +10,7 @@ use lumi_retouch_lib::ai_engine::skin_segmentation::{self, build_skin_mask};
 use lumi_retouch_lib::image_engine::buffer::fit_within;
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
-use lumi_retouch_lib::image_engine::params::{
-    BeautyParams, EditParams, FaceBeauty, ManualMask,
-};
+use lumi_retouch_lib::image_engine::params::{BeautyParams, EditParams, FaceBeauty, ManualMask};
 use lumi_retouch_lib::image_engine::pipeline;
 
 fn repo_root() -> PathBuf {
@@ -42,11 +40,18 @@ fn phase0_pipeline_timing() {
     let t1 = Instant::now();
     let preview = fit_within(&working, 1800);
     let result = FaceEngine::default()
-        .detect(&yunet_path(), &preview, working.width(), working.height(), &mut |_, _| {})
+        .detect(
+            &yunet_path(),
+            &preview,
+            working.width(),
+            working.height(),
+            &mut |_, _| {},
+        )
         .expect("检测");
     let detect_ms = t1.elapsed().as_millis();
     let frame = FaceFrame::from_detected(&result.faces[0], working.width(), working.height());
-    let geometry = FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
+    let geometry =
+        FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
 
     // 冷启动第一次推理（含 plan 编译）
     let t2 = Instant::now();
@@ -98,7 +103,10 @@ fn phase0_pipeline_timing() {
         "  仅磨皮算子            ≈ {render_ms:>7} - {mask_warm_ms:>7} = {} ms",
         render_ms.saturating_sub(mask_warm_ms)
     );
-    println!("  蒙版覆盖率            : {:.1}%", mask_coverage(&mask) * 100.0);
+    println!(
+        "  蒙版覆盖率            : {:.1}%",
+        mask_coverage(&mask) * 100.0
+    );
 
     assert!(render_ms > 0);
 }

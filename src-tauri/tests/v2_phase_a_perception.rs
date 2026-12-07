@@ -60,7 +60,11 @@ fn detect_first(image: &lumi_retouch_lib::image_engine::buffer::Image16) -> Opti
         )
         .ok()?;
     let detected = result.faces.into_iter().next()?;
-    Some(FaceFrame::from_detected(&detected, image.width(), image.height()))
+    Some(FaceFrame::from_detected(
+        &detected,
+        image.width(),
+        image.height(),
+    ))
 }
 
 fn save_mask(mask: &Mask, path: &std::path::Path) {
@@ -79,7 +83,8 @@ fn phase_a_skin_mask_equivalent_to_legacy_infer() {
     let decoded = decoder::decode(&path).expect("解码");
     let working = fit_within(&decoded.image, 1200);
     let frame = detect_first(&working).expect("检测到人脸");
-    let geometry = FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
+    let geometry =
+        FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
     let manual = ManualMask::default();
 
     perception::global_cache().clear();
@@ -100,7 +105,10 @@ fn phase_a_skin_mask_equivalent_to_legacy_infer() {
         sum_diff += d as f64;
     }
     let mean_diff = sum_diff / legacy.alpha.len().max(1) as f64;
-    println!("\n[等价性] ROI={}x{} max_diff={max_diff:.6} mean_diff={mean_diff:.8}", new.width, new.height);
+    println!(
+        "\n[等价性] ROI={}x{} max_diff={max_diff:.6} mean_diff={mean_diff:.8}",
+        new.width, new.height
+    );
     assert!(
         max_diff < 0.01,
         "缓存改造后皮肤蒙版必须与旧路径等价（max_diff={max_diff}）"
@@ -115,7 +123,8 @@ fn phase_a_perception_cache_avoids_repeated_inference() {
     let decoded = decoder::decode(&path).expect("解码");
     let working = fit_within(&decoded.image, 1200);
     let frame = detect_first(&working).expect("检测到人脸");
-    let geometry = FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
+    let geometry =
+        FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
 
     perception::global_cache().clear();
 
@@ -140,7 +149,8 @@ fn phase_a_perception_cache_avoids_repeated_inference() {
     let decoded2 = decoder::decode(&other).expect("解码");
     let working2 = fit_within(&decoded2.image, 1200);
     let frame2 = detect_first(&working2).expect("检测到人脸");
-    let geometry2 = FaceGeometry::from_face(&frame2, working2.width(), working2.height()).expect("geometry");
+    let geometry2 =
+        FaceGeometry::from_face(&frame2, working2.width(), working2.height()).expect("geometry");
     let (hits_before, _, _, _) = perception::global_cache().stats();
     let _ = perception::parse_cached(&working2, &geometry2).expect("解析第二张");
     let (hits_after, _, _, _) = perception::global_cache().stats();
@@ -163,16 +173,26 @@ fn phase_a_human_parsing_produces_real_masks() {
             eprintln!("{name}: 未检测到人脸，跳过");
             continue;
         };
-        let geometry = FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
+        let geometry =
+            FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
 
         perception::global_cache().clear();
         let parsing = perception::parse_cached(&working, &geometry).expect("解析");
 
-        save_mask(&parsing.face_skin, &dir.join(format!("{name}_0_face_skin.png")));
-        save_mask(&parsing.body_skin, &dir.join(format!("{name}_1_body_skin.png")));
+        save_mask(
+            &parsing.face_skin,
+            &dir.join(format!("{name}_0_face_skin.png")),
+        );
+        save_mask(
+            &parsing.body_skin,
+            &dir.join(format!("{name}_1_body_skin.png")),
+        );
         save_mask(&parsing.hair, &dir.join(format!("{name}_2_hair.png")));
         save_mask(&parsing.clothes, &dir.join(format!("{name}_3_clothes.png")));
-        save_mask(&parsing.background, &dir.join(format!("{name}_4_background.png")));
+        save_mask(
+            &parsing.background,
+            &dir.join(format!("{name}_4_background.png")),
+        );
         save_mask(&parsing.skin(), &dir.join(format!("{name}_5_skin.png")));
         save_mask(
             &parsing.non_skin_protection(),
@@ -187,12 +207,24 @@ fn phase_a_human_parsing_produces_real_masks() {
 
         // 结构断言：一张正常人像里，皮肤、头发、背景三类都必须真的有像素，
         // 否则说明 6 类没有被正确取出来。
-        assert!(c.face_skin > 0.02, "{name}: 脸皮肤占比过低（{}），6 类解析可能失效", c.face_skin);
-        assert!(c.hair > 0.005, "{name}: 头发占比过低（{}），头发通道可能没取到", c.hair);
+        assert!(
+            c.face_skin > 0.02,
+            "{name}: 脸皮肤占比过低（{}），6 类解析可能失效",
+            c.face_skin
+        );
+        assert!(
+            c.hair > 0.005,
+            "{name}: 头发占比过低（{}），头发通道可能没取到",
+            c.hair
+        );
         // 背景通道只在裁剪框内有效；1.5× 人脸框通常已经把背景裁掉，
         // 所以这里只记录不强制（真正的背景分离需要全图分割模型，见 Phase A 报告）。
         // 头发与皮肤不应大面积重叠（重叠说明类别串了）
-        let overlap = parsing.skin().alpha.iter().zip(parsing.hair.alpha.iter())
+        let overlap = parsing
+            .skin()
+            .alpha
+            .iter()
+            .zip(parsing.hair.alpha.iter())
             .filter(|(s, h)| **s > 0.5 && **h > 0.5)
             .count();
         let skin_px = parsing.skin().active_pixels().max(1);
@@ -211,7 +243,8 @@ fn phase_a_onnx_exposes_six_classes() {
     let decoded = decoder::decode(&path).expect("解码");
     let working = fit_within(&decoded.image, 1200);
     let frame = detect_first(&working).expect("检测到人脸");
-    let geometry = FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
+    let geometry =
+        FaceGeometry::from_face(&frame, working.width(), working.height()).expect("geometry");
 
     let plan = onnx::load().expect("模型可用");
     let raw = onnx::infer_raw(&plan, &working, &geometry).expect("推理");

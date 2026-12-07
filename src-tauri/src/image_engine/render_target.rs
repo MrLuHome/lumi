@@ -147,7 +147,6 @@ pub fn preview(image: &Image16, params: &EditParams, faces: &[FaceFrame]) -> App
     .map(|outcome| outcome.image)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

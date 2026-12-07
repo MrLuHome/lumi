@@ -116,17 +116,27 @@ pub fn suggest(image: &Image16) -> ColorSuggestion {
             "中间调亮度 {:.2}，建议曝光 {:+.0}{}",
             p50,
             exposure,
-            if exposure > 0.0 { "（整体偏暗）" } else { "（整体偏亮）" }
+            if exposure > 0.0 {
+                "（整体偏暗）"
+            } else {
+                "（整体偏亮）"
+            }
         ));
     }
     let spread = p99 - p01;
     let contrast = clamp((0.82 - spread) * 120.0, -40.0, 40.0);
     if contrast.abs() > 3.0 {
-        notes.push(format!("动态范围 {:.2}，建议对比度 {:+.0}", spread, contrast));
+        notes.push(format!(
+            "动态范围 {:.2}，建议对比度 {:+.0}",
+            spread, contrast
+        ));
     }
     let highlights = clamp(-(p99 - 0.96).max(0.0) * 500.0, -45.0, 0.0);
     if highlights < -2.0 {
-        notes.push(format!("高光已到 {:.2}，建议压低高光 {:+.0}", p99, highlights));
+        notes.push(format!(
+            "高光已到 {:.2}，建议压低高光 {:+.0}",
+            p99, highlights
+        ));
     }
     let shadows = clamp((0.03 - p01).max(0.0) * 800.0, 0.0, 45.0);
     if shadows > 2.0 {
@@ -144,7 +154,11 @@ pub fn suggest(image: &Image16) -> ColorSuggestion {
             "红蓝均值差 {:.2}，建议色温 {:+.0}{}",
             cast_rb / 65535.0,
             temperature,
-            if temperature > 0.0 { "（偏冷，加暖）" } else { "（偏暖，加冷）" }
+            if temperature > 0.0 {
+                "（偏冷，加暖）"
+            } else {
+                "（偏暖，加冷）"
+            }
         ));
     }
     let green_shift = ((mean_g - (mean_r + mean_b) * 0.5) * 65535.0) as f32;
@@ -154,7 +168,11 @@ pub fn suggest(image: &Image16) -> ColorSuggestion {
             "绿色偏移 {:.2}，建议色调 {:+.0}{}",
             green_shift / 65535.0,
             tint,
-            if tint > 0.0 { "（偏绿，加品红）" } else { "（偏品红，加绿）" }
+            if tint > 0.0 {
+                "（偏绿，加品红）"
+            } else {
+                "（偏品红，加绿）"
+            }
         ));
     }
     let vibrance = if mean_sat < 0.12 {
@@ -214,7 +232,8 @@ mod tests {
 
     #[test]
     fn warm_cast_suggests_negative_temperature() {
-        let image: Image16 = ImageBuffer::from_fn(64, 64, |_, _| Rgba([50000, 40000, 30000, 65535]));
+        let image: Image16 =
+            ImageBuffer::from_fn(64, 64, |_, _| Rgba([50000, 40000, 30000, 65535]));
         let suggestion = suggest(&image);
         assert!(suggestion.temperature < -5.0, "{suggestion:?}");
     }

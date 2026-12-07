@@ -69,7 +69,9 @@ fn load(path: &Path, engine: &FaceEngine) -> Option<Loaded> {
     let decoded = decoder::decode(path).ok()?;
     let image = fit_within(&decoded.image, 1600);
     let (w, h) = image.dimensions();
-    let detected = engine.detect(&yunet_path(), &image, w, h, &mut |_, _| {}).ok()?;
+    let detected = engine
+        .detect(&yunet_path(), &image, w, h, &mut |_, _| {})
+        .ok()?;
     let faces: Vec<FaceFrame> = detected
         .faces
         .iter()
@@ -88,9 +90,19 @@ fn load(path: &Path, engine: &FaceEngine) -> Option<Loaded> {
     })
 }
 
-fn render(image: &Image16, params: &EditParams, faces: &[FaceFrame]) -> (Image16, pipeline::PipelineReport) {
-    pipeline::render_with_report(image, params, faces, &CancelToken::default(), &mut |_, _| {})
-        .expect("render")
+fn render(
+    image: &Image16,
+    params: &EditParams,
+    faces: &[FaceFrame],
+) -> (Image16, pipeline::PipelineReport) {
+    pipeline::render_with_report(
+        image,
+        params,
+        faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("render")
 }
 
 /// 输出 2 联对比条：原图 | 效果图，宽 2×CROP，高 CROP。
@@ -133,7 +145,11 @@ fn stage3_real_photo_visual_samples() {
     } else if real_dir.is_dir() {
         jpgs(&real_dir)
     } else {
-        println!("跳过：真实照片目录不存在（{} / {}）", suite_dir.display(), real_dir.display());
+        println!(
+            "跳过：真实照片目录不存在（{} / {}）",
+            suite_dir.display(),
+            real_dir.display()
+        );
         return;
     };
     if files.is_empty() {
@@ -237,7 +253,11 @@ fn stage3_real_photo_visual_samples() {
         processed += 1;
     }
 
-    println!("\n=== 阶段 3 真实照片视觉样本（{} 张候选，{} 张有脸可处理） ===", files.len(), processed);
+    println!(
+        "\n=== 阶段 3 真实照片视觉样本（{} 张候选，{} 张有脸可处理） ===",
+        files.len(),
+        processed
+    );
     for row in &rows {
         println!("{row}");
     }

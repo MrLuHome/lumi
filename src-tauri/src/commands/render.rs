@@ -411,11 +411,8 @@ pub async fn export_image(
         // 导出是最终产物：在预览等效分辨率上再扫一次结构伪影，
         // 让导出阶段的接缝/块状/抹平风险与预览使用同一口径并可见。
         // 与管线同一口径：把几何位移上限带进来，避免瘦脸/瘦身的轮廓平移被报成接缝。
-        let displacement_hint = pipeline::displacement_hint_px(
-            &pipeline_report,
-            working.width(),
-            working.height(),
-        );
+        let displacement_hint =
+            pipeline::displacement_hint_px(&pipeline_report, working.width(), working.height());
         let artifacts = crate::image_engine::artifact::scan_scaled_with_displacement(
             &working,
             &rendered,
@@ -424,11 +421,8 @@ pub async fn export_image(
             &cancel,
         )
         .ok();
-        let export_warnings = collect_export_warnings(
-            working.width(),
-            working.height(),
-            artifacts.as_ref(),
-        );
+        let export_warnings =
+            collect_export_warnings(working.width(), working.height(), artifacts.as_ref());
         emit_progress(&app, request_id, "写出文件", 0.96);
         let outcome = export::write(&target, &original, &rendered, settings, depth, Some(&color))?;
         emit_progress(&app, request_id, "完成", 1.0);

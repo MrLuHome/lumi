@@ -90,16 +90,27 @@ fn rebase_reapplies_increments_on_latest_state_without_overwriting() {
     let base = disk_revision(&path);
     changeset::apply(
         &path,
-        &request(base, "first", vec![set_param("/photos/a.jpg", "exposure", 10.0)]),
+        &request(
+            base,
+            "first",
+            vec![set_param("/photos/a.jpg", "exposure", 10.0)],
+        ),
     )
     .unwrap();
     // 另一个窗口基于旧 revision 保存，但允许 rebase：只重放自己的增量。
-    let mut second = request(base, "second", vec![set_param("/photos/a.jpg", "contrast", 20.0)]);
+    let mut second = request(
+        base,
+        "second",
+        vec![set_param("/photos/a.jpg", "contrast", 20.0)],
+    );
     second.rebase_on_conflict = true;
     let outcome = changeset::apply(&path, &second).unwrap();
     assert_eq!(outcome.revision, base + 2);
     let doc = project::load(&path).unwrap();
-    assert_eq!(doc.photos[0].params.exposure, 10.0, "rebase 不得覆盖他人字段");
+    assert_eq!(
+        doc.photos[0].params.exposure, 10.0,
+        "rebase 不得覆盖他人字段"
+    );
     assert_eq!(doc.photos[0].params.contrast, 20.0);
 }
 
@@ -177,11 +188,22 @@ fn same_base_revision_second_save_is_rejected() {
     let dir = temp_dir("same-base");
     let path = write_project(&dir, &project("/photos/a.jpg"));
     let rev = disk_revision(&path);
-    changeset::apply(&path, &request(rev, "manual-1", vec![set_param("/photos/a.jpg", "exposure", 10.0)]))
-        .unwrap();
+    changeset::apply(
+        &path,
+        &request(
+            rev,
+            "manual-1",
+            vec![set_param("/photos/a.jpg", "exposure", 10.0)],
+        ),
+    )
+    .unwrap();
     let error = changeset::apply(
         &path,
-        &request(rev, "manual-2", vec![set_param("/photos/a.jpg", "contrast", 20.0)]),
+        &request(
+            rev,
+            "manual-2",
+            vec![set_param("/photos/a.jpg", "contrast", 20.0)],
+        ),
     )
     .unwrap_err();
     assert_eq!(error.kind(), "REVISION_CONFLICT");
@@ -222,11 +244,22 @@ fn same_request_id_with_different_operations_is_not_treated_as_replay() {
     let dir = temp_dir("request-id-reuse");
     let path = write_project(&dir, &project("/photos/a.jpg"));
     let rev = disk_revision(&path);
-    changeset::apply(&path, &request(rev, "dup", vec![set_param("/photos/a.jpg", "exposure", 1.0)]))
-        .unwrap();
+    changeset::apply(
+        &path,
+        &request(
+            rev,
+            "dup",
+            vec![set_param("/photos/a.jpg", "exposure", 1.0)],
+        ),
+    )
+    .unwrap();
     let error = changeset::apply(
         &path,
-        &request(rev, "dup", vec![set_param("/photos/a.jpg", "contrast", 1.0)]),
+        &request(
+            rev,
+            "dup",
+            vec![set_param("/photos/a.jpg", "contrast", 1.0)],
+        ),
     )
     .unwrap_err();
     assert_eq!(error.kind(), "REVISION_CONFLICT");
@@ -244,12 +277,22 @@ fn switching_projects_cannot_cross_write() {
     let rev_b = disk_revision(&path_b);
     let error = changeset::apply(
         &path_b,
-        &request(rev_b, "from-a", vec![set_param("/photos/a.jpg", "exposure", 9.0)]),
+        &request(
+            rev_b,
+            "from-a",
+            vec![set_param("/photos/a.jpg", "exposure", 9.0)],
+        ),
     )
     .unwrap_err();
     assert_eq!(error.kind(), "PROJECT_MISMATCH");
-    assert_eq!(project::load(&path_a).unwrap().photos[0].params.exposure, 0.0);
-    assert_eq!(project::load(&path_b).unwrap().photos[0].params.exposure, 0.0);
+    assert_eq!(
+        project::load(&path_a).unwrap().photos[0].params.exposure,
+        0.0
+    );
+    assert_eq!(
+        project::load(&path_b).unwrap().photos[0].params.exposure,
+        0.0
+    );
 }
 
 #[test]
@@ -273,7 +316,10 @@ fn rapid_edits_on_same_photo_keep_latest_value_and_increment_revision() {
     assert_eq!(doc.photos[0].params.exposure, 20.0);
     assert_eq!(doc.revision, revision);
     assert_eq!(
-        doc.extra.get("lumiAppliedRequests").and_then(Value::as_array).map(Vec::len),
+        doc.extra
+            .get("lumiAppliedRequests")
+            .and_then(Value::as_array)
+            .map(Vec::len),
         Some(20)
     );
 }
@@ -306,14 +352,21 @@ fn failed_operation_keeps_original_file_untouched() {
 fn changeset_roundtrip_preserves_masks_faces_and_unknown_fields() {
     let dir = temp_dir("roundtrip");
     let mut doc = project("/photos/a.jpg");
-    doc.photos[0].extra.insert("futurePhotoField".into(), json!({ "keep": 1 }));
+    doc.photos[0]
+        .extra
+        .insert("futurePhotoField".into(), json!({ "keep": 1 }));
     doc.photos[0]
         .params
         .extra
         .insert("futureParamField".into(), json!([1, 2, 3]));
     doc.photos[0].faces.push(ProjectFace {
         uuid: "face-1".into(),
-        bbox: FaceBox { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+        bbox: FaceBox {
+            x: 0.1,
+            y: 0.1,
+            width: 0.2,
+            height: 0.2,
+        },
         landmarks: Vec::new(),
         score: 0.9,
         model: "yunet-5".into(),
@@ -378,15 +431,15 @@ fn changeset_roundtrip_preserves_masks_faces_and_unknown_fields() {
         entry.source.as_ref().unwrap().metadata,
         Some(json!({ "camera": "LUMI-TEST", "iso": 200 }))
     );
-    assert_eq!(entry.extra.get("futurePhotoField"), Some(&json!({ "keep": 1 })));
+    assert_eq!(
+        entry.extra.get("futurePhotoField"),
+        Some(&json!({ "keep": 1 }))
+    );
     assert_eq!(
         entry.params.extra.get("futureParamField"),
         Some(&json!([1, 2, 3]))
     );
-    assert_eq!(
-        entry.params.faces[0].beauty.skin_smooth,
-        22.0
-    );
+    assert_eq!(entry.params.faces[0].beauty.skin_smooth, 22.0);
 }
 
 #[test]

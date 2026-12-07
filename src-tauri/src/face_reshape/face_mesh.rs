@@ -476,10 +476,7 @@ mod tests {
     fn coincident_feature_and_face_rings_are_welded_before_deformation() {
         let mut sample = face();
         // 鼻部环 1 的底部与脸型环 2 的底部在局部坐标 (0, 1.2) 重合。
-        sample.landmarks[2] = NormPoint {
-            x: 0.5,
-            y: 0.5152,
-        };
+        sample.landmarks[2] = NormPoint { x: 0.5, y: 0.5152 };
         let geometry = FaceGeometry::from_face(&sample, 1000, 1000).unwrap();
         let params = FaceReshape {
             face: FaceShape {

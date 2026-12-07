@@ -343,7 +343,7 @@ pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetecti
         notes.push("注意：未检测到天空候选区域（不是 AI 分割，仅为颜色梯度辅助）".into());
     } else {
         for &idx in &best {
-            mask.set_local((idx % w as usize) as u32, (idx / w as usize) as u32, 1.0);
+            mask.set_local((idx % w) as u32, (idx / w) as u32, 1.0);
         }
         horizon_y = horizon_of(&mask, width, height);
         confidence = (primary_coverage / 0.35).clamp(0.0, 1.0);
@@ -357,7 +357,9 @@ pub fn detect_sky(image: &Image16, cancel: &CancelToken) -> AppResult<SkyDetecti
             notes.push("注意：天空区域很小，替换效果可能不明显".into());
         }
         if primary_coverage > 0.75 {
-            notes.push("注意：天空候选占比过高（可能把浅色墙面/雪地/雾纳入了候选），请人工检查".into());
+            notes.push(
+                "注意：天空候选占比过高（可能把浅色墙面/雪地/雾纳入了候选），请人工检查".into(),
+            );
         }
     }
 
@@ -533,7 +535,11 @@ fn render_sky(image: &Image16, params: &SkyParams, custom: Option<&Image16>) -> 
                 let sx = (x as u32 + ox).min(sw - 1);
                 let sy = (y as u32 + oy).min(sh - 1);
                 let p = resized.get_pixel(sx, sy).0;
-                out[y * w + x] = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
+                out[y * w + x] = [
+                    p[0] as f32 / 255.0,
+                    p[1] as f32 / 255.0,
+                    p[2] as f32 / 255.0,
+                ];
             }
         }
         return out;
@@ -580,9 +586,8 @@ fn custom_sky_cache() -> &'static SharedCache<String, Arc<Image16>> {
 /// 这是阶段 4 唯一会接触用户文件的入口；路径来自前端 `import_sky_image` 命令的
 /// 返回值。解码失败一律返回显式错误，上层会回退到预设渐变并在报告里写原因。
 pub fn load_custom_sky(path: &str) -> AppResult<Arc<Image16>> {
-    let meta = std::fs::metadata(path).map_err(|error| {
-        AppError::InvalidInput(format!("自定义天空素材不可读：{error}"))
-    })?;
+    let meta = std::fs::metadata(path)
+        .map_err(|error| AppError::InvalidInput(format!("自定义天空素材不可读：{error}")))?;
     let modified = meta
         .modified()
         .ok()
@@ -593,9 +598,8 @@ pub fn load_custom_sky(path: &str) -> AppResult<Arc<Image16>> {
     if let Some(cached) = custom_sky_cache().get(&key) {
         return Ok(cached);
     }
-    let decoded = image::open(path).map_err(|error| {
-        AppError::InvalidInput(format!("自定义天空素材解码失败：{error}"))
-    })?;
+    let decoded = image::open(path)
+        .map_err(|error| AppError::InvalidInput(format!("自定义天空素材解码失败：{error}")))?;
     let rgba = decoded.to_rgba16();
     let size = rgba.as_raw().len() * std::mem::size_of::<u16>();
     let image = Arc::new(rgba);
@@ -624,7 +628,9 @@ pub fn apply_sky(
     if detection.occluded {
         warnings.push("强遮挡天空：使用颜色+边缘辅助候选（不是 AI 语义分割）；细枝/电线可能被替换，请人工检查".into());
     } else {
-        warnings.push("当前为颜色梯度辅助选区，不是 AI 语义分割；复杂边缘（树枝/发丝）可能不完美".into());
+        warnings.push(
+            "当前为颜色梯度辅助选区，不是 AI 语义分割；复杂边缘（树枝/发丝）可能不完美".into(),
+        );
     }
 
     // 检测阶段的「注意：」项（候选占比过高 / 区域过小 / 未检测到）必须进入用户可见警告，
@@ -680,7 +686,11 @@ pub fn apply_sky(
     } else {
         params.clone()
     };
-    let sky_plane = render_sky(image, &render_params, if custom_used { custom } else { None });
+    let sky_plane = render_sky(
+        image,
+        &render_params,
+        if custom_used { custom } else { None },
+    );
 
     let harmonize = (params.light_harmonize.clamp(0.0, 100.0) / 100.0).max(0.0);
     let mut ambience = [0f32; 3];
@@ -790,7 +800,11 @@ pub fn apply_sky(
 
     Ok(SkyReport {
         applied: true,
-        mode: if detection.occluded { "occluded" } else { "gradient" },
+        mode: if detection.occluded {
+            "occluded"
+        } else {
+            "gradient"
+        },
         provider: Some("gradient"),
         preset: render_params.preset.id(),
         sky_pixels,
@@ -811,8 +825,7 @@ mod tests {
     #[test]
     fn visualization_marks_sky_region_and_horizon() {
         let image = sky_ground_image(120, 80);
-        let detection =
-            detect_sky(&image, &CancelToken::default()).expect("detect_sky");
+        let detection = detect_sky(&image, &CancelToken::default()).expect("detect_sky");
         assert!(detection.mask.active_pixels(0.2) > 0);
         let overlay = visualization(&image, &detection);
         assert_eq!(overlay.dimensions(), image.dimensions());
@@ -972,7 +985,10 @@ mod tests {
         }
         let detection = detect_sky(&image, &CancelToken::default()).unwrap();
         assert!(
-            detection.notes.iter().any(|note| note.starts_with("注意：")),
+            detection
+                .notes
+                .iter()
+                .any(|note| note.starts_with("注意：")),
             "候选区域过小必须给出注意项，实际={:?}",
             detection.notes
         );
@@ -999,9 +1015,13 @@ mod tests {
     fn replaces_synthetic_sky_with_preset_and_protects_ground() {
         let mut image = sky_ground_image(64, 64);
         let before_ground = *image.get_pixel(32, 60);
-        let report =
-            apply_sky(&mut image, &params(SkyPresetKind::Sunset), None, &CancelToken::default())
-                .unwrap();
+        let report = apply_sky(
+            &mut image,
+            &params(SkyPresetKind::Sunset),
+            None,
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert!(report.applied);
         assert_eq!(report.mode, "gradient");
         assert_eq!(report.preset, "sunset");
@@ -1019,9 +1039,13 @@ mod tests {
     #[test]
     fn custom_preset_without_image_falls_back_with_warning() {
         let mut image = sky_ground_image(64, 64);
-        let report =
-            apply_sky(&mut image, &params(SkyPresetKind::Custom), None, &CancelToken::default())
-                .unwrap();
+        let report = apply_sky(
+            &mut image,
+            &params(SkyPresetKind::Custom),
+            None,
+            &CancelToken::default(),
+        )
+        .unwrap();
         assert!(report.applied);
         assert!(!report.custom_image_used);
         assert!(report.warnings.iter().any(|w| w.contains("回退")));
@@ -1034,7 +1058,7 @@ mod tests {
         for y in 0..64u32 {
             for x in 0..96u32 {
                 // 全天空 + 一根深色细枝（模拟树枝/电线轮廓）。
-                let twig = x >= 46 && x <= 49 && y < 52;
+                let twig = (46..=49).contains(&x) && y < 52;
                 let pixel = if twig {
                     image::Rgba([3000, 3000, 3200, 65535])
                 } else {

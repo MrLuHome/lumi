@@ -80,8 +80,12 @@ fn request(model_dir: &Path, input: &str) -> InferRequest {
 #[test]
 fn probe_chain_validates_structure_and_smoke_in_worker() {
     let model_dir = install("probe", MODEL);
-    let report = probe_isolated(&worker(), &model_dir.join("model.onnx"), Duration::from_secs(10))
-        .expect("探针必须返回报告");
+    let report = probe_isolated(
+        &worker(),
+        &model_dir.join("model.onnx"),
+        Duration::from_secs(10),
+    )
+    .expect("探针必须返回报告");
     assert!(report.probe.ok, "{:?}", report.probe.errors);
     assert_eq!(report.probe.input_width, Some(64));
     assert_eq!(report.probe.input_height, Some(64));
@@ -103,8 +107,12 @@ fn protocol_model_runs_real_inference_in_worker() {
     let dir = scratch("ok");
     let model_dir = install("ok", MODEL);
     let input = tensor(&dir, "input.bin", 0.25);
-    let response = infer_isolated(&worker(), &request(&model_dir, &input), Duration::from_secs(10))
-        .expect("Worker 必须返回结果");
+    let response = infer_isolated(
+        &worker(),
+        &request(&model_dir, &input),
+        Duration::from_secs(10),
+    )
+    .expect("Worker 必须返回结果");
     assert!(response.ok, "{:?}", response.error);
     assert_eq!(response.points.len(), 68);
     for point in &response.points {
@@ -164,13 +172,21 @@ fn worker_reports_corrupt_and_unsupported_models_without_crashing() {
     let corrupt = scratch("corrupt");
     std::fs::write(corrupt.join("model.onnx"), b"not-an-onnx-model").unwrap();
     std::fs::write(corrupt.join("manifest.json"), manifest("model.onnx")).unwrap();
-    let response = infer_isolated(&worker(), &request(&corrupt, &input), Duration::from_secs(10))
-        .unwrap();
+    let response = infer_isolated(
+        &worker(),
+        &request(&corrupt, &input),
+        Duration::from_secs(10),
+    )
+    .unwrap();
     assert!(!response.ok);
 
     let bad_op = install("bad-op", MODEL_BAD_OP);
-    let response =
-        infer_isolated(&worker(), &request(&bad_op, &input), Duration::from_secs(10)).unwrap();
+    let response = infer_isolated(
+        &worker(),
+        &request(&bad_op, &input),
+        Duration::from_secs(10),
+    )
+    .unwrap();
     assert!(!response.ok, "未知算子必须被拒绝");
 
     println!(
@@ -188,15 +204,24 @@ fn worker_rejects_nan_and_out_of_range_outputs() {
     let input = tensor(&dir, "input.bin", 0.3);
 
     let nan = install("nan-model", MODEL_NAN);
-    let response = infer_isolated(&worker(), &request(&nan, &input), Duration::from_secs(10)).unwrap();
+    let response =
+        infer_isolated(&worker(), &request(&nan, &input), Duration::from_secs(10)).unwrap();
     assert!(!response.ok);
-    assert!(response.error.as_deref().unwrap_or_default().contains("NaN"));
+    assert!(response
+        .error
+        .as_deref()
+        .unwrap_or_default()
+        .contains("NaN"));
 
     let range = install("range-model", MODEL_RANGE);
     let response =
         infer_isolated(&worker(), &request(&range, &input), Duration::from_secs(10)).unwrap();
     assert!(!response.ok);
-    assert!(response.error.as_deref().unwrap_or_default().contains("越界"));
+    assert!(response
+        .error
+        .as_deref()
+        .unwrap_or_default()
+        .contains("越界"));
 
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&nan).ok();

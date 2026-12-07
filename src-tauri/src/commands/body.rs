@@ -4,12 +4,16 @@
 //! 只有手动蒙版存在时才会给出建议，避免在没有人物区域时输出猜测结果。
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::State;
 
 use crate::ai_engine::body::landmarks::analyze;
-use crate::ai_engine::body::pose::{self, PoseCapability};
+use crate::ai_engine::body::pose::{
+    self, MediaPipePoseProvider, PoseCapability, PoseDetectionOutput, PoseProvider,
+};
+use crate::ai_engine::perception_worker::{PerceptionRuntime, PoseOptions};
 use crate::ai_engine::segmentation;
 use crate::error::{AppError, AppResult};
 use crate::image_engine::buffer::fit_within;
@@ -26,8 +30,28 @@ pub struct BodyAnchorPreset {
 }
 
 #[tauri::command]
-pub fn body_capability() -> PoseCapability {
-    pose::capability()
+pub fn body_capability(runtime: State<'_, Arc<PerceptionRuntime>>) -> PoseCapability {
+    pose::capability(Some(runtime.inner()))
+}
+
+/// 运行 MediaPipe Pose Landmarker Full 推理（33 点图像/世界关键点与置信度门控）。
+#[tauri::command]
+pub async fn detect_pose(
+    state: State<'_, ImageCache>,
+    runtime: State<'_, Arc<PerceptionRuntime>>,
+    path: String,
+) -> AppResult<PoseDetectionOutput> {
+    let cache = state.inner().clone();
+    let runtime = Arc::clone(runtime.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let cached = cache.load(Path::new(&path))?;
+        let provider = MediaPipePoseProvider::new(runtime);
+        provider
+            .detect(&cached.preview, PoseOptions::default())
+            .map_err(AppError::Unsupported)
+    })
+    .await
+    .map_err(|error| AppError::Task(error.to_string()))?
 }
 
 /// 根据手动蒙版轮廓给出锚点建议。用户可以继续拖动、删除或锁定。

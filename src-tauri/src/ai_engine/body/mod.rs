@@ -6,11 +6,11 @@
 
 pub mod ai_slim;
 pub mod analysis;
-pub mod one_click;
 pub mod constraints;
 pub mod deformation;
 pub mod landmarks;
 pub mod mesh;
+pub mod one_click;
 pub mod pose;
 pub mod protection;
 
@@ -98,17 +98,16 @@ pub fn apply_body(
     if subjects.is_empty() || image.width() == 0 || image.height() == 0 {
         return Ok(Vec::new());
     }
-    let (protection, fallback_note) =
-        match try_parse_protection(image, masks, subjects, faces) {
-            Some(Ok(protection)) => (Some(protection), None),
-            Some(Err(error)) => (
-                None,
-                Some(format!(
-                    "衣服/背景/头发保护未启用：人像语义解析不可用（{error}）；本次仅使用人物轮廓门控"
-                )),
-            ),
-            None => (None, None),
-        };
+    let (protection, fallback_note) = match try_parse_protection(image, masks, subjects, faces) {
+        Some(Ok(protection)) => (Some(protection), None),
+        Some(Err(error)) => (
+            None,
+            Some(format!(
+                "衣服/背景/头发保护未启用：人像语义解析不可用（{error}）；本次仅使用人物轮廓门控"
+            )),
+        ),
+        None => (None, None),
+    };
     apply_body_inner(
         image,
         masks,
@@ -136,9 +135,8 @@ pub fn apply_body_protected(
     if subjects.is_empty() || image.width() == 0 || image.height() == 0 {
         return Ok(Vec::new());
     }
-    let protection = parsing.map(|parsing| {
-        BodyProtection::from_parsing(parsing, image.width(), image.height())
-    });
+    let protection =
+        parsing.map(|parsing| BodyProtection::from_parsing(parsing, image.width(), image.height()));
     apply_body_inner(
         image,
         masks,
@@ -160,7 +158,11 @@ fn try_parse_protection(
     subjects: &[BodyAdjust],
     faces: &[FaceFrame],
 ) -> Option<Result<BodyProtection, String>> {
-    if faces.is_empty() || !subjects.iter().any(|subject| subject.enabled && subject.is_active()) {
+    if faces.is_empty()
+        || !subjects
+            .iter()
+            .any(|subject| subject.enabled && subject.is_active())
+    {
         return None;
     }
     // 没有人物蒙版时位移场本来就是零，不必为它做推理。
@@ -182,9 +184,7 @@ fn try_parse_protection(
         None => return Some(Err("人脸几何不可用（关键点不足）".into())),
     };
     match perception::parse_cached(image, &geometry) {
-        Ok(parsing) => Some(Ok(BodyProtection::from_parsing(
-            &parsing, width, height,
-        ))),
+        Ok(parsing) => Some(Ok(BodyProtection::from_parsing(&parsing, width, height))),
         Err(error) => Some(Err(error.to_string())),
     }
 }

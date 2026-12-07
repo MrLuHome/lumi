@@ -580,11 +580,7 @@ impl BatchEngine {
         token.check()?;
         // 与导出/预览同一 1600px 基准做结构提示；失败不阻断导出，只是没有提示。
         // 结构提示 + 大图内存估算提示（只提示不阻拦）。
-        let structural_warnings = export_warnings_with_memory(
-            &working,
-            &rendered,
-            token,
-        );
+        let structural_warnings = export_warnings_with_memory(&working, &rendered, token);
 
         let (settings, naming, conflict, overwrite_confirmed, output_dir, color) = {
             let state = self.inner.lock().map_err(|_| lock_error())?;
@@ -1576,7 +1572,10 @@ mod tests {
         let image = solid(64, 48, [32000, 32000, 32000, 65535]);
         let token = CancelToken::default();
         let warnings = structural_artifact_warnings(&image, &image.clone(), &token);
-        assert!(warnings.is_empty(), "identical images should not warn: {warnings:?}");
+        assert!(
+            warnings.is_empty(),
+            "identical images should not warn: {warnings:?}"
+        );
     }
 
     #[test]
@@ -1585,6 +1584,9 @@ mod tests {
         let before = solid(32, 24, [32000, 32000, 32000, 65535]);
         let after = solid(40, 24, [32000, 32000, 32000, 65535]);
         let warnings = structural_artifact_warnings(&before, &after, &token);
-        assert!(warnings.is_empty(), "mismatched sizes must not block the batch: {warnings:?}");
+        assert!(
+            warnings.is_empty(),
+            "mismatched sizes must not block the batch: {warnings:?}"
+        );
     }
 }

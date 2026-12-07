@@ -39,7 +39,9 @@ pub fn import_sky_image(app: AppHandle, data_url: String) -> AppResult<String> {
     let decoded = image::load_from_memory(&bytes)
         .map_err(|error| AppError::Decode(format!("天空素材解码失败：{error}")))?;
     if decoded.width() < 64 || decoded.height() < 64 {
-        return Err(AppError::InvalidInput("天空素材尺寸过小（至少 64×64）".into()));
+        return Err(AppError::InvalidInput(
+            "天空素材尺寸过小（至少 64×64）".into(),
+        ));
     }
     let stored = if decoded.width().max(decoded.height()) > MAX_STORED_EDGE {
         decoded.resize(

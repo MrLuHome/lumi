@@ -1,29 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
-use crate::ai::face::{FaceDetectionResult, FaceModelStatus};
-use crate::ai::model::MODEL_FILE;
-use crate::ai::FaceEngine;
-use crate::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame};
+use crate::ai::face::{DetectedFace, FaceDetectionResult, FaceModelStatus, FacePoint};
+use crate::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame, NormPoint};
+use crate::ai_engine::perception_worker::PerceptionRuntime;
 use crate::error::{AppError, AppResult};
+use crate::face_intelligence::{dense, types::FaceResult, FaceIntelligence};
+use crate::image_engine::buffer::Image16;
+use crate::image_engine::cancel::CancelToken;
 use crate::state::{FaceRepository, ImageCache};
-
-/// 模型随安装包分发；开发时回退到仓库内的 resources 目录。
-pub(crate) fn model_path(app: &AppHandle) -> PathBuf {
-    if let Ok(resources) = app.path().resource_dir() {
-        for relative in ["resources/models/yunet", "models/yunet"] {
-            let candidate = resources.join(relative).join(MODEL_FILE);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("resources/models/yunet")
-        .join(MODEL_FILE)
-}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -42,72 +30,171 @@ fn emit_progress(app: &AppHandle, stage: &'static str, progress: f32) {
     );
 }
 
-/// 查询本地模型可用性与已登记的许可证信息。
-#[tauri::command]
-pub fn face_model_status(app: AppHandle, engine: State<'_, FaceEngine>) -> FaceModelStatus {
-    engine.status(Some(&model_path(&app)))
+/// 从 MediaPipe 478 点提取 5 个经典锚点（右眼、左眼、鼻尖、右嘴角、左嘴角，归一化坐标），
+/// 供 `FaceGeometry` 与前端人脸框叠加层统一使用。
+fn extract_five_anchors(face: &FaceResult) -> Vec<NormPoint> {
+    if face.landmarks.len() >= 474 {
+        return [468usize, 473, 1, 61, 291]
+            .into_iter()
+            .map(|idx| {
+                let pt = &face.landmarks[idx];
+                NormPoint {
+                    x: pt.x.clamp(0.0, 1.0),
+                    y: pt.y.clamp(0.0, 1.0),
+                }
+            })
+            .collect();
+    }
+    let bb = face.bounding_box;
+    vec![
+        NormPoint {
+            x: (bb.x + bb.width * 0.35).clamp(0.0, 1.0),
+            y: (bb.y + bb.height * 0.38).clamp(0.0, 1.0),
+        },
+        NormPoint {
+            x: (bb.x + bb.width * 0.65).clamp(0.0, 1.0),
+            y: (bb.y + bb.height * 0.38).clamp(0.0, 1.0),
+        },
+        NormPoint {
+            x: (bb.x + bb.width * 0.50).clamp(0.0, 1.0),
+            y: (bb.y + bb.height * 0.58).clamp(0.0, 1.0),
+        },
+        NormPoint {
+            x: (bb.x + bb.width * 0.38).clamp(0.0, 1.0),
+            y: (bb.y + bb.height * 0.76).clamp(0.0, 1.0),
+        },
+        NormPoint {
+            x: (bb.x + bb.width * 0.62).clamp(0.0, 1.0),
+            y: (bb.y + bb.height * 0.76).clamp(0.0, 1.0),
+        },
+    ]
 }
 
-/// 对当前照片做真实 CPU 推理，返回原图像素坐标的人脸框与关键点。
+/// 通过 `FaceIntelligence`（正式 MediaPipe Face Landmarker 链）执行人脸检测，
+/// 写入 `FaceRepository`（含 478 点稠密信息与 LEVEL 3 门控），并返回像素坐标结果。
+pub(crate) fn detect_with_intelligence(
+    fi: &FaceIntelligence,
+    repo: &FaceRepository,
+    path: &str,
+    preview: &Image16,
+    width: u32,
+    height: u32,
+) -> AppResult<FaceDetectionResult> {
+    let (analysis, record) = fi
+        .analyze(path, preview, &CancelToken::default())
+        .map_err(|error| AppError::Unsupported(error.to_string()))?;
+
+    let mut frames = Vec::with_capacity(analysis.faces.len());
+    for (face, analyzed) in analysis.faces.iter().zip(record.faces.iter()) {
+        let dense_face = dense::assemble_dense(face, &analysis);
+        let frame = FaceFrame {
+            id: 0,
+            uuid: String::new(),
+            score: face.confidence,
+            x: face.bounding_box.x,
+            y: face.bounding_box.y,
+            width: face.bounding_box.width,
+            height: face.bounding_box.height,
+            landmarks: extract_five_anchors(face),
+            dense: if dense_face.regions.is_empty() {
+                None
+            } else {
+                Some(dense_face)
+            },
+            level3: Some(analyzed.gate.clone()),
+        };
+        if is_trustworthy_detection(&frame) {
+            frames.push(frame);
+        }
+    }
+
+    let stored = repo.store(Path::new(path), frames);
+    let w = width.max(1) as f32;
+    let h = height.max(1) as f32;
+    let mut faces: Vec<DetectedFace> = stored
+        .faces
+        .iter()
+        .map(|frame| DetectedFace {
+            id: frame.id as usize,
+            uuid: frame.uuid.clone(),
+            score: frame.score,
+            x: frame.x * w,
+            y: frame.y * h,
+            width: frame.width * w,
+            height: frame.height * h,
+            landmarks: frame
+                .landmarks
+                .iter()
+                .map(|pt| FacePoint {
+                    x: pt.x * w,
+                    y: pt.y * h,
+                })
+                .collect(),
+        })
+        .collect();
+    faces.sort_by_key(|face| face.id);
+
+    Ok(FaceDetectionResult {
+        faces,
+        image_width: width,
+        image_height: height,
+        elapsed_ms: analysis.processing_time_ms,
+        inference_ms: analysis.processing_time_ms,
+        model: format!("{} ({})", record.provider_name, record.topology_id),
+    })
+}
+
+/// 查询正式人脸感知模型（MediaPipe Face Landmarker）可用性与许可证信息。
+#[tauri::command]
+pub fn face_model_status(runtime: State<'_, Arc<PerceptionRuntime>>) -> FaceModelStatus {
+    let cap = runtime.snapshot();
+    let ready = cap.state == "ready";
+    FaceModelStatus {
+        available: ready,
+        loaded: ready,
+        name: "MediaPipe Face Landmarker".into(),
+        version: cap.mediapipe_version.unwrap_or_else(|| "1.2.3".into()),
+        license: "Apache-2.0".into(),
+        source: "Google MediaPipe Tasks (face_landmarker.task)".into(),
+        sha256: cap
+            .face_model
+            .as_ref()
+            .map(|m| m.sha256.clone())
+            .unwrap_or_default(),
+        input: "RGBA8 图像".into(),
+        outputs: "478 3D 关键点 + 52 blendshapes + 4×4 变换矩阵".into(),
+        path: cap
+            .face_model
+            .map(|m| format!("resources/models/mediapipe/{}.task", m.id)),
+        error: cap.error,
+    }
+}
+
+/// 对当前照片执行 MediaPipe Face Landmarker 推理，返回原图像素坐标的人脸框与关键点。
 #[tauri::command]
 pub async fn detect_faces(
     app: AppHandle,
     state: State<'_, ImageCache>,
     repo: State<'_, FaceRepository>,
-    engine: State<'_, FaceEngine>,
+    fi: State<'_, Arc<FaceIntelligence>>,
     path: String,
 ) -> AppResult<FaceDetectionResult> {
     let cache = state.inner().clone();
     let repo = repo.inner().clone();
-    let engine = engine.inner().clone();
-    let model = model_path(&app);
+    let fi = Arc::clone(fi.inner());
 
     tauri::async_runtime::spawn_blocking(move || {
         let cached = cache.load(Path::new(&path))?;
-        emit_progress(&app, "加载模型", 0.05);
-        if !model.is_file() {
-            return Err(AppError::Unsupported(
-                "安装包中缺少人脸检测模型，请重新安装或检查 resources 目录".into(),
-            ));
-        }
-        let mut result = engine.detect(
-            &model,
+        emit_progress(&app, "人脸检测", 0.15);
+        let result = detect_with_intelligence(
+            &fi,
+            &repo,
+            &path,
             &cached.preview,
             cached.width,
             cached.height,
-            &mut |stage, value| {
-                emit_progress(&app, stage, value);
-            },
         )?;
-
-        // 大脸误检闸门：把头发/鬓角/耳朵误当成脸时直接丢弃，避免前端
-        // 拿到假人脸后围绕误检框做磨皮/瘦脸（阶段 2 复核实例：acne-side-02）。
-        result.faces.retain(|face| {
-            is_trustworthy_detection(&FaceFrame::from_detected(face, cached.width, cached.height))
-        });
-
-        // 归一化缓存 + 稳定 ID：按 IoU 匹配上一轮结果，检测顺序变化也不会错配。
-        let frames: Vec<FaceFrame> = result
-            .faces
-            .iter()
-            .map(|face| FaceFrame::from_detected(face, cached.width, cached.height))
-            .collect();
-        let stored = repo.store(Path::new(&path), frames);
-        for face in result.faces.iter_mut() {
-            let frame = FaceFrame::from_detected(face, cached.width, cached.height);
-            if let Some(best) = stored.faces.iter().max_by(|a, b| {
-                frame
-                    .iou(a)
-                    .partial_cmp(&frame.iou(b))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            }) {
-                if frame.iou(best) > 0.2 {
-                    face.id = best.id as usize;
-                    face.uuid = best.uuid.clone();
-                }
-            }
-        }
-        result.faces.sort_by_key(|face| face.id);
+        emit_progress(&app, "完成", 1.0);
         Ok(result)
     })
     .await

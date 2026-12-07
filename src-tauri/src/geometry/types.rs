@@ -89,12 +89,7 @@ pub struct ControlPointOp {
 }
 
 impl ControlPointOp {
-    pub fn new(
-        pos: [Normalized; 2],
-        delta: [f32; 2],
-        radius: Normalized,
-        strength: f32,
-    ) -> Self {
+    pub fn new(pos: [Normalized; 2], delta: [f32; 2], radius: Normalized, strength: f32) -> Self {
         Self {
             pos: [pos[0].clamp(0.0, 1.0), pos[1].clamp(0.0, 1.0)],
             delta,

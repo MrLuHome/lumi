@@ -75,13 +75,13 @@ fn status_from_state(
 /// 把结构化错误还原成失败态，用于写回 registry 状态。
 fn failure_of(spec: &ModelSpec, error: &InferenceError) -> ModelFailure {
     match error {
-        InferenceError::LicenseNotCleared {
-            which, detail, ..
-        } => ModelFailure::LicenseNotCleared {
-            model_id: spec.id.to_string(),
-            which,
-            what_to_check: detail.clone(),
-        },
+        InferenceError::LicenseNotCleared { which, detail, .. } => {
+            ModelFailure::LicenseNotCleared {
+                model_id: spec.id.to_string(),
+                which,
+                what_to_check: detail.clone(),
+            }
+        }
         InferenceError::ModelMissing { model_id, searched } => ModelFailure::Missing {
             model_id: model_id.clone(),
             searched: searched.clone(),
@@ -270,7 +270,14 @@ mod tests {
             backend: "cpu-tract",
         };
         let value = serde_json::to_value(&status).unwrap();
-        for key in ["modelId", "state", "loaded", "elapsedMs", "failure", "backend"] {
+        for key in [
+            "modelId",
+            "state",
+            "loaded",
+            "elapsedMs",
+            "failure",
+            "backend",
+        ] {
             assert!(value.get(key).is_some(), "缺少字段 `{key}`：{value}");
         }
         assert_eq!(value["modelId"], "face-detect-yunet-2023mar");
@@ -382,7 +389,10 @@ mod tests {
             "`blocking` 是内部概念，不应出现在前端契约里"
         );
         assert!(model["findings"].is_array());
-        assert_eq!(model["sha256"], crate::ai_engine::model_registry::builtin::YUNET.sha256);
+        assert_eq!(
+            model["sha256"],
+            crate::ai_engine::model_registry::builtin::YUNET.sha256
+        );
         assert_eq!(model["official"], true);
 
         // 许可视图：四字段独立 + 未核实字段单列。
@@ -400,7 +410,10 @@ mod tests {
         ] {
             assert!(license.get(key).is_some(), "许可视图缺少 `{key}`");
         }
-        assert_eq!(license["unverifiedFields"], serde_json::json!(["trainingData"]));
+        assert_eq!(
+            license["unverifiedFields"],
+            serde_json::json!(["trainingData"])
+        );
 
         // 结构化输入契约（不是自由字符串）。
         for key in ["dtype", "layout", "shape", "valueRange", "channelOrder"] {
@@ -466,6 +479,9 @@ mod tests {
                 detail: "sha".into(),
             },
         );
-        assert!(failure.actual().is_none(), "若已回填 actual_sha 请更新本条与报告");
+        assert!(
+            failure.actual().is_none(),
+            "若已回填 actual_sha 请更新本条与报告"
+        );
     }
 }

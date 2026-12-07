@@ -75,12 +75,9 @@ pub fn merge_ops_with_limit(
             }
 
             // 与已有同邻域点合并（位置差 < 1e-3 归一化）。
-            let existing = points
-                .iter()
-                .position(|p| {
-                    (p.pos[0] - point.pos[0]).abs() < 1e-3
-                        && (p.pos[1] - point.pos[1]).abs() < 1e-3
-                });
+            let existing = points.iter().position(|p| {
+                (p.pos[0] - point.pos[0]).abs() < 1e-3 && (p.pos[1] - point.pos[1]).abs() < 1e-3
+            });
             if let Some(idx) = existing {
                 deltas[idx][0] += delta[0];
                 deltas[idx][1] += delta[1];
@@ -141,7 +138,10 @@ fn sample_protection(mask: &ProtectionMask, pos: [f32; 2]) -> f32 {
     }
     let x = (pos[0].clamp(0.0, 1.0) * (mask.width - 1) as f32).round() as u32;
     let y = (pos[1].clamp(0.0, 1.0) * (mask.height - 1) as f32).round() as u32;
-    mask.at(x.min(mask.width.saturating_sub(1)), y.min(mask.height.saturating_sub(1)))
+    mask.at(
+        x.min(mask.width.saturating_sub(1)),
+        y.min(mask.height.saturating_sub(1)),
+    )
 }
 
 /// 供测试：用短边像素验证归一化位移是否超过比例上限。
@@ -211,7 +211,11 @@ mod tests {
         let a = op(0.5, 0.03, 100.0);
         let b = op(0.5, 0.03, 100.0);
         let merged = merge_ops(&[a, b]).unwrap();
-        assert!(merged.max_displacement > 0.05, "应叠加 {}", merged.max_displacement);
+        assert!(
+            merged.max_displacement > 0.05,
+            "应叠加 {}",
+            merged.max_displacement
+        );
     }
 
     #[test]

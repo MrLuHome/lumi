@@ -11,7 +11,6 @@ use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::pipeline;
 
-
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -19,7 +18,7 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn load(path: &PathBuf) -> Option<Image16> {
+fn load(path: &std::path::Path) -> Option<Image16> {
     if !path.is_file() {
         return None;
     }

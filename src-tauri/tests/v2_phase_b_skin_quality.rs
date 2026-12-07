@@ -60,7 +60,7 @@ struct Prepared {
     mask: SkinMask,
 }
 
-fn prepare(name: &'static str, path: &PathBuf) -> Prepared {
+fn prepare(name: &'static str, path: &std::path::Path) -> Prepared {
     let decoded = decoder::decode(path).expect("decode 预览素材");
     let image = fit_within(&decoded.image, 1600);
     let (w, h) = image.dimensions();
@@ -398,7 +398,9 @@ fn t1_texture_retention_in_target_band() {
 #[test]
 fn t2_three_tiers_are_distinct() {
     println!("SKIN_QC|t2 三档（自然/精修/高级）纹理保留区分度：自然档必须保留最多纹理");
-    let suggested = [80.0, 62.0, 30.0, 70.0, 40.0, 25.0, 55.0, 60.0, 45.0, 50.0, 60.0, 40.0];
+    let suggested = [
+        80.0, 62.0, 30.0, 70.0, 40.0, 25.0, 55.0, 60.0, 45.0, 50.0, 60.0, 40.0,
+    ];
     for (name, path) in samples() {
         let p = prepare(name, &path);
         let mut row = Vec::new();
@@ -458,8 +460,12 @@ fn t3_eye_area_has_visible_effect() {
     let mut sample_names = Vec::new();
     for (name, path) in samples() {
         let p = prepare(name, &path);
-        let eye_r = p.geometry.to_local(p.geometry.eyes[0].0, p.geometry.eyes[0].1);
-        let eye_l = p.geometry.to_local(p.geometry.eyes[1].0, p.geometry.eyes[1].1);
+        let eye_r = p
+            .geometry
+            .to_local(p.geometry.eyes[0].0, p.geometry.eyes[0].1);
+        let eye_l = p
+            .geometry
+            .to_local(p.geometry.eyes[1].0, p.geometry.eyes[1].1);
         let cheek = cheek_reference_lstar(&p.image, &p.mask, &p.geometry);
 
         let beauty = BeautyParams {
@@ -578,7 +584,9 @@ fn t3_eye_area_has_visible_effect() {
                     let mut k = 0;
                     for dy in 0..3i32 {
                         for dx in 0..3i32 {
-                            let px = img.get_pixel((x as i32 + dx - 1) as u32, (y as i32 + dy - 1) as u32).0;
+                            let px = img
+                                .get_pixel((x as i32 + dx - 1) as u32, (y as i32 + dy - 1) as u32)
+                                .0;
                             let l = luma(px) as f64;
                             mean += l;
                             vals[k] = l;
@@ -632,10 +640,12 @@ fn t4_mouth_weight_excluded() {
         let p = prepare(name, &path);
         let m0 = p.geometry.mouth[0];
         let m1 = p.geometry.mouth[1];
-        let corners = [(m0.0.round() as u32, m0.1.round() as u32), (m1.0.round() as u32, m1.1.round() as u32)];
-        let before_mask = (p.mask.at(corners[0].0, corners[0].1)
-            + p.mask.at(corners[1].0, corners[1].1))
-            / 2.0;
+        let corners = [
+            (m0.0.round() as u32, m0.1.round() as u32),
+            (m1.0.round() as u32, m1.1.round() as u32),
+        ];
+        let before_mask =
+            (p.mask.at(corners[0].0, corners[0].1) + p.mask.at(corners[1].0, corners[1].1)) / 2.0;
         let protect = texture_protect::build_texture_protection(
             &p.image,
             &p.mask,
@@ -828,7 +838,11 @@ fn t5_over_smooth_risk_discriminates() {
 /// 复刻 `tests/v2_phase0_baseline.rs::tier_beauty`（用真实 AI skin_smooth 建议值近似
 /// 所有字段的问题严重度），用于与阶段 0 `docs/assets/v2_audit/beauty_baseline.json`
 /// 做同输入、同素材的改前/改后对照。
-fn tier_beauty_phase0(mode: &str, skin_smooth_suggested: f32, blemish_density: f32) -> BeautyParams {
+fn tier_beauty_phase0(
+    mode: &str,
+    skin_smooth_suggested: f32,
+    blemish_density: f32,
+) -> BeautyParams {
     let factor = match mode {
         "natural" => 0.45,
         "refined" => 0.70,
@@ -887,7 +901,9 @@ fn tier_beauty_phase0(mode: &str, skin_smooth_suggested: f32, blemish_density: f
 /// `docs/assets/v2_audit/beauty_baseline.json`）。
 #[test]
 fn t6_phase0_baseline_inputs_comparison() {
-    println!("SKIN_QC|t6 与阶段 0 同输入三档对照（阶段 0 见 docs/assets/v2_audit/beauty_baseline.json）");
+    println!(
+        "SKIN_QC|t6 与阶段 0 同输入三档对照（阶段 0 见 docs/assets/v2_audit/beauty_baseline.json）"
+    );
     println!("SKIN_QC|t6 阶段 0 基线: acne nat/ref/adv keep=0.4744/0.4391/0.4145；rough 0.4743/0.4467/0.4323；good 0.4949/0.4639/0.4412；side 0.4828/0.4550/0.4392");
     // (name, file, AI 建议 skin_smooth, blemishDensity) —— 取自 beauty_baseline.json。
     let recorded = [

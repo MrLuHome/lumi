@@ -17,9 +17,7 @@ use image::ImageBuffer;
 
 use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::ai::FaceEngine;
-use lumi_retouch_lib::ai_engine::face_frame::{
-    is_trustworthy_detection, FaceFrame, FaceGeometry,
-};
+use lumi_retouch_lib::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame, FaceGeometry};
 use lumi_retouch_lib::ai_engine::retouch::filter::{box_mean, luma};
 use lumi_retouch_lib::ai_engine::retouch::{apply_face_retouch, blemish, skin_engine};
 use lumi_retouch_lib::ai_engine::skin_segmentation::{build_skin_mask, SkinMask};
@@ -105,8 +103,8 @@ fn tier_skin(strength: f32) -> BeautyParams {
 fn skin_metrics(before: &Image16, after: &Image16, mask: &SkinMask) -> (f32, f32, f32) {
     let x_lo = (mask.x0.max(4)) as u32;
     let y_lo = (mask.y0.max(4)) as u32;
-    let x_hi = ((mask.x0 as u32 + mask.width).min(before.width() - 4)) as u32;
-    let y_hi = ((mask.y0 as u32 + mask.height).min(before.height() - 4)) as u32;
+    let x_hi = (mask.x0 as u32 + mask.width).min(before.width() - 4);
+    let y_hi = (mask.y0 as u32 + mask.height).min(before.height() - 4);
     let coarse_before = coarse_planes(before, 4);
     let coarse_after = coarse_planes(after, 4);
     let (mut delta_sum, mut n) = (0f64, 0f64);
@@ -203,7 +201,9 @@ fn coarse_planes(image: &Image16, radius: u32) -> Vec<[f32; 3]> {
 fn dark_spot_stats(image: &Image16, mask: &SkinMask) -> (usize, f32) {
     let (w, h) = image.dimensions();
     let n = (w * h) as usize;
-    let luma_plane: Vec<f32> = (0..n).map(|i| luma(image.get_pixel((i as u32) % w, (i as u32) / w).0)).collect();
+    let luma_plane: Vec<f32> = (0..n)
+        .map(|i| luma(image.get_pixel((i as u32) % w, (i as u32) / w).0))
+        .collect();
     let base = box_mean(&luma_plane, w, h, 12);
     let mut count = 0usize;
     let mut darkness = 0f32;
@@ -224,18 +224,17 @@ fn dark_spot_stats(image: &Image16, mask: &SkinMask) -> (usize, f32) {
 }
 
 /// 保存「原图 | 自然 | 精修 | 高级」四联局部图。
-fn save_quad(
-    original: &Image16,
-    tiers: &[&Image16],
-    center: (u32, u32),
-    size: u32,
-    path: &Path,
-) {
+fn save_quad(original: &Image16, tiers: &[&Image16], center: (u32, u32), size: u32, path: &Path) {
     let half = size / 2;
-    let x0 = center.0.saturating_sub(half).min(original.width().saturating_sub(size));
-    let y0 = center.1.saturating_sub(half).min(original.height().saturating_sub(size));
-    let mut strip: ImageBuffer<image::Rgba<u16>, Vec<u16>> =
-        ImageBuffer::new(size * 4, size);
+    let x0 = center
+        .0
+        .saturating_sub(half)
+        .min(original.width().saturating_sub(size));
+    let y0 = center
+        .1
+        .saturating_sub(half)
+        .min(original.height().saturating_sub(size));
+    let mut strip: ImageBuffer<image::Rgba<u16>, Vec<u16>> = ImageBuffer::new(size * 4, size);
     for y in 0..size {
         for x in 0..size {
             let sx = (x0 + x).min(original.width() - 1);
@@ -254,8 +253,14 @@ fn save_quad(
 
 fn save_pair(before: &Image16, after: &Image16, center: (u32, u32), size: u32, path: &Path) {
     let half = size / 2;
-    let x0 = center.0.saturating_sub(half).min(before.width().saturating_sub(size));
-    let y0 = center.1.saturating_sub(half).min(before.height().saturating_sub(size));
+    let x0 = center
+        .0
+        .saturating_sub(half)
+        .min(before.width().saturating_sub(size));
+    let y0 = center
+        .1
+        .saturating_sub(half)
+        .min(before.height().saturating_sub(size));
     let mut strip: ImageBuffer<image::Rgba<u16>, Vec<u16>> = ImageBuffer::new(size * 2, size);
     for y in 0..size {
         for x in 0..size {
@@ -333,11 +338,13 @@ fn skin_smoothing_three_tiers_is_monotonic_and_keeps_texture_on_real_skin() {
                 &cancel,
             )
             .expect("skin engine");
-            let (delta, keep1, keep4) =
-                skin_metrics(&prepared.image, &after, &prepared.mask);
+            let (delta, keep1, keep4) = skin_metrics(&prepared.image, &after, &prepared.mask);
             assert!(output.quality.notes.len() <= 64);
-            assert!(output.fused_pixels <= (prepared.mask.width as u64) * prepared.mask.height as u64);
-            let artifacts = artifact::scan(&prepared.image, &after, &cancel).expect("artifact scan");
+            assert!(
+                output.fused_pixels <= (prepared.mask.width as u64) * prepared.mask.height as u64
+            );
+            let artifacts =
+                artifact::scan(&prepared.image, &after, &cancel).expect("artifact scan");
             rows.push(format!(
                 "{name}/{tier}: strength={strength} ΔRGB={delta:.4} keep1={keep1:.3} keep4={keep4:.3} introduced={} blockiness={:.3} flattened={:.3} warnings={:?}",
                 artifacts.introduced_edge_pixels,

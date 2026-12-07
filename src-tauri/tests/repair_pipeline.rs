@@ -89,8 +89,8 @@ fn repair_layer_changes_pixels_and_protects_outside() {
         repair_layers: vec![repair_layer()],
         ..EditParams::default()
     };
-    let rendered = pipeline::render(&source, &params, &[], &CancelToken::default())
-        .expect("渲染应成功");
+    let rendered =
+        pipeline::render(&source, &params, &[], &CancelToken::default()).expect("渲染应成功");
 
     // 物体中心被修复（亮度接近条纹背景，明显高于原暗块）。
     let before = mean_luma(&source, 0.5, 0.5);
@@ -119,8 +119,8 @@ fn repair_layer_works_at_multiple_resolutions() {
             repair_layers: vec![repair_layer()],
             ..EditParams::default()
         };
-        let rendered = pipeline::render(&source, &params, &[], &CancelToken::default())
-            .expect("渲染应成功");
+        let rendered =
+            pipeline::render(&source, &params, &[], &CancelToken::default()).expect("渲染应成功");
         let before = mean_luma(&source, 0.5, 0.5);
         let after = mean_luma(&rendered, 0.5, 0.5);
         assert!(

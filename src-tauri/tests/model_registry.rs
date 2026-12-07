@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use image::Rgba;
 use lumi_retouch_lib::ai::FaceEngine;
 use lumi_retouch_lib::ai_engine::inference::{
     CpuTractBackend, InferenceBackend, InferenceError, TensorSpec, ValueRange,
@@ -25,7 +26,6 @@ use lumi_retouch_lib::ai_engine::model_registry::{
 };
 use lumi_retouch_lib::image_engine::buffer::Image16;
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
-use image::Rgba;
 
 fn model_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -35,10 +35,7 @@ fn model_path() -> PathBuf {
 }
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "lumi-r11-{name}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("lumi-r11-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -56,7 +53,11 @@ fn owned_shape(shape: Vec<usize>) -> std::borrow::Cow<'static, [usize]> {
     std::borrow::Cow::Owned(shape)
 }
 
-fn spec_with_license(weights: Verdict3, commercial: Verdict3, redistribution: Verdict3) -> ModelSpec {
+fn spec_with_license(
+    weights: Verdict3,
+    commercial: Verdict3,
+    redistribution: Verdict3,
+) -> ModelSpec {
     ModelSpec {
         license: LicenseRecord {
             weights,
@@ -80,7 +81,10 @@ fn real_weight_passes_sha256_and_reports_verified() {
     let health = verify::check_at(&builtin::YUNET, &model_path(), true);
     assert!(health.findings.is_empty(), "findings={:?}", health.findings);
     assert_eq!(health.state().as_str(), "verified");
-    assert_eq!(health.resolved_path.as_deref(), Some(model_path().as_path()));
+    assert_eq!(
+        health.resolved_path.as_deref(),
+        Some(model_path().as_path())
+    );
 }
 
 #[test]
@@ -112,10 +116,17 @@ fn tampered_weight_is_detected_as_corrupt_with_both_digests() {
 #[test]
 fn missing_weight_reports_e_missing_and_degrades_to_geometry() {
     let registry = Registry::new(None);
-    let health = registry.check(&builtin::YUNET, &[PathBuf::from("/definitely/not/here")], true);
+    let health = registry.check(
+        &builtin::YUNET,
+        &[PathBuf::from("/definitely/not/here")],
+        true,
+    );
     let failure = health.blocking.expect("缺失必须被报告");
     assert_eq!(failure.kind(), "missing");
-    assert!(!failure.searched().unwrap().is_empty(), "必须列出搜索过的路径");
+    assert!(
+        !failure.searched().unwrap().is_empty(),
+        "必须列出搜索过的路径"
+    );
     assert_eq!(InferenceError::from(failure).code(), "E_MODEL_MISSING");
 
     // 皮肤权重已登记（§2.2）：此处只断言随包权重状态可用且如实披露训练数据缺口；
@@ -133,7 +144,9 @@ fn missing_weight_reports_e_missing_and_degrades_to_geometry() {
 fn engine_missing_model_surfaces_a_structured_error() {
     let engine = FaceEngine::default();
     let error = engine
-        .load_checked(Path::new("/definitely/not/here/face_detection_yunet_2023mar.onnx"))
+        .load_checked(Path::new(
+            "/definitely/not/here/face_detection_yunet_2023mar.onnx",
+        ))
         .unwrap_err();
     assert_eq!(error.code(), "E_MODEL_MISSING");
     assert!(!engine.is_loaded());
@@ -214,7 +227,8 @@ fn unverified_commercial_field_blocks_bundled_weights() {
     assert_eq!(failure.kind(), "licenseBlocked");
     match &failure {
         lumi_retouch_lib::ai_engine::model_registry::ModelFailure::LicenseNotCleared {
-            which, ..
+            which,
+            ..
         } => assert_eq!(*which, "commercialUse"),
         other => panic!("意外失败态：{other:?}"),
     }
@@ -245,18 +259,18 @@ fn user_imported_unverified_licence_is_allowed_locally_only() {
 
 #[test]
 fn license_failure_blocks_before_missing() {
-    let spec = spec_with_license(
-        Verdict3::NotAllowed,
-        Verdict3::Allowed,
-        Verdict3::Allowed,
-    );
+    let spec = spec_with_license(Verdict3::NotAllowed, Verdict3::Allowed, Verdict3::Allowed);
     let health = verify::check(&spec, &[PathBuf::from("/definitely/not/here")], true);
     // blocking 必须是许可，findings 必须同时暴露“许可 + 缺失”。
     assert_eq!(
         health.blocking.as_ref().map(|failure| failure.kind()),
         Some("licenseBlocked")
     );
-    let kinds: Vec<&str> = health.findings.iter().map(|failure| failure.kind()).collect();
+    let kinds: Vec<&str> = health
+        .findings
+        .iter()
+        .map(|failure| failure.kind())
+        .collect();
     assert_eq!(kinds, vec!["licenseBlocked", "missing"]);
     assert_eq!(health.state().as_str(), "licenseBlocked");
 }
@@ -316,7 +330,11 @@ fn registry_snapshot_is_frontend_ready() {
     assert_eq!(value["schemaVersion"], 1);
     assert!(value["generatedAtUnix"].as_u64().unwrap() > 0);
     let models = value["models"].as_array().unwrap();
-    assert_eq!(models.len(), 2, "YuNet + Selfie Multiclass 均应在注册快照中");
+    assert_eq!(
+        models.len(),
+        2,
+        "YuNet + Selfie Multiclass 均应在注册快照中"
+    );
     let model = models
         .iter()
         .find(|entry| entry["id"] == builtin::YUNET.id)
@@ -366,7 +384,10 @@ fn registry_snapshot_is_frontend_ready() {
     }
     assert_eq!(license["commercialUse"], "allowed");
     assert_eq!(license["trainingData"], "unverified");
-    assert_eq!(license["unverifiedFields"], serde_json::json!(["trainingData"]));
+    assert_eq!(
+        license["unverifiedFields"],
+        serde_json::json!(["trainingData"])
+    );
 
     // 输入契约结构化（不是自由字符串）。
     assert_eq!(model["input"]["dtype"], "f32");
@@ -375,7 +396,14 @@ fn registry_snapshot_is_frontend_ready() {
     assert_eq!(model["input"]["channelOrder"], "bgr");
 
     // 汇总字段齐全。
-    for field in ["total", "official", "ready", "verified", "blocked", "userImported"] {
+    for field in [
+        "total",
+        "official",
+        "ready",
+        "verified",
+        "blocked",
+        "userImported",
+    ] {
         assert!(
             value["summary"].get(field).is_some(),
             "summary 缺少 `{field}`"
@@ -398,7 +426,11 @@ fn snapshot_state_reflects_recorded_checks() {
     );
 
     registry.record(
-        &verify::check(&builtin::YUNET, &[PathBuf::from("/definitely/not/here")], false),
+        &verify::check(
+            &builtin::YUNET,
+            &[PathBuf::from("/definitely/not/here")],
+            false,
+        ),
         builtin::YUNET.id,
     );
     let after = registry.snapshot(&dirs);
@@ -471,7 +503,11 @@ fn model_runtime_state_strings_match_the_frontend_union() {
             "loadFailed",
         ),
     ];
-    assert_eq!(states.len(), 7, "运行态数量变了就必须同步 types.ts 的 ModelState");
+    assert_eq!(
+        states.len(),
+        7,
+        "运行态数量变了就必须同步 types.ts 的 ModelState"
+    );
 
     // 跨语言锁：把 types.ts 里 `export type ModelState = … ;` 那一段切出来，
     // 双向比对 —— 手抄一份 expected 数组只能防 Rust 内部漂移，

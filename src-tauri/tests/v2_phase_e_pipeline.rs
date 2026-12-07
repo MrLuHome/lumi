@@ -219,9 +219,7 @@ fn progress_is_monotonic_for_full_stage_set_on_real_preview() {
         );
     }
     // 2) 所有进度值落在 [0, 1]。
-    assert!(samples
-        .iter()
-        .all(|(value, _)| (0.0..=1.0).contains(value)));
+    assert!(samples.iter().all(|(value, _)| (0.0..=1.0).contains(value)));
     // 3) 各阶段确实被走到（标签齐全），避免"没执行所以单调"的假通过。
     for want in [
         "人物蒙版",
@@ -308,7 +306,9 @@ fn unified_qc_report_is_structural_only_with_limits() {
     assert_eq!(qc.summary.faces, report.faces.len());
     // 已知局限必须显式写出"非视觉质量"。
     assert!(
-        qc.known_limits.iter().any(|line| line.contains("非视觉质量")),
+        qc.known_limits
+            .iter()
+            .any(|line| line.contains("非视觉质量")),
         "known_limits 必须明确声明非视觉质量：{:?}",
         qc.known_limits
     );

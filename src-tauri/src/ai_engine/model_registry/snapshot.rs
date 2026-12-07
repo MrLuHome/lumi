@@ -70,7 +70,11 @@ impl LicenseView {
         let declaration = format!(
             "用户声明：商用={}，再分发={}",
             if declared_commercial { "是" } else { "否" },
-            if declared_redistribution { "是" } else { "否" }
+            if declared_redistribution {
+                "是"
+            } else {
+                "否"
+            }
         );
         Self {
             state: LicenseState::UserUnverified,
@@ -93,7 +97,9 @@ impl LicenseView {
             note: if note.trim().is_empty() {
                 format!("用户自备模型；{declaration}；LUMI 未核实许可证，不随安装包分发，不参与默认美肤/默认精修")
             } else {
-                format!("{note}；{declaration}；LUMI 未核实，不随安装包分发，不参与默认美肤/默认精修")
+                format!(
+                    "{note}；{declaration}；LUMI 未核实，不随安装包分发，不参与默认美肤/默认精修"
+                )
             },
         }
     }
@@ -154,9 +160,7 @@ impl ModelEntryView {
             license: LicenseView::from_record(spec.origin, &spec.license),
             state: state.as_str(),
             loaded: state.is_loaded(),
-            path: state
-                .path()
-                .map(|path| path.to_string_lossy().into_owned()),
+            path: state.path().map(|path| path.to_string_lossy().into_owned()),
             failure: state.failure().cloned(),
             findings,
             checked_at_unix,

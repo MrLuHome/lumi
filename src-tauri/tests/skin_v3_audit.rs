@@ -42,8 +42,7 @@ fn yunet_path() -> PathBuf {
 }
 
 fn out_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/assets/skin_v3_audit")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../docs/assets/skin_v3_audit")
 }
 
 #[allow(dead_code)] // 保留：证据生成脚本仍会用到素材清单
@@ -66,7 +65,7 @@ struct Prepared {
     mask: SkinMask,
 }
 
-fn prepare(name: &'static str, path: &PathBuf) -> Prepared {
+fn prepare(name: &'static str, path: &std::path::Path) -> Prepared {
     let decoded = decoder::decode(path).expect("decode 预览素材");
     let image = fit_within(&decoded.image, 1600);
     let (w, h) = image.dimensions();
@@ -255,8 +254,16 @@ fn protect_leak(before: &Image16, after: &Image16, geometry: &FaceGeometry) -> (
             }
         }
     }
-    let eye_avg = if eye.1 > 0.0 { (eye.0 / eye.1) as f32 } else { 0.0 };
-    let mouth_avg = if mouth.1 > 0.0 { (mouth.0 / mouth.1) as f32 } else { 0.0 };
+    let eye_avg = if eye.1 > 0.0 {
+        (eye.0 / eye.1) as f32
+    } else {
+        0.0
+    };
+    let mouth_avg = if mouth.1 > 0.0 {
+        (mouth.0 / mouth.1) as f32
+    } else {
+        0.0
+    };
     (eye_avg, mouth_avg)
 }
 
@@ -267,13 +274,12 @@ fn tier_skin(mode: &str) -> BeautyParams {
         "refined" => 0.70,
         _ => 1.0,
     };
-    let mut p = BeautyParams::default();
-    p.skin_smooth = 70.0 * factor;
-    p.texture = 55.0;
-    p.detail = 28.0;
-    p.blemish = 0.0;
-    p.spots = 0.0;
-    p.blackheads = 0.0;
+    let mut p = BeautyParams {
+        skin_smooth: 70.0 * factor,
+        texture: 55.0,
+        detail: 28.0,
+        ..Default::default()
+    };
     p.whitening = 0.0;
     p.tone_even = 0.0;
     p.dullness = 0.0;
@@ -283,7 +289,12 @@ fn tier_skin(mode: &str) -> BeautyParams {
     p
 }
 
-fn render(image: &Image16, mask: &SkinMask, geometry: &FaceGeometry, beauty: &BeautyParams) -> Image16 {
+fn render(
+    image: &Image16,
+    mask: &SkinMask,
+    geometry: &FaceGeometry,
+    beauty: &BeautyParams,
+) -> Image16 {
     let mut copy = image.clone();
     apply_face_retouch(
         &mut copy,

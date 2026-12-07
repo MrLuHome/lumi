@@ -327,7 +327,10 @@ mod tests {
         mask.alpha[4] = 1.0;
         let soft = mask.feathered(2);
         assert!(soft.alpha[4] < 1.0, "羽化后中心应下降");
-        assert!(soft.alpha[3] > 0.0 && soft.alpha[5] > 0.0, "羽化应扩散到邻域");
+        assert!(
+            soft.alpha[3] > 0.0 && soft.alpha[5] > 0.0,
+            "羽化应扩散到邻域"
+        );
         assert_eq!(soft.alpha[0], 0.0);
     }
 

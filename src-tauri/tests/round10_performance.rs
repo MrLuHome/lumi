@@ -59,10 +59,10 @@ fn performance_24mp() {
         return;
     }
     let (decoded, decode_ms) = measure("24MP 解码", || decoder::decode(&path).unwrap());
-    let (preview, preview_ms) = measure("24MP 预览缩放", || build_preview(&decoded.image, PREVIEW_MAX_EDGE));
-    let (thumb, thumb_ms) = measure("24MP 缩略图", || {
-        buffer::fit_within(&decoded.image, 640)
+    let (preview, preview_ms) = measure("24MP 预览缩放", || {
+        build_preview(&decoded.image, PREVIEW_MAX_EDGE)
     });
+    let (thumb, thumb_ms) = measure("24MP 缩略图", || buffer::fit_within(&decoded.image, 640));
     let params = tuned_params();
     let (_, render_ms) = measure("24MP 参数渲染（preview）", || {
         pipeline::render(&preview, &params, &[], &CancelToken::default()).unwrap()
@@ -156,7 +156,10 @@ fn performance_24mp() {
     );
     assert!(decode_ms < 15_000, "24MP 解码过慢：{decode_ms} ms");
     assert!(render_ms < 10_000, "24MP 预览渲染过慢：{render_ms} ms");
-    assert!(full_render_ms < 30_000, "24MP 全尺寸渲染过慢：{full_render_ms} ms");
+    assert!(
+        full_render_ms < 30_000,
+        "24MP 全尺寸渲染过慢：{full_render_ms} ms"
+    );
     assert!(jpeg_ms < 15_000, "24MP JPEG 导出过慢：{jpeg_ms} ms");
     assert!(save_ms < 3_000, "24MP 保存过慢：{save_ms} ms");
 }
@@ -173,7 +176,9 @@ fn performance_45mp() {
         return;
     }
     let (decoded, decode_ms) = measure("45MP 解码", || decoder::decode(&path).unwrap());
-    let (preview, preview_ms) = measure("45MP 预览缩放", || build_preview(&decoded.image, PREVIEW_MAX_EDGE));
+    let (preview, preview_ms) = measure("45MP 预览缩放", || {
+        build_preview(&decoded.image, PREVIEW_MAX_EDGE)
+    });
     let params = tuned_params();
     let (_, render_ms) = measure("45MP 参数渲染（preview）", || {
         pipeline::render(&preview, &params, &[], &CancelToken::default()).unwrap()
@@ -258,10 +263,18 @@ fn gpu_benchmark_is_measured_without_forcing_pipeline() {
             for row in &rows {
                 eprintln!(
                     "[perf] gpu {}x{} {:.1}MP cpu={:.1}ms gpu_total={:.1}ms speedup={:.2}x",
-                    row.width, row.height, row.megapixels, row.cpu_ms, row.gpu_total_ms, row.speedup
+                    row.width,
+                    row.height,
+                    row.megapixels,
+                    row.cpu_ms,
+                    row.gpu_total_ms,
+                    row.speedup
                 );
             }
-            eprintln!("[perf] gpu verified_speedup={:?}", engine.verified_speedup());
+            eprintln!(
+                "[perf] gpu verified_speedup={:?}",
+                engine.verified_speedup()
+            );
         }
         Err(error) => eprintln!("[perf] gpu benchmark unavailable: {error}"),
     }

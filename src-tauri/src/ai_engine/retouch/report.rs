@@ -83,8 +83,7 @@ pub fn over_smooth_risk(skin: &RegionQuality) -> f32 {
     if !keep.is_finite() {
         return 0.0;
     }
-    ((OVER_SMOOTH_KEEP_HEALTHY - keep)
-        / (OVER_SMOOTH_KEEP_HEALTHY - OVER_SMOOTH_KEEP_RISKY))
+    ((OVER_SMOOTH_KEEP_HEALTHY - keep) / (OVER_SMOOTH_KEEP_HEALTHY - OVER_SMOOTH_KEEP_RISKY))
         .clamp(0.0, 1.0)
 }
 
@@ -172,6 +171,6 @@ mod tests {
     #[test]
     fn proxy_flag_is_honest() {
         // 防止未来有人把结构指标当视觉质量：本常量必须保持 false。
-        assert!(!OVER_SMOOTH_IS_VISUAL_QUALITY);
+        const { assert!(!OVER_SMOOTH_IS_VISUAL_QUALITY) };
     }
 }

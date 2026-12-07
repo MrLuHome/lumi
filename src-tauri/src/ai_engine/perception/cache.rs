@@ -141,7 +141,10 @@ impl PerceptionCache {
 
     pub fn get(&self, key: PerceptionKey) -> Option<Arc<Parsing>> {
         let mut guard = self.inner.lock().ok()?;
-        let index = guard.entries.iter().position(|(stored, _)| *stored == key)?;
+        let index = guard
+            .entries
+            .iter()
+            .position(|(stored, _)| *stored == key)?;
         // 命中后移到队尾，保持 LRU。
         let entry = guard.entries.remove(index)?;
         let value = entry.1.clone();
@@ -282,10 +285,10 @@ mod tests {
         // 用宽高虚高的假 Parsing 表示 40MP 导出时的大 ROI（仍按 parsing_bytes 计算）。
         let cache = PerceptionCache::with_budget(8 * 1024 * 1024);
         let (x0, y0, w, h) = (0, 0, 600usize, 600usize); // 600*600*4*6 = 8.64MB > 4MB
-        let mask = || Mask::from_alpha(x0 as i32, y0 as i32, w as u32, h as u32, vec![0.5; 64]);
+        let mask = || Mask::from_alpha(x0, y0, w as u32, h as u32, vec![0.5; 64]);
         let huge = Arc::new(Parsing {
-            x0: x0 as i32,
-            y0: y0 as i32,
+            x0,
+            y0,
             width: w as u32,
             height: h as u32,
             face_skin: mask(),

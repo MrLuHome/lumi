@@ -1,34 +1,20 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::ai::face::FaceDetectionResult;
-use crate::ai::model::MODEL_FILE;
-use crate::ai::FaceEngine;
-use crate::ai_engine::face_frame::{is_trustworthy_detection, FaceFrame, FaceGeometry};
+use crate::ai_engine::face_frame::FaceGeometry;
 use crate::ai_engine::retouch::analyze::{analyze_face, FaceSuggestion};
 use crate::ai_engine::skin_segmentation::model::{self, SkinModelStatus};
 use crate::ai_engine::skin_segmentation::{build_skin_mask, visualization};
+use crate::commands::faces::detect_with_intelligence;
 use crate::error::{AppError, AppResult};
+use crate::face_intelligence::FaceIntelligence;
 use crate::image_engine::params::{EditParams, ManualMask};
 use crate::image_engine::preview::encode_canvas;
 use crate::state::{CachedFaces, FaceRepository, ImageCache};
-
-fn model_path(app: &AppHandle) -> std::path::PathBuf {
-    if let Ok(resources) = app.path().resource_dir() {
-        for relative in ["resources/models/yunet", "models/yunet"] {
-            let candidate = resources.join(relative).join(MODEL_FILE);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("resources/models/yunet")
-        .join(MODEL_FILE)
-}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -75,14 +61,13 @@ pub struct BeautyAnalysis {
 pub async fn analyze_beauty(
     app: AppHandle,
     state: State<'_, ImageCache>,
-    engine: State<'_, FaceEngine>,
+    fi: State<'_, Arc<FaceIntelligence>>,
     repo: State<'_, FaceRepository>,
     path: String,
 ) -> AppResult<BeautyAnalysis> {
     let cache = state.inner().clone();
-    let engine = engine.inner().clone();
+    let fi = Arc::clone(fi.inner());
     let repo = repo.inner().clone();
-    let model_file = model_path(&app);
     let resource = app.path().resource_dir().ok();
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -91,13 +76,12 @@ pub async fn analyze_beauty(
         emit(&app, "人脸检测", 0.08);
         let cached_faces = ensure_faces(
             &app,
-            &engine,
+            &fi,
             &repo,
             &path,
             &cached.preview,
             cached.width,
             cached.height,
-            &model_file,
         )?;
 
         let mut suggestions = Vec::new();
@@ -145,7 +129,7 @@ pub async fn analyze_beauty(
         Ok(BeautyAnalysis {
             faces: suggestions,
             method: skin_model.method.clone(),
-            model: format!("YuNet 2023mar + {}", skin_model.method),
+            model: format!("MediaPipe Face Landmarker + {}", skin_model.method),
             elapsed_ms: started.elapsed().as_millis() as u64,
             skin_model,
             warnings,
@@ -226,33 +210,20 @@ pub async fn preview_skin_mask(
 
 fn ensure_faces(
     app: &AppHandle,
-    engine: &FaceEngine,
+    fi: &FaceIntelligence,
     repo: &FaceRepository,
     path: &str,
     preview: &crate::image_engine::buffer::Image16,
     width: u32,
     height: u32,
-    model: &Path,
 ) -> AppResult<CachedFaces> {
     if let Some(cached) = repo.get(Path::new(path)) {
         if !cached.faces.is_empty() {
             return Ok(cached);
         }
     }
-    if !model.is_file() {
-        return Err(AppError::Unsupported(
-            "安装包中缺少人脸检测模型，无法执行美肤分析".into(),
-        ));
-    }
-    let result: FaceDetectionResult =
-        engine.detect(model, preview, width, height, &mut |stage, value| {
-            emit(app, stage, 0.08 + value * 0.22);
-        })?;
-    let frames: Vec<FaceFrame> = result
-        .faces
-        .iter()
-        .map(|face| FaceFrame::from_detected(face, width, height))
-        .filter(|frame| is_trustworthy_detection(frame))
-        .collect();
-    Ok(repo.store(Path::new(path), frames))
+    emit(app, "人脸检测", 0.15);
+    detect_with_intelligence(fi, repo, path, preview, width, height)?;
+    repo.get(Path::new(path))
+        .ok_or_else(|| AppError::Task("人脸检测已完成，但写入缓存后未找到对应记录".into()))
 }

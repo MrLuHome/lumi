@@ -240,12 +240,10 @@ fn interpolated_displacement(mesh: &ControlMesh, x: f32, y: f32) -> Option<(f32,
         if w0 < -0.001 || w1 < -0.001 || w2 < -0.001 {
             continue;
         }
-        let dx = w0 * (a.to[0] - a.from[0])
-            + w1 * (b.to[0] - b.from[0])
-            + w2 * (c.to[0] - c.from[0]);
-        let dy = w0 * (a.to[1] - a.from[1])
-            + w1 * (b.to[1] - b.from[1])
-            + w2 * (c.to[1] - c.from[1]);
+        let dx =
+            w0 * (a.to[0] - a.from[0]) + w1 * (b.to[0] - b.from[0]) + w2 * (c.to[0] - c.from[0]);
+        let dy =
+            w0 * (a.to[1] - a.from[1]) + w1 * (b.to[1] - b.from[1]) + w2 * (c.to[1] - c.from[1]);
         return Some((dx, dy));
     }
     None
@@ -281,24 +279,24 @@ impl TierMetrics {
     }
 
     fn area_shrink_percent(&self) -> f32 {
-        (self.face_area_before_px2 - self.face_area_after_px2)
-            / self.face_area_before_px2.max(1.0)
+        (self.face_area_before_px2 - self.face_area_after_px2) / self.face_area_before_px2.max(1.0)
             * 100.0
     }
 }
 
 fn measure(sample: &Sample, style: SlimStyle) -> TierMetrics {
     let params = reshape_params(sample, style);
-    let mut mesh = lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
+    let mut mesh =
+        lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
     let report = quality::stabilize(&mut mesh, MAX_FACE_DISPLACEMENT_RATIO);
-    let region = build_region(&sample.geometry, sample.image.width(), sample.image.height())
-        .expect("构建蒙版");
-    let (effective_max, effective_mean) = effective_pixel_displacement(
-        &mesh,
-        &region,
+    let region = build_region(
+        &sample.geometry,
         sample.image.width(),
         sample.image.height(),
-    );
+    )
+    .expect("构建蒙版");
+    let (effective_max, effective_mean) =
+        effective_pixel_displacement(&mesh, &region, sample.image.width(), sample.image.height());
     TierMetrics {
         applied_scale: report.applied_scale,
         damped_points: report.damped_points,
@@ -368,7 +366,8 @@ fn fixture_geometry_and_topology_stay_at_phase0_baseline() {
             sample.geometry.eye_distance
         );
         let params = reshape_params(&sample, SlimStyle::Advanced);
-        let mesh = lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
+        let mesh =
+            lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
         assert_eq!(mesh.points.len(), 235, "[{name}] 控制点数量变了");
         assert_eq!(mesh.triangles.len(), 444, "[{name}] 三角数量变了");
         assert!(
@@ -384,8 +383,12 @@ fn fixture_geometry_and_topology_stay_at_phase0_baseline() {
 fn mask_keeps_full_weight_at_cheek_and_jaw() {
     for name in PREVIEWS {
         let sample = sample(name);
-        let region = build_region(&sample.geometry, sample.image.width(), sample.image.height())
-            .expect("构建蒙版");
+        let region = build_region(
+            &sample.geometry,
+            sample.image.width(),
+            sample.image.height(),
+        )
+        .expect("构建蒙版");
         for (label, (u, v)) in [
             ("cheek", (0.97f32, 0.18f32)),
             ("jaw", (0.75, 0.75)),
@@ -486,13 +489,11 @@ fn tiers_are_strictly_monotonic() {
 
         // 面积与平均 landmark 位移同样单调。
         assert!(
-            refined.mean_control_displacement_px
-                > natural.mean_control_displacement_px + 0.05,
+            refined.mean_control_displacement_px > natural.mean_control_displacement_px + 0.05,
             "[{name}] refined landmark 平均位移未高于 natural"
         );
         assert!(
-            advanced.mean_control_displacement_px
-                > refined.mean_control_displacement_px + 0.05,
+            advanced.mean_control_displacement_px > refined.mean_control_displacement_px + 0.05,
             "[{name}] advanced landmark 平均位移未高于 refined"
         );
         assert!(
@@ -522,7 +523,8 @@ fn displacement_is_visible_above_phase0_range() {
         ] {
             print_tier(&sample, label, metrics);
             assert!(
-                metrics.max_displacement_ratio > phase0_min && metrics.max_displacement_ratio > phase0_max * 0.95,
+                metrics.max_displacement_ratio > phase0_min
+                    && metrics.max_displacement_ratio > phase0_max * 0.95,
                 "[{name}] {label} 位移比 {:.4} 没有超过阶段 0 区间 {phase0_min}–{phase0_max}",
                 metrics.max_displacement_ratio
             );
@@ -558,7 +560,8 @@ fn displacement_is_visible_above_phase0_range() {
 fn quality_gate_logs_real_thresholds() {
     let sample = sample("01-acne_DSCF0030.jpg");
     let params = reshape_params(&sample, SlimStyle::Advanced);
-    let mut mesh = lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
+    let mut mesh =
+        lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
     let report = quality::stabilize(&mut mesh, MAX_FACE_DISPLACEMENT_RATIO);
     let joined = report.notes.join("\n");
     println!("[quality] notes:\n{joined}");
@@ -609,7 +612,8 @@ fn quality_gate_logs_real_thresholds() {
 fn side_face_degrades_gracefully_with_real_reason() {
     let sample = sample("06-side-face_DSCF0052.jpg");
     let params = reshape_params(&sample, SlimStyle::Advanced);
-    let mut mesh = lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
+    let mut mesh =
+        lumi_retouch_lib::face_reshape::face_mesh::build(&sample.geometry, &params, None);
     let report = quality::stabilize(&mut mesh, MAX_FACE_DISPLACEMENT_RATIO);
     let joined = report.notes.join("\n");
     println!("[side-face] notes:\n{joined}");
@@ -643,7 +647,10 @@ fn side_face_degrades_gracefully_with_real_reason() {
         entry.min_local_scale
     );
     assert!(
-        entry.notes.iter().any(|note| note.contains("min_area_ratio=")),
+        entry
+            .notes
+            .iter()
+            .any(|note| note.contains("min_area_ratio=")),
         "公开报告的 notes 没有真实门限：{:?}",
         entry.notes
     );
@@ -698,14 +705,21 @@ fn pipeline_report_is_truthful_and_ordered() {
             entry.max_displacement_ratio
         );
         assert!(
-            entry.notes.iter().any(|note| note.contains("min_area_ratio=")),
+            entry
+                .notes
+                .iter()
+                .any(|note| note.contains("min_area_ratio=")),
             "{label} 缺少真实门限日志"
         );
         assert!(
             entry.damped_points > 0,
             "{label} 应有局部回退（真实网格存在 2px 级细长三角）"
         );
-        assert!(entry.elapsed_ms < 5000.0, "单档耗时异常：{}ms", entry.elapsed_ms);
+        assert!(
+            entry.elapsed_ms < 5000.0,
+            "单档耗时异常：{}ms",
+            entry.elapsed_ms
+        );
         ratios.push(entry.max_displacement_ratio);
         deltas.push(mean_abs_delta(&sample.image, &rendered));
     }
@@ -717,7 +731,10 @@ fn pipeline_report_is_truthful_and_ordered() {
         deltas[1] > deltas[0] && deltas[2] > deltas[1],
         "端到端三档整图平均变化不单调：{deltas:?}"
     );
-    assert!(deltas[0] > 0.00002, "natural 档整图平均变化接近 0：{deltas:?}");
+    assert!(
+        deltas[0] > 0.00002,
+        "natural 档整图平均变化接近 0：{deltas:?}"
+    );
 }
 
 fn mean_abs_delta(before: &Image16, after: &Image16) -> f32 {
@@ -757,7 +774,14 @@ fn render_visual_check() {
         let bbox = raw.bbox;
         let margin = (bbox[3] - bbox[1]) * 0.35;
         let (x0, y0, x1, y1) = crop_bbox(bbox, margin, sample.image.width(), sample.image.height());
-        save_crop(&dir.join(format!("{stem}_original.png")), &sample.image, x0, y0, x1, y1);
+        save_crop(
+            &dir.join(format!("{stem}_original.png")),
+            &sample.image,
+            x0,
+            y0,
+            x1,
+            y1,
+        );
         for (label, style) in TIERS {
             let (rendered, report) = render(&sample, style);
             let entry = report.reshape.first().expect("塑形报告");
@@ -797,12 +821,7 @@ fn render_visual_check() {
     println!("[visual] 输出目录：{}", dir.display());
 }
 
-fn crop_bbox(
-    bbox: [f32; 4],
-    margin: f32,
-    width: u32,
-    height: u32,
-) -> (u32, u32, u32, u32) {
+fn crop_bbox(bbox: [f32; 4], margin: f32, width: u32, height: u32) -> (u32, u32, u32, u32) {
     let x0 = (bbox[0] - margin).max(0.0) as u32;
     let y0 = (bbox[1] - margin).max(0.0) as u32;
     let x1 = (bbox[2] + margin).min(width as f32) as u32;

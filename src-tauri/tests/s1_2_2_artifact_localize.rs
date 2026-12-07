@@ -13,10 +13,10 @@ use serde_json::{json, Value};
 
 use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::ai::FaceEngine;
-use lumi_retouch_lib::image_engine::analysis::{self, RetouchMode};
 use lumi_retouch_lib::ai_engine::face_frame::{FaceFrame, FaceGeometry};
 use lumi_retouch_lib::ai_engine::retouch::analyze::analyze_face;
 use lumi_retouch_lib::ai_engine::skin_segmentation::build_skin_mask;
+use lumi_retouch_lib::image_engine::analysis::{self, RetouchMode};
 use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::decoder;
@@ -91,7 +91,8 @@ fn phase_dump() {
     let mut suggestions = Vec::new();
     for frame in &frames {
         let mask = build_skin_mask(&preview, frame, &ManualMask::default()).expect("蒙版");
-        let geometry = FaceGeometry::from_face(frame, preview.width(), preview.height()).expect("几何");
+        let geometry =
+            FaceGeometry::from_face(frame, preview.width(), preview.height()).expect("几何");
         suggestions.push(analyze_face(&preview, &mask, &geometry, &cancel).expect("美肤分析"));
     }
     let beauty = json!({
@@ -102,7 +103,12 @@ fn phase_dump() {
         "skinModel": Value::Null,
         "warnings": [],
     });
-    let report = analysis::analyze(&preview, &frames, &EditParams::default(), RetouchMode::Standard);
+    let report = analysis::analyze(
+        &preview,
+        &frames,
+        &EditParams::default(),
+        RetouchMode::Standard,
+    );
     let report: Value = serde_json::to_value(&report).expect("report");
 
     // detection JSON 与 s1_1/s1_2 桥兼容（faceId/uuid 对齐）。
@@ -305,10 +311,9 @@ fn phase_localize() {
         "缺少 {}：请先运行 dump 与 TS 计划桥",
         params_path.display()
     );
-    let params: EditParams = serde_json::from_str(
-        &std::fs::read_to_string(&params_path).expect("读 params"),
-    )
-    .expect("解析 params");
+    let params: EditParams =
+        serde_json::from_str(&std::fs::read_to_string(&params_path).expect("读 params"))
+            .expect("解析 params");
     let beauty = face_beauty_of(&params);
     let strength = beauty.skin_smooth / 100.0;
     assert!(strength > 0.0, "skinSmooth=0，参数未写入");
@@ -317,7 +322,7 @@ fn phase_localize() {
         serde_json::from_str::<serde_json::Value>(
             &std::fs::read_to_string(dir.join(format!("{stem}.input.json"))).expect("读 input"),
         )
-        .expect("json")[ "photo"]
+        .expect("json")["photo"]
             .as_str()
             .expect("photo")
             .to_string(),
@@ -346,9 +351,18 @@ fn phase_localize() {
     let sub = |name: &str| original_rgba_dir.join(name);
 
     save_jpg(&full, &sub("01_original.jpg"));
-    save_jpg(&paste_gray(&full, &mask.alpha, mx0, my0, mw, mh), &sub("02_skin_mask.png"));
-    save_jpg(&paste_gray(&full, &protect, mx0, my0, mw, mh), &sub("03_protect_mask.png"));
-    save_jpg(&paste_gray(&full, &process_w, mx0, my0, mw, mh), &sub("04_process_mask.png"));
+    save_jpg(
+        &paste_gray(&full, &mask.alpha, mx0, my0, mw, mh),
+        &sub("02_skin_mask.png"),
+    );
+    save_jpg(
+        &paste_gray(&full, &protect, mx0, my0, mw, mh),
+        &sub("03_protect_mask.png"),
+    );
+    save_jpg(
+        &paste_gray(&full, &process_w, mx0, my0, mw, mh),
+        &sub("04_process_mask.png"),
+    );
 
     // 保护蒙版边缘热力图（|∇protect|）
     let mut pedge = vec![0f32; roi_n];
@@ -360,7 +374,10 @@ fn phase_localize() {
             pedge[i] = ((gx + gy) * 4.0).min(1.0);
         }
     }
-    save_jpg(&paste_gray(&full, &pedge, mx0, my0, mw, mh), &sub("03b_protect_edge_heat.png"));
+    save_jpg(
+        &paste_gray(&full, &pedge, mx0, my0, mw, mh),
+        &sub("03b_protect_edge_heat.png"),
+    );
 
     // —— 频率分离（与引擎同参：Halo split + even_low + recombine）——
     let radius = ((mw as f32 * 0.02).round() as u32).clamp(3, 20);
@@ -379,9 +396,15 @@ fn phase_localize() {
     let high_gray: Vec<f32> = (0..roi_n)
         .map(|i| (high_vis[i * 3] + high_vis[i * 3 + 1] + high_vis[i * 3 + 2]) / 3.0)
         .collect();
-    save_jpg(&paste_gray(&full, &high_gray, mx0, my0, mw, mh), &sub("06_frequency_high.png"));
+    save_jpg(
+        &paste_gray(&full, &high_gray, mx0, my0, mw, mh),
+        &sub("06_frequency_high.png"),
+    );
     let low_img = rgb_to_image(&concat_low(&low), mw, mh);
-    save_jpg(&paste_roi(&full, &concat_low(&low), mx0, my0, mw, mh), &sub("05_frequency_low.png"));
+    save_jpg(
+        &paste_roi(&full, &concat_low(&low), mx0, my0, mw, mh),
+        &sub("05_frequency_low.png"),
+    );
 
     // C 消融：仅 even_low，recombine keep=1（不平滑）
     let tone_even = (beauty.tone_even / 100.0) * 0.7;
@@ -394,10 +417,8 @@ fn phase_localize() {
     );
     let _ = low_img;
 
-    let high_keep = (0.20
-        + 0.50 * beauty.texture / 100.0
-        + 0.20 * beauty.detail / 100.0)
-        .clamp(0.10, 0.90);
+    let high_keep =
+        (0.20 + 0.50 * beauty.texture / 100.0 + 0.20 * beauty.detail / 100.0).clamp(0.10, 0.90);
     let mut rgb = recombine(&low_even, &high, high_keep);
     let after_recomb = rgb.clone();
     save_jpg(
@@ -434,11 +455,20 @@ fn phase_localize() {
                 &sub("09_after_grid_level0.jpg"),
             );
         } else if *level == 1 {
-            save_jpg(&rgb_to_image(data, *lw, *lh), &sub("10_after_grid_level1.jpg"));
+            save_jpg(
+                &rgb_to_image(data, *lw, *lh),
+                &sub("10_after_grid_level1.jpg"),
+            );
         } else if *level == 2 {
-            save_jpg(&rgb_to_image(data, *lw, *lh), &sub("11_after_grid_level2.jpg"));
+            save_jpg(
+                &rgb_to_image(data, *lw, *lh),
+                &sub("11_after_grid_level2.jpg"),
+            );
         } else {
-            save_jpg(&rgb_to_image(data, *lw, *lh), &sub("11b_after_grid_level3.jpg"));
+            save_jpg(
+                &rgb_to_image(data, *lw, *lh),
+                &sub("11b_after_grid_level3.jpg"),
+            );
         }
     }
     if let Some(pyramid) = &capture.pyramid {
@@ -483,7 +513,10 @@ fn phase_localize() {
     )
     .expect("fuse");
     save_jpg(&fused, &sub("14_after_final_fusion.jpg"));
-    save_jpg(&diff_heatmap(&full, &fused), &sub("14_diff_vs_original.png"));
+    save_jpg(
+        &diff_heatmap(&full, &fused),
+        &sub("14_diff_vs_original.png"),
+    );
 
     // —— G：完整美肤引擎（apply_face_retouch：祛痘+磨皮+肤色+眼周）——
     let mut g_img = full.clone();
@@ -643,7 +676,14 @@ fn phase_localize() {
 }
 
 /// ROI 灰度值贴回全画布（供检测器取 skin/protect 权重）。
-fn paste_gray_values(base: &Image16, values: &[f32], x0: i32, y0: i32, rw: u32, rh: u32) -> Image16 {
+fn paste_gray_values(
+    base: &Image16,
+    values: &[f32],
+    x0: i32,
+    y0: i32,
+    rw: u32,
+    rh: u32,
+) -> Image16 {
     paste_gray(base, values, x0, y0, rw, rh)
 }
 
@@ -661,7 +701,9 @@ fn detect_artifacts(
 ) -> serde_json::Value {
     let (rx0, ry0, rw, rh) = roi;
     let n = (w * h) as usize;
-    let luma = |img: &[f32], i: usize| 0.299 * img[i * 3] + 0.587 * img[i * 3 + 1] + 0.114 * img[i * 3 + 2];
+    let luma = |img: &[f32], i: usize| {
+        0.299 * img[i * 3] + 0.587 * img[i * 3 + 1] + 0.114 * img[i * 3 + 2]
+    };
     let d_at = |i: usize| {
         ((proc[i * 3] - orig[i * 3]).abs()
             + (proc[i * 3 + 1] - orig[i * 3 + 1]).abs()
@@ -682,15 +724,10 @@ fn detect_artifacts(
             }
             let lx = x as i32 - rx0;
             let ly = y as i32 - ry0;
-            let dist_edge = [
-                lx,
-                ly,
-                rw as i32 - 1 - lx,
-                rh as i32 - 1 - ly,
-            ]
-            .into_iter()
-            .min()
-            .unwrap_or(i32::MAX);
+            let dist_edge = [lx, ly, rw as i32 - 1 - lx, rh as i32 - 1 - ly]
+                .into_iter()
+                .min()
+                .unwrap_or(i32::MAX);
             if (0..8).contains(&dist_edge) {
                 band_sum += d_at(i) as f64;
                 band_n += 1;
@@ -700,8 +737,16 @@ fn detect_artifacts(
             }
         }
     }
-    let band = if band_n > 0 { band_sum / band_n as f64 } else { 0.0 };
-    let inner = if inner_n > 0 { inner_sum / inner_n as f64 } else { 1e-9 };
+    let band = if band_n > 0 {
+        band_sum / band_n as f64
+    } else {
+        0.0
+    };
+    let inner = if inner_n > 0 {
+        inner_sum / inner_n as f64
+    } else {
+        1e-9
+    };
     let roi_edge_ratio = band / inner.max(1e-9);
 
     // 2) 新边缘（横/纵）与纹理损失：皮肤区，proc 梯度显著高于原图 = 新边缘；
@@ -757,7 +802,11 @@ fn detect_artifacts(
                 if skin[i] <= 0.5 {
                     continue;
                 }
-                let j = if horizontal { i + lag } else { i + lag * w as usize };
+                let j = if horizontal {
+                    i + lag
+                } else {
+                    i + lag * w as usize
+                };
                 if j >= n || skin[j] <= 0.5 {
                     continue;
                 }
@@ -1005,9 +1054,8 @@ fn mean_grad(rgb: &[f32], w: u32, h: u32, skin: &[f32]) -> f64 {
             if skin[i] <= 0.5 {
                 continue;
             }
-            let g = ((rgb[i * 3] - rgb[(i - 1) * 3]).abs()
-                + rgb[i * 3]
-                    - rgb[(i - w as usize) * 3])
+            let g = ((rgb[i * 3] - rgb[(i - 1) * 3]).abs() + rgb[i * 3]
+                - rgb[(i - w as usize) * 3])
                 .abs();
             let g2 = ((rgb[i * 3] - rgb[(i - 1) * 3]).abs()
                 + (rgb[i * 3] - rgb[(i - w as usize) * 3]).abs())
@@ -1035,9 +1083,7 @@ fn long_straight_score(out: &[f32], base: &[f32], w: u32, h: u32, skin: &[f32]) 
         for y in 1..h.saturating_sub(1) {
             let i = (y * w + x) as usize;
             let j = i - 1;
-            let edge = skin[i] > 0.5
-                && ((d(i) - d(j)).abs() > 0.012)
-                && d(i).max(d(j)) > 0.02;
+            let edge = skin[i] > 0.5 && ((d(i) - d(j)).abs() > 0.012) && d(i).max(d(j)) > 0.02;
             if edge {
                 run += 1;
                 if run == 32 {
@@ -1054,9 +1100,7 @@ fn long_straight_score(out: &[f32], base: &[f32], w: u32, h: u32, skin: &[f32]) 
         for x in 1..w.saturating_sub(1) {
             let i = (y * w + x) as usize;
             let j = i - w as usize;
-            let edge = skin[i] > 0.5
-                && ((d(i) - d(j)).abs() > 0.012)
-                && d(i).max(d(j)) > 0.02;
+            let edge = skin[i] > 0.5 && ((d(i) - d(j)).abs() > 0.012) && d(i).max(d(j)) > 0.02;
             if edge {
                 run += 1;
                 if run == 32 {
@@ -1088,8 +1132,8 @@ fn phase_grid_experiment() {
     let frame = &frames[0];
     let geometry = FaceGeometry::from_face(frame, preview.width(), preview.height()).expect("几何");
     let mask = build_skin_mask(&preview, frame, &ManualMask::default()).expect("蒙版");
-    let protect =
-        texture_protect::build_texture_protection(&preview, &mask, &geometry, &cancel).expect("protect");
+    let protect = texture_protect::build_texture_protection(&preview, &mask, &geometry, &cancel)
+        .expect("protect");
     let process_w = texture_protect::combine_with_skin(&mask.alpha, &protect);
     let (mw, mh) = (mask.width, mask.height);
     let mut rgb = fusion::extract_roi(&preview, (mask.x0, mask.y0), mw, mh);
@@ -1115,10 +1159,9 @@ fn phase_grid_experiment() {
     let tone_even = (beauty_skinsmooth.tone_even / 100.0) * 0.7;
     frequency::even_low_frequency_wh(&mut low, mw, mh, &process_w, tone_even, &cancel)
         .expect("even");
-    let high_keep = (0.20
-        + 0.50 * beauty_skinsmooth.texture / 100.0
-        + 0.20 * beauty_skinsmooth.detail / 100.0)
-        .clamp(0.10, 0.90);
+    let high_keep =
+        (0.20 + 0.50 * beauty_skinsmooth.texture / 100.0 + 0.20 * beauty_skinsmooth.detail / 100.0)
+            .clamp(0.10, 0.90);
     for c in 0..3 {
         for i in 0..mw as usize * mh as usize {
             rgb[i * 3 + c] = (low[c][i] + high[c][i] * high_keep).clamp(0.0, 1.0);
@@ -1131,7 +1174,8 @@ fn phase_grid_experiment() {
             for x in 0..mw {
                 let gx = mask.x0 + x as i32;
                 let gy = mask.y0 + y as i32;
-                if gx >= 0 && gy >= 0 && gx < preview.width() as i32 && gy < preview.height() as i32 {
+                if gx >= 0 && gy >= 0 && gx < preview.width() as i32 && gy < preview.height() as i32
+                {
                     s[(y * mw + x) as usize] = process_w[(y * mw + x) as usize];
                 }
             }
@@ -1154,8 +1198,7 @@ fn phase_grid_experiment() {
                             + 0.35 * beauty_skinsmooth.texture / 100.0
                             + 0.15 * beauty_skinsmooth.detail / 100.0)
                             .clamp(0.05, 0.7),
-                        detail_keep_floor: (0.15
-                            + 0.45 * (beauty_skinsmooth.texture / 100.0))
+                        detail_keep_floor: (0.15 + 0.45 * (beauty_skinsmooth.texture / 100.0))
                             .clamp(0.10, 0.75),
                     };
                     p.strength = strength;
@@ -1183,7 +1226,8 @@ fn phase_grid_experiment() {
                         .expect("grid bilinear");
                     }
                     let ms = started.elapsed().as_millis();
-                    let hf_keep = mean_grad(&out, mw, mh, &skin) / mean_grad(&base, mw, mh, &skin).max(1e-9);
+                    let hf_keep =
+                        mean_grad(&out, mw, mh, &skin) / mean_grad(&base, mw, mh, &skin).max(1e-9);
                     let blocks = long_straight_score(&out, &base, mw, mh, &skin);
                     let mode = if splat_point { "point" } else { "bilinear" };
                     println!(

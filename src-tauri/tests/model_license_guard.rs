@@ -45,7 +45,8 @@ fn sha256_of(path: &Path) -> String {
 /// （如 `face_parser/faceparser.onnx`，已被 `.gitignore` 且不在打包清单），
 /// 它们不属于随包资产，不能套用「随包必须登记许可」的规则。
 fn declared_bundle_files() -> BTreeSet<PathBuf> {
-    let conf = fs::read_to_string(manifest_root().join("tauri.conf.json")).expect("读取 tauri.conf.json");
+    let conf =
+        fs::read_to_string(manifest_root().join("tauri.conf.json")).expect("读取 tauri.conf.json");
     let manifest: serde_json::Value = serde_json::from_str(&conf).expect("解析 tauri.conf.json");
     manifest["bundle"]["resources"]
         .as_array()
@@ -73,7 +74,8 @@ fn bundled_weight_files() -> Vec<PathBuf> {
             }
             let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("");
             let lower = name.to_ascii_lowercase();
-            let is_doc = lower == "license" || lower.starts_with("license.") || lower.ends_with(".md");
+            let is_doc =
+                lower == "license" || lower.starts_with("license.") || lower.ends_with(".md");
             if !is_doc && declared.contains(&path) {
                 out.push(path.clone());
             }
@@ -137,7 +139,7 @@ fn license_evidence_and_bundled_license_are_recorded() {
             spec.id
         );
         assert!(
-            license.weights.is_not_allowed() == false,
+            !license.weights.is_not_allowed(),
             "`{}` 的权重许可被判为不允许，却仍在随包登记表里",
             spec.id
         );
@@ -174,7 +176,8 @@ fn license_evidence_and_bundled_license_are_recorded() {
 
 #[test]
 fn tauri_bundle_resources_include_every_bundled_model() {
-    let conf = fs::read_to_string(manifest_root().join("tauri.conf.json")).expect("读取 tauri.conf.json");
+    let conf =
+        fs::read_to_string(manifest_root().join("tauri.conf.json")).expect("读取 tauri.conf.json");
     let mut missing = Vec::new();
     for spec in builtin::ALL {
         let resource = format!("{}/{}", spec.dir, spec.file_name);

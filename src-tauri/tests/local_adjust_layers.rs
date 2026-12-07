@@ -64,8 +64,13 @@ fn linear_gradient_adjusts_one_side_and_protects_the_other() {
     let original = flat_image();
     let mut image = original.clone();
     let layers = [linear_layer(1, 1.0)];
-    let reports = apply_layers(&mut image, &layers, &SubjectMaskParams::default(), &CancelToken::default())
-        .unwrap();
+    let reports = apply_layers(
+        &mut image,
+        &layers,
+        &SubjectMaskParams::default(),
+        &CancelToken::default(),
+    )
+    .unwrap();
     assert_eq!(reports.len(), 1);
     assert!(reports[0].applied_pixels > 0);
     assert!(reports[0].max_delta > 0.01);
@@ -79,7 +84,10 @@ fn linear_gradient_adjusts_one_side_and_protects_the_other() {
     let left = mean_luma(&image, 0, 0, W / 7, H);
     let right = mean_luma(&image, W * 6 / 7, 0, W, H);
     let right_before = mean_luma(&original, W * 6 / 7, 0, W, H);
-    assert!(right > right_before + 0.02, "右侧应被提亮 right={right} before={right_before}");
+    assert!(
+        right > right_before + 0.02,
+        "右侧应被提亮 right={right} before={right_before}"
+    );
     let _ = left;
 }
 
@@ -97,12 +105,21 @@ fn radial_adjustment_only_affects_center() {
         ry: 0.2,
         rotation: 0.0,
     };
-    let reports = apply_layers(&mut image, &[layer], &SubjectMaskParams::default(), &CancelToken::default())
-        .unwrap();
+    let reports = apply_layers(
+        &mut image,
+        &[layer],
+        &SubjectMaskParams::default(),
+        &CancelToken::default(),
+    )
+    .unwrap();
     assert!(reports[0].applied_pixels > 0);
 
     for (x, y) in [(2u32, 2u32), (W - 3, 2), (2, H - 3), (W - 3, H - 3)] {
-        assert_eq!(image.get_pixel(x, y), original.get_pixel(x, y), "角落不应被径向蒙版影响");
+        assert_eq!(
+            image.get_pixel(x, y),
+            original.get_pixel(x, y),
+            "角落不应被径向蒙版影响"
+        );
     }
     let center = mean_luma(&image, W / 2 - 8, H / 2 - 8, W / 2 + 8, H / 2 + 8);
     let center_before = mean_luma(&original, W / 2 - 8, H / 2 - 8, W / 2 + 8, H / 2 + 8);
@@ -119,19 +136,36 @@ fn brush_layer_affects_painted_region_only() {
     layer.strokes = vec![MaskStroke {
         erase: false,
         radius: 0.06,
-        points: vec![
-            MaskPoint { x: 0.2, y: 0.5 },
-            MaskPoint { x: 0.35, y: 0.5 },
-        ],
+        points: vec![MaskPoint { x: 0.2, y: 0.5 }, MaskPoint { x: 0.35, y: 0.5 }],
     }];
-    let reports = apply_layers(&mut image, &[layer], &SubjectMaskParams::default(), &CancelToken::default())
-        .unwrap();
+    let reports = apply_layers(
+        &mut image,
+        &[layer],
+        &SubjectMaskParams::default(),
+        &CancelToken::default(),
+    )
+    .unwrap();
     assert!(reports[0].applied_pixels > 100);
 
-    let painted = mean_luma(&image, (W as f32 * 0.2) as u32, (H as f32 * 0.45) as u32, (W as f32 * 0.35) as u32, (H as f32 * 0.55) as u32);
-    let painted_before = mean_luma(&original, (W as f32 * 0.2) as u32, (H as f32 * 0.45) as u32, (W as f32 * 0.35) as u32, (H as f32 * 0.55) as u32);
+    let painted = mean_luma(
+        &image,
+        (W as f32 * 0.2) as u32,
+        (H as f32 * 0.45) as u32,
+        (W as f32 * 0.35) as u32,
+        (H as f32 * 0.55) as u32,
+    );
+    let painted_before = mean_luma(
+        &original,
+        (W as f32 * 0.2) as u32,
+        (H as f32 * 0.45) as u32,
+        (W as f32 * 0.35) as u32,
+        (H as f32 * 0.55) as u32,
+    );
     assert!(painted > painted_before + 0.03);
-    assert_eq!(image.get_pixel(W - 2, H - 2), original.get_pixel(W - 2, H - 2));
+    assert_eq!(
+        image.get_pixel(W - 2, H - 2),
+        original.get_pixel(W - 2, H - 2)
+    );
 }
 
 #[test]
@@ -164,8 +198,20 @@ fn opacity_scales_the_effect() {
     let original = flat_image();
     let mut full = original.clone();
     let mut half = original.clone();
-    let _ = apply_layers(&mut full, &[linear_layer(6, 1.0)], &SubjectMaskParams::default(), &CancelToken::default()).unwrap();
-    let _ = apply_layers(&mut half, &[linear_layer(7, 0.5)], &SubjectMaskParams::default(), &CancelToken::default()).unwrap();
+    let _ = apply_layers(
+        &mut full,
+        &[linear_layer(6, 1.0)],
+        &SubjectMaskParams::default(),
+        &CancelToken::default(),
+    )
+    .unwrap();
+    let _ = apply_layers(
+        &mut half,
+        &[linear_layer(7, 0.5)],
+        &SubjectMaskParams::default(),
+        &CancelToken::default(),
+    )
+    .unwrap();
     let full_luma = mean_luma(&full, 0, 0, W, H);
     let half_luma = mean_luma(&half, 0, 0, W, H);
     let base_luma = mean_luma(&original, 0, 0, W, H);
@@ -173,7 +219,11 @@ fn opacity_scales_the_effect() {
     assert!(half_luma > base_luma);
     let full_gain = full_luma - base_luma;
     let half_gain = half_luma - base_luma;
-    assert!((half_gain / full_gain - 0.5).abs() < 0.12, "half/full ratio = {}", half_gain / full_gain);
+    assert!(
+        (half_gain / full_gain - 0.5).abs() < 0.12,
+        "half/full ratio = {}",
+        half_gain / full_gain
+    );
 }
 
 #[test]
@@ -240,8 +290,9 @@ fn brush_feather_scales_with_resolution() {
     let subject = SubjectMaskParams::default();
 
     let band = |width: u32, height: u32| -> f32 {
-        let image: Image16 =
-            ImageBuffer::from_fn(width, height, |_, _| Rgba([30000u16, 32000u16, 34000u16, 65535u16]));
+        let image: Image16 = ImageBuffer::from_fn(width, height, |_, _| {
+            Rgba([30000u16, 32000u16, 34000u16, 65535u16])
+        });
         let mask = build_mask(&image, &layer, &subject).expect("构建画笔蒙版失败");
         // 取穿过笔触中心的一行，统计过渡带像素数（0.05 < alpha < 0.95）。
         let y = height / 2;
@@ -285,8 +336,13 @@ fn zero_feather_layer_is_hard_edged_but_still_applies() {
     };
     let mut image = flat_image();
     let before = image.clone();
-    let outcome = apply_layers(&mut image, &[layer], &SubjectMaskParams::default(), &CancelToken::default())
-        .expect("apply_layers");
+    let outcome = apply_layers(
+        &mut image,
+        &[layer],
+        &SubjectMaskParams::default(),
+        &CancelToken::default(),
+    )
+    .expect("apply_layers");
     assert!(outcome.iter().any(|entry| entry.applied_pixels > 0));
     let changed = before
         .pixels()

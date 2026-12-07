@@ -60,10 +60,7 @@ fn attach_model_id(error: InferenceError, model_id: &str) -> InferenceError {
 }
 
 /// 比对实际契约与登记契约。
-pub fn check_contract(
-    spec: &ModelSpec,
-    snapshot: &ContractSnapshot,
-) -> Result<(), InferenceError> {
+pub fn check_contract(spec: &ModelSpec, snapshot: &ContractSnapshot) -> Result<(), InferenceError> {
     if snapshot.inputs.len() != 1 {
         return Err(InferenceError::ModelVersionMismatch {
             model_id: spec.id.to_string(),
@@ -142,7 +139,10 @@ fn parse_typed(path: &Path, model_id: &str) -> Result<TypedModel, InferenceError
 
 /// 把 tract 的类型推导结果转成 `ModelIntrospection`（不含 ir_version / opset，
 /// 那两项来自 proto 解析，见 `inspect()`）。
-fn introspect_typed(typed: &TypedModel, model_id: &str) -> Result<ModelIntrospection, InferenceError> {
+fn introspect_typed(
+    typed: &TypedModel,
+    model_id: &str,
+) -> Result<ModelIntrospection, InferenceError> {
     let mut introspection = ModelIntrospection::empty();
     for (index, outlet) in typed.inputs.iter().enumerate() {
         let fact = typed
@@ -261,7 +261,11 @@ impl InferenceBackend for CpuTractBackend {
             })?;
         let ir_version = Some(proto.ir_version).filter(|version| *version != 0);
         let opset = proto.opset_import.iter().map(|entry| entry.version).max();
-        let operator_count = proto.graph.as_ref().map(|graph| graph.node.len()).unwrap_or(0);
+        let operator_count = proto
+            .graph
+            .as_ref()
+            .map(|graph| graph.node.len())
+            .unwrap_or(0);
         cancel.check().map_err(|_| InferenceError::Cancelled)?;
 
         // 第二段：类型推导拿形状。符号维记为 0 并保留可读描述。
@@ -390,12 +394,12 @@ impl InferenceBackend for CpuTractBackend {
 
         let mut batches = Vec::with_capacity(outputs.len());
         for (index, output) in outputs.iter().enumerate() {
-            let view = output
-                .to_plain_array_view::<f32>()
-                .map_err(|error| InferenceError::ContractMismatch {
+            let view = output.to_plain_array_view::<f32>().map_err(|error| {
+                InferenceError::ContractMismatch {
                     model_id: plan.model_id.clone(),
                     detail: format!("输出 {index} 解析失败：{error}"),
-                })?;
+                }
+            })?;
             let actual: Vec<usize> = view.shape().to_vec();
             let declared = &plan.output_spec[index];
             if !shape_matches(&actual, &declared.shape) {
@@ -455,7 +459,10 @@ mod tests {
         let introspection = backend
             .inspect(&model_path(), &CancelToken::default())
             .unwrap();
-        assert!(introspection.ir_version.unwrap_or(0) > 0, "{introspection:?}");
+        assert!(
+            introspection.ir_version.unwrap_or(0) > 0,
+            "{introspection:?}"
+        );
         assert!(introspection.opset.unwrap_or(0) > 0, "{introspection:?}");
         assert_eq!(introspection.input_shapes(), vec![vec![1, 3, 640, 640]]);
         assert_eq!(introspection.outputs.len(), 12);
@@ -556,4 +563,3 @@ mod tests {
         backend.unload(plan).unwrap();
     }
 }
-

@@ -355,7 +355,9 @@ pub fn evaluate_canonical(
     if long <= QUALITY_CANONICAL_EDGE {
         return evaluate(before_rgb, after_rgb, skin_w, protect_w, width, height);
     }
-    let factor = width.div_ceil(QUALITY_CANONICAL_EDGE).max(height.div_ceil(QUALITY_CANONICAL_EDGE));
+    let factor = width
+        .div_ceil(QUALITY_CANONICAL_EDGE)
+        .max(height.div_ceil(QUALITY_CANONICAL_EDGE));
     let dw = width.div_ceil(factor).max(2);
     let dh = height.div_ceil(factor).max(2);
     let down_before = downsample_planes(before_rgb, width, height, dw, dh, 3);
@@ -482,9 +484,8 @@ pub fn evaluate(
             && ca[j * 3..j * 3 + 3].iter().all(|v| v.is_finite());
     }
 
-    let grad2 = |img: &[f32], x: usize, y: usize| -> Option<f32> {
-        grad_energy(img, cw2, ch2, x, y)
-    };
+    let grad2 =
+        |img: &[f32], x: usize, y: usize| -> Option<f32> { grad_energy(img, cw2, ch2, x, y) };
 
     // 四区域加权累加：逐像素独立累加到线程局部 Acc，最后归并（f64 精度，
     // 归并顺序对指标无可见影响）。
@@ -526,11 +527,7 @@ pub fn evaluate(
                     before_rgb[i * 3 + 1],
                     before_rgb[i * 3 + 2],
                 ];
-                let ca_px = [
-                    after_rgb[i * 3],
-                    after_rgb[i * 3 + 1],
-                    after_rgb[i * 3 + 2],
-                ];
+                let ca_px = [after_rgb[i * 3], after_rgb[i * 3 + 1], after_rgb[i * 3 + 2]];
                 acc.0.push(1.0, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
                 if s > 1e-4 {
                     acc.1.push(s, g1b, g1a, g2b, g2a, delta, cb_px, ca_px);
@@ -603,7 +600,11 @@ mod tests {
         let skin = vec![1.0f32; (w * h) as usize];
         let protect = vec![1.0f32; (w * h) as usize];
         let q = evaluate(&img, &after, &skin, &protect, w, h);
-        assert!((q.skin.texture_keep_ratio - 1.0).abs() < 1e-3, "{:?}", q.skin);
+        assert!(
+            (q.skin.texture_keep_ratio - 1.0).abs() < 1e-3,
+            "{:?}",
+            q.skin
+        );
         assert!(q.skin.mean_abs_delta < 1e-6);
         assert!(q.skin.mean_color_delta < 1e-6);
         assert_eq!(q.over_smooth_risk, 0.0);
@@ -634,7 +635,11 @@ mod tests {
         );
         assert!(q.over_smooth_risk >= 1.0, "{:?}", q.notes);
         // 水平方向纹理（竖条纹）被测到
-        assert!(q.skin.high_freq_before > 0.05, "hf={}", q.skin.high_freq_before);
+        assert!(
+            q.skin.high_freq_before > 0.05,
+            "hf={}",
+            q.skin.high_freq_before
+        );
     }
 
     #[test]
@@ -666,7 +671,11 @@ mod tests {
             "纹理结构未变 keep={}",
             q.skin.texture_keep_ratio
         );
-        assert!(q.notes.iter().any(|n| n.contains("颜色偏移")), "{:?}", q.notes);
+        assert!(
+            q.notes.iter().any(|n| n.contains("颜色偏移")),
+            "{:?}",
+            q.notes
+        );
     }
 
     #[test]
@@ -874,14 +883,8 @@ mod tests {
         let up_protect = up(&protect, 1);
 
         let q1600 = evaluate_canonical(&base, &after, &skin, &protect, bw, bh);
-        let q3200 = evaluate_canonical(
-            &up_before,
-            &up_after,
-            &up_skin,
-            &up_protect,
-            bw * 2,
-            bh * 2,
-        );
+        let q3200 =
+            evaluate_canonical(&up_before, &up_after, &up_skin, &up_protect, bw * 2, bh * 2);
         assert!(
             (q1600.skin.texture_keep_ratio - q3200.skin.texture_keep_ratio).abs() < 1e-4,
             "keep {} vs {}",

@@ -3,13 +3,13 @@
 //! 只验证「指标接上了管线、口径合理、真实照片上不误报大面积内容」，
 //! 不用于替代人工视觉验收（报告里 `basis = structuralOnly`）。
 
+use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::image_engine::artifact;
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
-use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::image_engine::params::{
-    EditParams, LocalAdjustLayer, LocalMaskKind, MaskPoint, RepairFeatureKind, RepairPoint,
-    RepairLayer, RepairMethodKind, SubjectMaskParams, SubjectMaskStroke, SubjectMaskStrokeKind,
-    SkyParams, SkyPresetKind,
+    EditParams, LocalAdjustLayer, LocalMaskKind, MaskPoint, RepairFeatureKind, RepairLayer,
+    RepairMethodKind, RepairPoint, SkyParams, SkyPresetKind, SubjectMaskParams, SubjectMaskStroke,
+    SubjectMaskStrokeKind,
 };
 
 type Image16 = image::ImageBuffer<image::Rgba<u16>, Vec<u16>>;
@@ -58,7 +58,13 @@ fn real_photo(name: &str) -> Option<Image16> {
     None
 }
 
-fn render(image: &Image16, params: &EditParams) -> (Image16, lumi_retouch_lib::image_engine::pipeline::PipelineReport) {
+fn render(
+    image: &Image16,
+    params: &EditParams,
+) -> (
+    Image16,
+    lumi_retouch_lib::image_engine::pipeline::PipelineReport,
+) {
     let mut progress = |_: f32, _: &str| {};
     lumi_retouch_lib::image_engine::pipeline::render_with_report(
         image,
@@ -83,15 +89,17 @@ fn neutral_params_do_not_produce_artifact_report() {
 #[test]
 fn synthetic_sky_replacement_reports_structural_artifacts() {
     let image = gradient_scene(320, 240);
-    let mut params = EditParams::default();
-    params.sky = SkyParams {
-        enabled: true,
-        preset: SkyPresetKind::Sunset,
-        custom_image: None,
-        horizon_offset: 0.0,
-        feather_px: 4,
-        light_harmonize: 0.0,
-        strength: 100.0,
+    let params = EditParams {
+        sky: SkyParams {
+            enabled: true,
+            preset: SkyPresetKind::Sunset,
+            custom_image: None,
+            horizon_offset: 0.0,
+            feather_px: 4,
+            light_harmonize: 0.0,
+            strength: 100.0,
+        },
+        ..Default::default()
     };
     let (_, report) = render(&image, &params);
     let artifacts = report.artifacts.expect("伪影扫描应执行");
@@ -112,22 +120,27 @@ fn combined_masked_stages_on_real_photo_report_sane_metrics() {
         return;
     };
     let (width, height) = image.dimensions();
-    let mut params = EditParams::default();
-    // 天空 + 修复（小面积）+ 局部调色（线性）+ 主体蒙版，模拟多阶段组合。
-    params.sky = SkyParams {
-        enabled: true,
-        preset: SkyPresetKind::Blue,
-        custom_image: None,
-        horizon_offset: 0.0,
-        feather_px: 3,
-        light_harmonize: 0.25,
-        strength: 80.0,
+    let mut params = EditParams {
+        sky: SkyParams {
+            enabled: true,
+            preset: SkyPresetKind::Blue,
+            custom_image: None,
+            horizon_offset: 0.0,
+            feather_px: 3,
+            light_harmonize: 0.25,
+            strength: 80.0,
+        },
+        ..Default::default()
     };
     let mut repair = RepairLayer {
         id: 1,
         feature: RepairFeatureKind::Object,
         method: RepairMethodKind::Fill,
-        points: vec![RepairPoint { x: 0.5, y: 0.85, radius: 0.02 }],
+        points: vec![RepairPoint {
+            x: 0.5,
+            y: 0.85,
+            radius: 0.02,
+        }],
         ..RepairLayer::default()
     };
     repair.feature = RepairFeatureKind::Object;
@@ -246,7 +259,11 @@ fn feathered_masked_features_do_not_introduce_hard_edges() {
         id: 1,
         feature: RepairFeatureKind::Object,
         method: RepairMethodKind::Patch,
-        points: vec![RepairPoint { x: 0.5, y: 0.85, radius: 0.02 }],
+        points: vec![RepairPoint {
+            x: 0.5,
+            y: 0.85,
+            radius: 0.02,
+        }],
         ..RepairLayer::default()
     }];
     variants.push(("repair", repair));
@@ -315,10 +332,7 @@ fn export_scan_is_bounded_to_preview_scale_and_catches_seam() {
     );
 
     let full = artifact::scan(&before, &after, &cancel).expect("全图扫描失败");
-    assert!(
-        full.introduced_edge_pixels > 0,
-        "全图扫描同样应识别硬边"
-    );
+    assert!(full.introduced_edge_pixels > 0, "全图扫描同样应识别硬边");
 
     // 小于上限的图不被缩放，保持原始口径。
     let small_before = gradient_scene(320, 240);

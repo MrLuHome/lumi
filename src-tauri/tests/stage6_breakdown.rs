@@ -18,7 +18,10 @@ use lumi_retouch_lib::image_engine::params::{
 use lumi_retouch_lib::image_engine::pipeline;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn source() -> Option<image::ImageBuffer<image::Rgba<u16>, Vec<u16>>> {
@@ -31,7 +34,9 @@ fn source() -> Option<image::ImageBuffer<image::Rgba<u16>, Vec<u16>>> {
 }
 
 fn faces(image: &image::ImageBuffer<image::Rgba<u16>, Vec<u16>>) -> Vec<FaceFrame> {
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/models/yunet").join(MODEL_FILE);
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("resources/models/yunet")
+        .join(MODEL_FILE);
     let engine = FaceEngine::default();
     let result: FaceDetectionResult = engine
         .detect(&model, image, image.width(), image.height(), &mut |_, _| {})
@@ -43,10 +48,21 @@ fn faces(image: &image::ImageBuffer<image::Rgba<u16>, Vec<u16>>) -> Vec<FaceFram
         .collect()
 }
 
-fn run(name: &str, image: &image::ImageBuffer<image::Rgba<u16>, Vec<u16>>, faces: &[FaceFrame], params: EditParams) {
+fn run(
+    name: &str,
+    image: &image::ImageBuffer<image::Rgba<u16>, Vec<u16>>,
+    faces: &[FaceFrame],
+    params: EditParams,
+) {
     let started = Instant::now();
-    let (_, report) = pipeline::render_with_report(image, &params, faces, &CancelToken::default(), &mut |_, _| {})
-        .expect("render");
+    let (_, report) = pipeline::render_with_report(
+        image,
+        &params,
+        faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("render");
     println!(
         "{name}: {}ms  faces={} sky={} colorMatch={} local={}",
         started.elapsed().as_millis(),
@@ -66,9 +82,16 @@ fn breakdown_by_feature() {
     };
     let faces = faces(&image);
     let reference = repo_root().join("test-assets/ai-suite/teeth_smile_01.jpg");
-    let reference_path = if reference.is_file() { Some(reference.to_string_lossy().into_owned()) } else { None };
+    let reference_path = if reference.is_file() {
+        Some(reference.to_string_lossy().into_owned())
+    } else {
+        None
+    };
 
-    let beauty = EditParams { skin_smooth: 40.0, ..Default::default() };
+    let beauty = EditParams {
+        skin_smooth: 40.0,
+        ..Default::default()
+    };
     let stage3 = EditParams {
         skin_smooth: 40.0,
         neutral_gray: 40.0,
@@ -78,7 +101,11 @@ fn breakdown_by_feature() {
         ..Default::default()
     };
     let stage4 = EditParams {
-        sky: SkyParams { enabled: true, preset: SkyPresetKind::Sunset, ..Default::default() },
+        sky: SkyParams {
+            enabled: true,
+            preset: SkyPresetKind::Sunset,
+            ..Default::default()
+        },
         ..stage3.clone()
     };
     let stage5a = EditParams {
@@ -97,14 +124,27 @@ fn breakdown_by_feature() {
             kind: LocalMaskKind::Linear,
             opacity: 0.6,
             feather_px: 8,
-            linear: LocalLinearMask { x1: 0.0, y1: 0.6, x2: 1.0, y2: 0.2 },
-            adjustments: LocalAdjustments { exposure: 12.0, ..Default::default() },
+            linear: LocalLinearMask {
+                x1: 0.0,
+                y1: 0.6,
+                x2: 1.0,
+                y2: 0.2,
+            },
+            adjustments: LocalAdjustments {
+                exposure: 12.0,
+                ..Default::default()
+            },
             ..Default::default()
         }],
         ..stage5a.clone()
     };
 
-    run("default(no features)", &image, &faces, EditParams::default());
+    run(
+        "default(no features)",
+        &image,
+        &faces,
+        EditParams::default(),
+    );
     run("beauty", &image, &faces, beauty);
     run("+stage3(neutral/teeth/relight)", &image, &faces, stage3);
     run("+sky", &image, &faces, stage4);

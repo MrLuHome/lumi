@@ -63,7 +63,15 @@ fn discriminator_probe() {
 
     println!(
         "\n{:<9} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
-        "sample", "dark.043", "dark.065", "dark.086", "red+.01", "red+.02", "d+r.01", "d+r.02", "d2.086", 
+        "sample",
+        "dark.043",
+        "dark.065",
+        "dark.086",
+        "red+.01",
+        "red+.02",
+        "d+r.01",
+        "d+r.02",
+        "d2.086",
     );
 
     for (name, path) in samples {

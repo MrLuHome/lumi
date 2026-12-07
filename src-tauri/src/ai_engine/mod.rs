@@ -4,6 +4,7 @@
 pub mod background;
 pub mod body;
 pub mod cache;
+pub mod color_match;
 pub mod face_frame;
 pub mod inference;
 pub mod inpaint;
@@ -16,9 +17,8 @@ pub mod repair;
 pub mod retouch;
 pub mod scheduler;
 pub mod segmentation;
-pub mod color_match;
-pub mod sky;
 pub mod skin_segmentation;
+pub mod sky;
 
 pub use face_frame::{FaceFrame, FaceGeometry, FaceTracker};
 pub use skin_segmentation::{build_skin_mask, SkinMask};

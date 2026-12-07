@@ -165,12 +165,7 @@ mod tests {
     fn front_face() -> FaceGeometry {
         let origin = (100.0f32, 100.0f32);
         let eye_distance = 40.0f32;
-        let local = |u: f32, v: f32| {
-            (
-                origin.0 + u * eye_distance,
-                origin.1 + v * eye_distance,
-            )
-        };
+        let local = |u: f32, v: f32| (origin.0 + u * eye_distance, origin.1 + v * eye_distance);
         FaceGeometry {
             id: 0,
             width: 200,

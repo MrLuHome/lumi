@@ -66,7 +66,11 @@ fn detect_first(image: &Image16) -> Option<FaceFrame> {
         )
         .ok()?;
     let detected = result.faces.into_iter().next()?;
-    Some(FaceFrame::from_detected(&detected, image.width(), image.height()))
+    Some(FaceFrame::from_detected(
+        &detected,
+        image.width(),
+        image.height(),
+    ))
 }
 
 fn skin_mean_delta(before: &Image16, after: &Image16, mask: &skin_segmentation::SkinMask) -> f32 {
@@ -102,8 +106,8 @@ fn high_freq_energy(image: &Image16, mask: &skin_segmentation::SkinMask) -> f32 
             }
             let c = image.get_pixel(x, y).0;
             let mut lap = 0f64;
-            for ch in 0..3 {
-                let center = c[ch] as f64;
+            for (ch, &center_u16) in c.iter().enumerate().take(3) {
+                let center = center_u16 as f64;
                 let neigh = image.get_pixel(x - 1, y).0[ch] as f64
                     + image.get_pixel(x + 1, y).0[ch] as f64
                     + image.get_pixel(x, y - 1).0[ch] as f64
@@ -160,60 +164,60 @@ fn round2(v: f32) -> f64 {
 
 fn stages() -> Vec<(&'static str, BeautyParams)> {
     vec![
-    (
-        "skin_only",
-        BeautyParams {
-            skin_smooth: 72.0,
-            texture: 55.0,
-            detail: 28.0,
-            ..BeautyParams::default()
-        },
-    ),
-    (
-        "blemish_only",
-        BeautyParams {
-            blemish: 90.0,
-            spots: 60.0,
-            blackheads: 35.0,
-            ..BeautyParams::default()
-        },
-    ),
-    (
-        "tone_only",
-        BeautyParams {
-            whitening: 50.0,
-            tone_even: 65.0,
-            dullness: 45.0,
-            redness: 40.0,
-            ..BeautyParams::default()
-        },
-    ),
-    (
-        "eyes_only",
-        BeautyParams {
-            dark_circles: 90.0,
-            eye_lines: 70.0,
-            ..BeautyParams::default()
-        },
-    ),
-    (
-        "all_advanced",
-        BeautyParams {
-            skin_smooth: 72.0,
-            texture: 55.0,
-            detail: 28.0,
-            blemish: 90.0,
-            spots: 60.0,
-            blackheads: 35.0,
-            whitening: 50.0,
-            tone_even: 65.0,
-            dullness: 45.0,
-            redness: 40.0,
-            dark_circles: 90.0,
-            eye_lines: 70.0,
-            ..BeautyParams::default()
-        },
-    ),
+        (
+            "skin_only",
+            BeautyParams {
+                skin_smooth: 72.0,
+                texture: 55.0,
+                detail: 28.0,
+                ..BeautyParams::default()
+            },
+        ),
+        (
+            "blemish_only",
+            BeautyParams {
+                blemish: 90.0,
+                spots: 60.0,
+                blackheads: 35.0,
+                ..BeautyParams::default()
+            },
+        ),
+        (
+            "tone_only",
+            BeautyParams {
+                whitening: 50.0,
+                tone_even: 65.0,
+                dullness: 45.0,
+                redness: 40.0,
+                ..BeautyParams::default()
+            },
+        ),
+        (
+            "eyes_only",
+            BeautyParams {
+                dark_circles: 90.0,
+                eye_lines: 70.0,
+                ..BeautyParams::default()
+            },
+        ),
+        (
+            "all_advanced",
+            BeautyParams {
+                skin_smooth: 72.0,
+                texture: 55.0,
+                detail: 28.0,
+                blemish: 90.0,
+                spots: 60.0,
+                blackheads: 35.0,
+                whitening: 50.0,
+                tone_even: 65.0,
+                dullness: 45.0,
+                redness: 40.0,
+                dark_circles: 90.0,
+                eye_lines: 70.0,
+                ..BeautyParams::default()
+            },
+        ),
     ]
 }
 
@@ -270,7 +274,8 @@ fn phase0_stage_and_reshape_baseline() {
         }
 
         // ── 瘦脸：三档计划的真实位移与质量门 ──
-        let contour = analyze_face_contour(&frame, working.width(), working.height()).expect("轮廓");
+        let contour =
+            analyze_face_contour(&frame, working.width(), working.height()).expect("轮廓");
         let mut reshape_rows = Vec::new();
         for (style_name, style) in [
             ("natural", SlimStyle::Natural),
@@ -300,7 +305,10 @@ fn phase0_stage_and_reshape_baseline() {
                 &mut |_, _| {},
             )
             .expect("渲染 reshape");
-            save_png(&rendered, &dir.join(format!("{name}_slim_{style_name}.png")));
+            save_png(
+                &rendered,
+                &dir.join(format!("{name}_slim_{style_name}.png")),
+            );
             let r = report.reshape.first();
             reshape_rows.push(json!({
                 "style": style_name,

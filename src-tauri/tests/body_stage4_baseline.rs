@@ -63,7 +63,10 @@ fn render_body(
     faces: &[FaceFrame],
     waist: f32,
     hips: f32,
-) -> (Image16, lumi_retouch_lib::image_engine::pipeline::PipelineReport) {
+) -> (
+    Image16,
+    lumi_retouch_lib::image_engine::pipeline::PipelineReport,
+) {
     let mut adjust = BodyAdjust::new("subject-1");
     adjust.shape.waist = waist;
     adjust.shape.hips = hips;
@@ -83,7 +86,12 @@ fn render_body(
 
 fn corner_regions_identical(before: &Image16, after: &Image16, alpha: &[f32]) -> bool {
     let (w, h) = before.dimensions();
-    let spots = [(0u32, 0u32), (w.saturating_sub(8), 0), (0, h.saturating_sub(8)), (w.saturating_sub(8), h.saturating_sub(8))];
+    let spots = [
+        (0u32, 0u32),
+        (w.saturating_sub(8), 0),
+        (0, h.saturating_sub(8)),
+        (w.saturating_sub(8), h.saturating_sub(8)),
+    ];
     for (x0, y0) in spots {
         for y in y0..(y0 + 8).min(h) {
             for x in x0..(x0 + 8).min(w) {
@@ -109,19 +117,14 @@ fn save_tier_strip(before: &Image16, after: [&Image16; 3], path: &Path) {
     let y0 = (h as f32 * 0.35) as u32;
     let y0 = y0.min(h.saturating_sub(crop_h));
     let mut strip = image::RgbaImage::new(crop_w * 4, crop_h);
-    for (panel, source) in std::iter::once(before).chain(after.into_iter()).enumerate() {
+    for (panel, source) in std::iter::once(before).chain(after).enumerate() {
         for y in 0..crop_h {
             for x in 0..crop_w {
                 let p = source.get_pixel((x0 + x).min(w - 1), (y0 + y).min(h - 1)).0;
                 strip.put_pixel(
                     panel as u32 * crop_w + x,
                     y,
-                    image::Rgba([
-                        (p[0] >> 8) as u8,
-                        (p[1] >> 8) as u8,
-                        (p[2] >> 8) as u8,
-                        255,
-                    ]),
+                    image::Rgba([(p[0] >> 8) as u8, (p[1] >> 8) as u8, (p[2] >> 8) as u8, 255]),
                 );
             }
         }
@@ -178,7 +181,10 @@ fn auto_person_mask_lets_body_slim_work_without_manual_strokes() {
             report.body[0].notes
         );
         // 自动蒙版必须如实标注来源，且真的覆盖了人物（不是整幅图）。
-        assert_eq!(mask.source, "ai-person-approx", "{name}: 应使用自动人物蒙版");
+        assert_eq!(
+            mask.source, "ai-person-approx",
+            "{name}: 应使用自动人物蒙版"
+        );
         assert!(
             mask.coverage > 0.02 && mask.coverage < 0.85,
             "{name}: 自动蒙版覆盖率不合理 {}",
@@ -237,7 +243,10 @@ fn auto_person_mask_lets_body_slim_work_without_manual_strokes() {
         );
         checked += 1;
     }
-    assert!(checked >= 1, "缺少真实全身素材：test-assets/ai-suite/body_*.jpg");
+    assert!(
+        checked >= 1,
+        "缺少真实全身素材：test-assets/ai-suite/body_*.jpg"
+    );
 }
 
 #[test]
@@ -332,6 +341,12 @@ fn manual_subject_mask_still_takes_priority_over_auto() {
     )
     .expect("渲染瘦身");
     let mask = report.mask.as_ref().expect("蒙版报告");
-    eprintln!("[stage4] 手绘优先：source={} coverage={:.3} strokes={}", mask.source, mask.coverage, mask.strokes);
-    assert_ne!(mask.source, "ai-person-approx", "有手绘蒙版时不应回退到自动蒙版");
+    eprintln!(
+        "[stage4] 手绘优先：source={} coverage={:.3} strokes={}",
+        mask.source, mask.coverage, mask.strokes
+    );
+    assert_ne!(
+        mask.source, "ai-person-approx",
+        "有手绘蒙版时不应回退到自动蒙版"
+    );
 }

@@ -127,7 +127,11 @@ pub fn full_parse_key(scaled: &Image16) -> FullParseKey {
         *hash ^= value as u64;
         *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     };
-    for byte in width.to_le_bytes().iter().chain(height.to_le_bytes().iter()) {
+    for byte in width
+        .to_le_bytes()
+        .iter()
+        .chain(height.to_le_bytes().iter())
+    {
         mix(&mut hash, *byte);
     }
     let raw = scaled.as_raw();
@@ -305,17 +309,17 @@ fn resample_mask(mask: &Mask, width: u32, height: u32) -> Mask {
     if mask.width == width && mask.height == height {
         return Mask::from_alpha(0, 0, width, height, mask.alpha.clone());
     }
-    let buffer: image::ImageBuffer<image::Luma<u16>, Vec<u16>> =
-        image::ImageBuffer::from_raw(
-            mask.width.max(1),
-            mask.height.max(1),
-            mask.alpha
-                .iter()
-                .map(|value| (value.clamp(0.0, 1.0) * 65535.0).round() as u16)
-                .collect(),
-        )
-        .unwrap_or_else(|| image::ImageBuffer::new(width.max(1), height.max(1)));
-    let resized = image::imageops::resize(&buffer, width.max(1), height.max(1), FilterType::Triangle);
+    let buffer: image::ImageBuffer<image::Luma<u16>, Vec<u16>> = image::ImageBuffer::from_raw(
+        mask.width.max(1),
+        mask.height.max(1),
+        mask.alpha
+            .iter()
+            .map(|value| (value.clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect(),
+    )
+    .unwrap_or_else(|| image::ImageBuffer::new(width.max(1), height.max(1)));
+    let resized =
+        image::imageops::resize(&buffer, width.max(1), height.max(1), FilterType::Triangle);
     Mask::from_alpha(
         0,
         0,
@@ -413,7 +417,11 @@ mod tests {
         assert_eq!(parsing.width, 8);
         assert_eq!(parsing.height, 4);
         assert_eq!(parsing.background.alpha.len(), 32);
-        assert!(parsing.background.alpha.iter().all(|value| (0.0..=1.0).contains(value)));
+        assert!(parsing
+            .background
+            .alpha
+            .iter()
+            .all(|value| (0.0..=1.0).contains(value)));
         // 左右两半的均值应保持（左列 x<4 为 0、右列 x>=4 为 1）。
         let mut left_sum = 0f32;
         let mut right_sum = 0f32;

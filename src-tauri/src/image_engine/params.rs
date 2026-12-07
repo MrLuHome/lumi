@@ -1019,7 +1019,6 @@ impl RelightModeKind {
     }
 }
 
-
 /// 阶段 4：天空预设（与 `ai_engine::sky::SkyColors` 对应）。
 ///
 /// 前五种是程序化渐变（非真实天空照片），`Custom` 使用用户导入的本地图片。
@@ -1124,9 +1123,7 @@ impl Default for SkyParams {
 impl SkyParams {
     /// 是否真的会改变图像。
     pub fn is_active(&self) -> bool {
-        self.enabled
-            && self.strength > 0.0
-            && !matches!(self.preset, SkyPresetKind::Original)
+        self.enabled && self.strength > 0.0 && !matches!(self.preset, SkyPresetKind::Original)
     }
 }
 

@@ -22,9 +22,9 @@ use std::path::{Path, PathBuf};
 
 use lumi_retouch_lib::ai::model::MODEL_FILE;
 use lumi_retouch_lib::ai::FaceEngine;
+use lumi_retouch_lib::ai_engine::face_frame::FaceFrame;
 use lumi_retouch_lib::ai_engine::local_adjust::LocalAdjustments;
 use lumi_retouch_lib::ai_engine::segmentation;
-use lumi_retouch_lib::ai_engine::face_frame::FaceFrame;
 use lumi_retouch_lib::image_engine::buffer::{fit_within, Image16};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::color_suggest;
@@ -67,7 +67,9 @@ fn load(path: &Path, engine: &FaceEngine) -> Option<Loaded> {
     let decoded = decoder::decode(path).ok()?;
     let image = fit_within(&decoded.image, 1600);
     let (w, h) = image.dimensions();
-    let detected = engine.detect(&yunet_path(), &image, w, h, &mut |_, _| {}).ok()?;
+    let detected = engine
+        .detect(&yunet_path(), &image, w, h, &mut |_, _| {})
+        .ok()?;
     let faces: Vec<FaceFrame> = detected
         .faces
         .iter()
@@ -99,8 +101,14 @@ fn render(
     params: &EditParams,
     faces: &[FaceFrame],
 ) -> (Image16, pipeline::PipelineReport) {
-    pipeline::render_with_report(image, params, faces, &CancelToken::default(), &mut |_, _| {})
-        .expect("render")
+    pipeline::render_with_report(
+        image,
+        params,
+        faces,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .expect("render")
 }
 
 fn save_strip(orig: &Image16, effect: &Image16, center: Option<(i32, i32)>, path: &Path) {
@@ -118,7 +126,11 @@ fn save_strip(orig: &Image16, effect: &Image16, center: Option<(i32, i32)>, path
     for y in 0..crop_h {
         for x in 0..crop_w {
             strip.put_pixel(x, y, *orig.get_pixel(x0 as u32 + x, y0 as u32 + y));
-            strip.put_pixel(crop_w + x, y, *effect.get_pixel(x0 as u32 + x, y0 as u32 + y));
+            strip.put_pixel(
+                crop_w + x,
+                y,
+                *effect.get_pixel(x0 as u32 + x, y0 as u32 + y),
+            );
         }
     }
     image::DynamicImage::ImageRgba16(strip)
@@ -145,7 +157,11 @@ fn preset_nine_samples_on_real_photos() {
 
     let presets = builtin_presets();
     let picked = presets.iter().take(9).collect::<Vec<_>>();
-    println!("内置预设总数：{}，本次取证：{} 款", presets.len(), picked.len());
+    println!(
+        "内置预设总数：{}，本次取证：{} 款",
+        presets.len(),
+        picked.len()
+    );
 
     let mut rendered = 0usize;
     for file in ["normal-frontal-01-rainer.jpg", "normal-frontal-15-beer.jpg"] {
@@ -156,12 +172,8 @@ fn preset_nine_samples_on_real_photos() {
         let (w, h) = loaded.image.dimensions();
         let center = face_center(&loaded.faces, w, h);
         for preset in &picked {
-            let (params, warnings) = apply_preset(
-                &EditParams::default(),
-                preset,
-                100.0,
-                &loaded.faces,
-            );
+            let (params, warnings) =
+                apply_preset(&EditParams::default(), preset, 100.0, &loaded.faces);
             let (effect, _report) = render(&loaded.image, &params, &loaded.faces);
             let name = format!(
                 "preset_{}_{}_orig_vs_preset.png",
@@ -223,7 +235,12 @@ fn smart_color_suggestion_on_real_photo() {
     let (effect, report) = render(&loaded.image, &params, &loaded.faces);
     let (w, h) = loaded.image.dimensions();
     let name = format!("smartcolor_{}_orig_vs_suggest.png", loaded.name);
-    save_strip(&loaded.image, &effect, face_center(&loaded.faces, w, h), &assets.join(&name));
+    save_strip(
+        &loaded.image,
+        &effect,
+        face_center(&loaded.faces, w, h),
+        &assets.join(&name),
+    );
     println!("智能调色应用完成 ✓ {name}");
     if let Some(qc) = &report.qc {
         if let Some(face) = qc.faces.first() {
@@ -293,8 +310,14 @@ fn local_adjust_three_kinds_on_real_photo() {
         erase: false,
         radius: 0.06,
         points: vec![
-            MaskPoint { x: cx - 0.05, y: cy - 0.02 },
-            MaskPoint { x: cx + 0.05, y: cy + 0.02 },
+            MaskPoint {
+                x: cx - 0.05,
+                y: cy - 0.02,
+            },
+            MaskPoint {
+                x: cx + 0.05,
+                y: cy + 0.02,
+            },
         ],
     }];
     brush.adjustments = LocalAdjustments {
@@ -303,11 +326,7 @@ fn local_adjust_three_kinds_on_real_photo() {
         ..Default::default()
     };
 
-    for (name, layer) in [
-        ("linear", linear),
-        ("radial", radial),
-        ("brush", brush),
-    ] {
+    for (name, layer) in [("linear", linear), ("radial", radial), ("brush", brush)] {
         let params = EditParams {
             local_adjust_layers: vec![layer],
             ..Default::default()
@@ -351,11 +370,7 @@ fn compare_split_and_diff_evidence() {
 
     // 分屏：左原图、右成片（同分辨率，1:1，便于对照）
     let split_path = assets.join(format!("compare_split_{}.png", loaded.name));
-    let mut split: Image16 = image::ImageBuffer::from_pixel(
-        w,
-        h,
-        image::Rgba([0u16, 0, 0, 65535]),
-    );
+    let mut split: Image16 = image::ImageBuffer::from_pixel(w, h, image::Rgba([0u16, 0, 0, 65535]));
     for y in 0..h {
         for x in 0..w {
             let source = if x < w / 2 { &loaded.image } else { &edited };
@@ -378,7 +393,7 @@ fn compare_split_and_diff_evidence() {
             for c in 0..3 {
                 let d = (b[c] as i32 - a[c] as i32).unsigned_abs().min(65535) as u16;
                 max_delta = max_delta.max(d);
-                px[c] = (d.saturating_mul(6)).min(65535);
+                px[c] = d.saturating_mul(6);
             }
             px[3] = 65535;
             diff.put_pixel(x, y, image::Rgba(px));
@@ -441,8 +456,14 @@ fn subject_background_local_adjust_on_real_photo() {
             hardness: 92.0,
             strength: 100.0,
             points: vec![
-                MaskPoint { x: (cx - half).max(0.01), y },
-                MaskPoint { x: (cx + half).min(0.99), y },
+                MaskPoint {
+                    x: (cx - half).max(0.01),
+                    y,
+                },
+                MaskPoint {
+                    x: (cx + half).min(0.99),
+                    y,
+                },
             ],
         });
         y += 0.06;
@@ -496,7 +517,11 @@ fn subject_background_local_adjust_on_real_photo() {
     for layer in &report.local_adjust {
         println!(
             "局部调色图层 {}：kind={} applied={} meanΔ={:.4} skipped={:?}",
-            layer.layer_id, layer.kind, layer.applied_pixels, layer.mean_abs_delta, layer.skipped_reason
+            layer.layer_id,
+            layer.kind,
+            layer.applied_pixels,
+            layer.mean_abs_delta,
+            layer.skipped_reason
         );
     }
     let subject = report
@@ -574,12 +599,19 @@ fn subject_background_local_adjust_on_real_photo() {
         let row = (h as f32 * 0.45) as u32;
         let mut profile = String::new();
         for x in (0..w).step_by(8) {
-            let alpha = subject_mask.alpha.get((row * w + x) as usize).copied().unwrap_or(0.0);
+            let alpha = subject_mask
+                .alpha
+                .get((row * w + x) as usize)
+                .copied()
+                .unwrap_or(0.0);
             profile.push_str(&format!("{x}:{alpha:.2} "));
         }
         println!("蒙版剖面 y={row}: {profile}");
     }
-    let center = ((cx * w as f32) as i32, ((face.y + face.height * 0.55) * h as f32) as i32);
+    let center = (
+        (cx * w as f32) as i32,
+        ((face.y + face.height * 0.55) * h as f32) as i32,
+    );
     save_strip(
         &image,
         &effect,
@@ -613,7 +645,8 @@ fn save_full_overview(orig: &Image16, effect: &Image16, path: &Path) {
     let left = downscale(orig, 600);
     let right = downscale(effect, 600);
     let (w, h) = left.dimensions();
-    let mut strip: Image16 = image::ImageBuffer::from_pixel(w * 2, h, image::Rgba([0u16, 0, 0, 65535]));
+    let mut strip: Image16 =
+        image::ImageBuffer::from_pixel(w * 2, h, image::Rgba([0u16, 0, 0, 65535]));
     for y in 0..h {
         for x in 0..w {
             strip.put_pixel(x, y, *left.get_pixel(x, y));
@@ -631,9 +664,8 @@ fn save_diff(orig: &Image16, effect: &Image16, path: &Path) {
     let mut diff: Image16 = image::ImageBuffer::from_pixel(w, h, image::Rgba([0u16, 0, 0, 65535]));
     for (x, y, pixel) in orig.enumerate_pixels() {
         let after = effect.get_pixel(x, y);
-        let channels = [0usize, 1, 2].map(|index| {
-            (pixel[index] as f32 - after[index] as f32).abs() * GAIN
-        });
+        let channels =
+            [0usize, 1, 2].map(|index| (pixel[index] as f32 - after[index] as f32).abs() * GAIN);
         diff.put_pixel(
             x,
             y,

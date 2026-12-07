@@ -3,6 +3,7 @@
 //! 这是可解释的保守降级，不是「检测到侧脸就跳过」：覆盖率高时行为与之前完全一致
 //! （scale=1.0），只有 ROI 内皮肤占比明显偏低时才降权。
 
+use image::Rgba;
 use lumi_retouch_lib::ai_engine::face_frame::FaceGeometry;
 use lumi_retouch_lib::ai_engine::retouch::{
     apply_face_retouch, coverage_scale, degraded_beauty, FaceRetouchReport, SKIN_COVERAGE_HEALTHY,
@@ -12,7 +13,6 @@ use lumi_retouch_lib::ai_engine::skin_segmentation::SkinMask;
 use lumi_retouch_lib::image_engine::buffer::{Image16, CHANNEL_MAX};
 use lumi_retouch_lib::image_engine::cancel::CancelToken;
 use lumi_retouch_lib::image_engine::params::BeautyParams;
-use image::Rgba;
 
 fn geometry(width: u32, height: u32) -> FaceGeometry {
     let eye_distance = width as f32 * 0.18;
@@ -31,8 +31,14 @@ fn geometry(width: u32, height: u32) -> FaceGeometry {
         ],
         nose: (origin.0, origin.1 + eye_distance * 0.9),
         mouth: [
-            (origin.0 - eye_distance * 0.4, origin.1 + eye_distance * 1.45),
-            (origin.0 + eye_distance * 0.4, origin.1 + eye_distance * 1.45),
+            (
+                origin.0 - eye_distance * 0.4,
+                origin.1 + eye_distance * 1.45,
+            ),
+            (
+                origin.0 + eye_distance * 0.4,
+                origin.1 + eye_distance * 1.45,
+            ),
         ],
     }
 }
@@ -46,13 +52,26 @@ fn scene() -> Image16 {
             let base = 0.62 + 0.10 * (x as f32 / w as f32) + 0.05 * (y as f32 / h as f32);
             let cell = ((x / 2) ^ (y / 2)) & 1;
             let jitter = if (120..160).contains(&x) && (120..160).contains(&y) {
-                if cell == 0 { 0.030 } else { -0.030 }
+                if cell == 0 {
+                    0.030
+                } else {
+                    -0.030
+                }
             } else {
                 0.0
             };
             let value = (base + jitter).clamp(0.0, 1.0);
             let c = (value * CHANNEL_MAX).round() as u16;
-            image.put_pixel(x, y, Rgba([c, (c as f32 * 0.96) as u16, (c as f32 * 0.92) as u16, CHANNEL_MAX as u16]));
+            image.put_pixel(
+                x,
+                y,
+                Rgba([
+                    c,
+                    (c as f32 * 0.96) as u16,
+                    (c as f32 * 0.92) as u16,
+                    CHANNEL_MAX as u16,
+                ]),
+            );
         }
     }
     image
@@ -63,16 +82,27 @@ fn mask_roi(block_only: bool) -> SkinMask {
     let mut alpha = vec![0.0f32; (size * size) as usize];
     for y in 0..size {
         for x in 0..size {
-            let inside_block = (120..160).contains(&(x0 as u32 + x)) && (120..160).contains(&(y0 as u32 + y));
+            let inside_block =
+                (120..160).contains(&(x0 as u32 + x)) && (120..160).contains(&(y0 as u32 + y));
             let value = if block_only {
-                if inside_block { 1.0 } else { 0.0 }
+                if inside_block {
+                    1.0
+                } else {
+                    0.0
+                }
             } else {
                 1.0
             };
             alpha[(y * size + x) as usize] = value;
         }
     }
-    SkinMask { x0, y0, width: size, height: size, alpha }
+    SkinMask {
+        x0,
+        y0,
+        width: size,
+        height: size,
+        alpha,
+    }
 }
 
 fn beauty() -> BeautyParams {
@@ -111,7 +141,10 @@ fn coverage_scale_maps_low_coverage_to_conservative_strength() {
     assert_eq!(coverage_scale(SKIN_COVERAGE_HEALTHY), 1.0);
     assert_eq!(coverage_scale(0.6), 1.0);
     let zero = coverage_scale(0.0);
-    assert!((zero - SKIN_COVERAGE_MIN_SCALE).abs() < 1e-6, "覆盖率为 0 时应取最低比例，实际 {zero}");
+    assert!(
+        (zero - SKIN_COVERAGE_MIN_SCALE).abs() < 1e-6,
+        "覆盖率为 0 时应取最低比例，实际 {zero}"
+    );
     let mid = coverage_scale(SKIN_COVERAGE_HEALTHY * 0.5);
     assert!((mid - (SKIN_COVERAGE_MIN_SCALE + (1.0 - SKIN_COVERAGE_MIN_SCALE) * 0.5)).abs() < 1e-6);
     assert!(coverage_scale(f32::NAN) >= SKIN_COVERAGE_MIN_SCALE);
@@ -142,11 +175,16 @@ fn low_coverage_face_is_processed_less_and_reports_reason() {
     assert!((full.coverage_scale - 1.0).abs() < 1e-6, "全覆盖不应降级");
     assert!(low.coverage_scale < full.coverage_scale, "低覆盖必须降级");
     assert!(
-        low.notes.iter().any(|note| note.contains("皮肤区域占比较低")),
+        low.notes
+            .iter()
+            .any(|note| note.contains("皮肤区域占比较低")),
         "低覆盖必须在报告里如实说明，实际 notes={:?}",
         low.notes
     );
-    assert!(!full.notes.iter().any(|note| note.contains("皮肤区域占比较低")));
+    assert!(!full
+        .notes
+        .iter()
+        .any(|note| note.contains("皮肤区域占比较低")));
 
     // 在两者都覆盖的 40×40 噪声块上比较实际处理量：降级后变化必须更小。
     let (mut full_delta, mut low_delta) = (0.0f64, 0.0f64);

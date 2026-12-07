@@ -46,7 +46,7 @@ fn detect(image: &Image16) -> Vec<FaceFrame> {
         .faces
         .iter()
         .map(|face| FaceFrame::from_detected(face, w, h))
-        .filter(|face| is_trustworthy_detection(face))
+        .filter(is_trustworthy_detection)
         .collect()
 }
 

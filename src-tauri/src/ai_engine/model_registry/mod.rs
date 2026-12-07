@@ -328,7 +328,8 @@ mod tests {
     /// 只看存在性与体积的实现则仍报 `verified` 并给出登记值。
     #[test]
     fn snapshot_does_not_hash_the_weight() {
-        let root = std::env::temp_dir().join(format!("lumi-registry-nohash-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("lumi-registry-nohash-{}", std::process::id()));
         let dir = root.join("models/yunet");
         std::fs::create_dir_all(&dir).unwrap();
         let tampered = dir.join(builtin::YUNET.file_name);
@@ -383,15 +384,15 @@ mod tests {
             },
         );
         let snapshot = registry.snapshot(&dirs);
-        assert_eq!(snapshot.find(builtin::YUNET.id).unwrap().state, "loadFailed");
+        assert_eq!(
+            snapshot.find(builtin::YUNET.id).unwrap().state,
+            "loadFailed"
+        );
     }
 
     #[test]
     fn user_models_are_read_from_manifests_only() {
-        let root = std::env::temp_dir().join(format!(
-            "lumi-registry-user-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("lumi-registry-user-{}", std::process::id()));
         let directory = root.join("user-kpt-1");
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("model.onnx"), b"not-a-real-model").unwrap();

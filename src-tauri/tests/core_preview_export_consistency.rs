@@ -133,12 +133,22 @@ fn core_engines_look_the_same_at_preview_and_export_resolution() {
         // 用同一张高分辨率图上的检测结果，分别按两种分辨率渲染。
         let params_lo = params_for(&preview, &detect(&preview));
         let params_hi = params_for(&hires, &both);
-        let (lo_out, lo_report) =
-            pipeline::render_with_report(&preview, &params_lo, &detect(&preview), &CancelToken::default(), &mut |_, _| {})
-                .expect("预览渲染");
-        let (hi_out, _) =
-            pipeline::render_with_report(&hires, &params_hi, &both, &CancelToken::default(), &mut |_, _| {})
-                .expect("导出渲染");
+        let (lo_out, lo_report) = pipeline::render_with_report(
+            &preview,
+            &params_lo,
+            &detect(&preview),
+            &CancelToken::default(),
+            &mut |_, _| {},
+        )
+        .expect("预览渲染");
+        let (hi_out, _) = pipeline::render_with_report(
+            &hires,
+            &params_hi,
+            &both,
+            &CancelToken::default(),
+            &mut |_, _| {},
+        )
+        .expect("导出渲染");
         let hi_down = resize(&hi_out, w, h);
         let diff = mean_abs_channel_delta(&lo_out, &hi_down);
         eprintln!(

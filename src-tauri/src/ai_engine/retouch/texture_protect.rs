@@ -159,8 +159,8 @@ mod tests {
         let img: Image16 = Image16::from_pixel(80, 80, Rgba([45_000, 32_000, 28_000, 65535]));
         let mask = build_skin_mask(&img, &face(), &ManualMask::default()).unwrap();
         let geometry = FaceGeometry::from_face(&face(), 80, 80).unwrap();
-        let protect = build_texture_protection(&img, &mask, &geometry, &CancelToken::default())
-            .unwrap();
+        let protect =
+            build_texture_protection(&img, &mask, &geometry, &CancelToken::default()).unwrap();
         assert_eq!(protect.len(), (mask.width * mask.height) as usize);
         let eye = geometry.eyes[0];
         let ex = (eye.0 as i32 - mask.x0).clamp(0, mask.width as i32 - 1) as u32;
@@ -198,8 +198,8 @@ mod tests {
         let img: Image16 = Image16::from_pixel(120, 120, Rgba([42_000, 30_000, 26_000, 65535]));
         let mask = build_skin_mask(&img, &face(), &ManualMask::default()).unwrap();
         let geometry = FaceGeometry::from_face(&face(), 120, 120).unwrap();
-        let protect = build_texture_protection(&img, &mask, &geometry, &CancelToken::default())
-            .unwrap();
+        let protect =
+            build_texture_protection(&img, &mask, &geometry, &CancelToken::default()).unwrap();
         let w = mask.width as usize;
         let h = mask.height as usize;
         // 相邻像素最大跳变：smoothstep 羽化下不得出现硬边（>0.35 视为断层）。

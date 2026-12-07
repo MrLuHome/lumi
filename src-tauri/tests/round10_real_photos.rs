@@ -76,8 +76,9 @@ fn real_photos_import_render_and_export() {
         let (width, height) = cached.dimensions();
         assert!(width > 0 && height > 0, "{name} 尺寸为 0");
 
-        let rendered = pipeline::render(cached, &EditParams::default(), &[], &CancelToken::default())
-            .unwrap_or_else(|error| panic!("{name} 默认参数渲染失败：{error}"));
+        let rendered =
+            pipeline::render(cached, &EditParams::default(), &[], &CancelToken::default())
+                .unwrap_or_else(|error| panic!("{name} 默认参数渲染失败：{error}"));
         assert_eq!(
             rendered.dimensions(),
             (width, height),
@@ -236,13 +237,9 @@ fn real_portrait_reshape_at_moderate_strength_changes_pixels() {
         },
         ..FaceReshape::new(faces[0].id)
     }];
-    let reports = face_reshape::apply_face_reshape(
-        &mut image,
-        &faces,
-        &params,
-        &CancelToken::default(),
-    )
-    .unwrap();
+    let reports =
+        face_reshape::apply_face_reshape(&mut image, &faces, &params, &CancelToken::default())
+            .unwrap();
     eprintln!("[round10] 真实人像塑形报告：{reports:?}");
     assert_eq!(reports.len(), 1, "应处理 1 张人脸");
     assert!(

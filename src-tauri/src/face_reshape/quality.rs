@@ -316,11 +316,11 @@ pub fn stabilize(mesh: &mut ControlMesh, max_displacement_ratio: f32) -> Quality
         first.flipped,
         first.issues.len(),
     ));
-    if let Some(worst) = first
-        .issues
-        .iter()
-        .min_by(|a, b| a.ratio.partial_cmp(&b.ratio).unwrap_or(std::cmp::Ordering::Equal))
-    {
+    if let Some(worst) = first.issues.iter().min_by(|a, b| {
+        a.ratio
+            .partial_cmp(&b.ratio)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    }) {
         notes.push(format!("最差三角 {}", describe_triangle(mesh, worst)));
     }
 
@@ -469,12 +469,7 @@ mod tests {
             (ControlTag::Fixed, 0.0, [0.0, 0.0], [0.0, 0.0]),
             (ControlTag::Fixed, 0.0, [100.0, 0.0], [100.0, 0.0]),
             (ControlTag::Fixed, 0.0, [0.0, 100.0], [0.0, 100.0]),
-            (
-                ControlTag::Face { ring: 3 },
-                1.0,
-                [50.0, 1.0],
-                [50.0, 2.0],
-            ),
+            (ControlTag::Face { ring: 3 }, 1.0, [50.0, 1.0], [50.0, 2.0]),
             (
                 ControlTag::Face { ring: 3 },
                 1.0,
@@ -493,9 +488,21 @@ mod tests {
         assert!((healthy.to[1] - 41.0).abs() < 1e-4);
         // 日志必须打印真实门限与实测值，不能只写「拉伸」。
         let joined = report.notes.join("\n");
-        assert!(joined.contains("min_area_ratio="), "notes 缺少真实实测值：{joined}");
-        assert!(joined.contains("MIN_AREA_RATIO=0.52"), "notes 缺少真实门限：{joined}");
-        assert!(joined.contains("MAX_AREA_RATIO=1.80"), "notes 缺少拉伸上限：{joined}");
-        assert!(joined.contains("applied_scale="), "notes 缺少强度来源链：{joined}");
+        assert!(
+            joined.contains("min_area_ratio="),
+            "notes 缺少真实实测值：{joined}"
+        );
+        assert!(
+            joined.contains("MIN_AREA_RATIO=0.52"),
+            "notes 缺少真实门限：{joined}"
+        );
+        assert!(
+            joined.contains("MAX_AREA_RATIO=1.80"),
+            "notes 缺少拉伸上限：{joined}"
+        );
+        assert!(
+            joined.contains("applied_scale="),
+            "notes 缺少强度来源链：{joined}"
+        );
     }
 }

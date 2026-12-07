@@ -161,7 +161,11 @@ impl TensorSpec {
     }
 
     /// 观测到的契约（`inspect()` 用，形状可能来自任意 ONNX 文件）。
-    pub fn observed(shape: Vec<usize>, value_range: ValueRange, channel_order: ChannelOrder) -> Self {
+    pub fn observed(
+        shape: Vec<usize>,
+        value_range: ValueRange,
+        channel_order: ChannelOrder,
+    ) -> Self {
         Self {
             dtype: Dtype::F32,
             layout: Layout::Nchw,
@@ -281,7 +285,11 @@ impl TensorBatch {
     }
 
     /// 用模型 ID 补全错误上下文后校验（用于推理入口）。
-    pub fn new_for(model_id: &str, spec: TensorSpec, data: Vec<f32>) -> Result<Self, InferenceError> {
+    pub fn new_for(
+        model_id: &str,
+        spec: TensorSpec,
+        data: Vec<f32>,
+    ) -> Result<Self, InferenceError> {
         spec.validate(&data).map_err(|error| match error {
             InferenceError::ContractMismatch { detail, .. } => InferenceError::ContractMismatch {
                 model_id: model_id.to_string(),
@@ -324,16 +332,10 @@ mod tests {
     fn new_rejects_nan_and_infinity() {
         let mut data = vec![0f32; 12];
         data[3] = f32::NAN;
-        assert_eq!(
-            TensorBatch::new(UNIT, data).unwrap_err().code(),
-            "E_INPUT"
-        );
+        assert_eq!(TensorBatch::new(UNIT, data).unwrap_err().code(), "E_INPUT");
         let mut data = vec![0f32; 12];
         data[0] = f32::INFINITY;
-        assert_eq!(
-            TensorBatch::new(UNIT, data).unwrap_err().code(),
-            "E_INPUT"
-        );
+        assert_eq!(TensorBatch::new(UNIT, data).unwrap_err().code(), "E_INPUT");
     }
 
     #[test]
@@ -396,8 +398,7 @@ mod tests {
 
         // 部分 0 维（不是占位，但 element_count == 0）也必须拒绝，
         // 否则 `0 == 0` 会让空数据通过长度校验。
-        let partial =
-            TensorSpec::observed(vec![1, 0, 4], ValueRange::ZeroOne, ChannelOrder::Rgb);
+        let partial = TensorSpec::observed(vec![1, 0, 4], ValueRange::ZeroOne, ChannelOrder::Rgb);
         assert!(!partial.is_placeholder());
         assert_eq!(partial.element_count(), 0);
         let error = TensorBatch::new(partial, Vec::new()).unwrap_err();

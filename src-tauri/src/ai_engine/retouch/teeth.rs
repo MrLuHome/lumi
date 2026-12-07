@@ -209,11 +209,8 @@ fn collect_components(
             let pixel = components_luma.get(index).copied().unwrap_or(0.0);
             luma_sum += pixel;
             saturation_sum += components_saturation.get(index).copied().unwrap_or(0.0);
-            let (along, _) = band.band_coords(
-                geometry,
-                (x0 + local_x) as f32,
-                (y0 + local_y) as f32,
-            );
+            let (along, _) =
+                band.band_coords(geometry, (x0 + local_x) as f32, (y0 + local_y) as f32);
             min_along = min_along.min(along);
             max_along = max_along.max(along);
             for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -304,10 +301,22 @@ fn whiten_teeth_with_band(
 
     // 搜索带在图像坐标下的包围盒。
     let corners = [
-        geometry.from_local(band.center.0 - band.half_len, band.center.1 - band.half_width),
-        geometry.from_local(band.center.0 + band.half_len, band.center.1 - band.half_width),
-        geometry.from_local(band.center.0 - band.half_len, band.center.1 + band.half_width),
-        geometry.from_local(band.center.0 + band.half_len, band.center.1 + band.half_width),
+        geometry.from_local(
+            band.center.0 - band.half_len,
+            band.center.1 - band.half_width,
+        ),
+        geometry.from_local(
+            band.center.0 + band.half_len,
+            band.center.1 - band.half_width,
+        ),
+        geometry.from_local(
+            band.center.0 - band.half_len,
+            band.center.1 + band.half_width,
+        ),
+        geometry.from_local(
+            band.center.0 + band.half_len,
+            band.center.1 + band.half_width,
+        ),
     ];
     let mut min_x = f32::MAX;
     let mut min_y = f32::MAX;
@@ -322,8 +331,12 @@ fn whiten_teeth_with_band(
     let pad = 3.0;
     let x0 = ((min_x - pad).floor() as i32).max(0) as u32;
     let y0 = ((min_y - pad).floor() as i32).max(0) as u32;
-    let x1 = ((max_x + pad).ceil() as i32).min(image.width() as i32).max(0) as u32;
-    let y1 = ((max_y + pad).ceil() as i32).min(image.height() as i32).max(0) as u32;
+    let x1 = ((max_x + pad).ceil() as i32)
+        .min(image.width() as i32)
+        .max(0) as u32;
+    let y1 = ((max_y + pad).ceil() as i32)
+        .min(image.height() as i32)
+        .max(0) as u32;
     if x1 <= x0 || y1 <= y0 {
         return Ok(TeethReport::skipped("嘴部区域超出图像范围"));
     }
@@ -595,8 +608,14 @@ mod tests {
             ],
             nose: (origin.0, origin.1 + eye_distance * 0.9),
             mouth: [
-                (origin.0 - mouth_span * 0.5 * eye_distance, origin.1 + eye_distance * 1.45),
-                (origin.0 + mouth_span * 0.5 * eye_distance, origin.1 + eye_distance * 1.45),
+                (
+                    origin.0 - mouth_span * 0.5 * eye_distance,
+                    origin.1 + eye_distance * 1.45,
+                ),
+                (
+                    origin.0 + mouth_span * 0.5 * eye_distance,
+                    origin.1 + eye_distance * 1.45,
+                ),
             ],
         }
     }
@@ -642,13 +661,26 @@ mod tests {
         let before = image.clone();
         let report = whiten_teeth(&mut image, &geometry, 80.0, &CancelToken::default())
             .expect("teeth whitening should run");
-        assert!(report.detected, "visible teeth should be detected: {report:?}");
-        assert!(report.whitened_pixels > 40, "expected meaningful area, got {}", report.whitened_pixels);
+        assert!(
+            report.detected,
+            "visible teeth should be detected: {report:?}"
+        );
+        assert!(
+            report.whitened_pixels > 40,
+            "expected meaningful area, got {}",
+            report.whitened_pixels
+        );
         // 牙齿变白（黄色 b 分量被拉回中性，亮度略升）。
-        let center = ((geometry.mouth[0].0 + geometry.mouth[1].0) as u32 / 2, (geometry.mouth[0].1 + geometry.mouth[1].1) as u32 / 2);
+        let center = (
+            (geometry.mouth[0].0 + geometry.mouth[1].0) as u32 / 2,
+            (geometry.mouth[0].1 + geometry.mouth[1].1) as u32 / 2,
+        );
         let after_pixel = image.get_pixel(center.0, center.1).0;
         let before_pixel = before.get_pixel(center.0, center.1).0;
-        assert!(after_pixel[2] as f32 >= before_pixel[2] as f32, "teeth should not get more yellow");
+        assert!(
+            after_pixel[2] as f32 >= before_pixel[2] as f32,
+            "teeth should not get more yellow"
+        );
         // 唇部像素保持不变。
         let lip = (geometry.mouth[0].0 as u32, geometry.mouth[0].1 as u32);
         assert_eq!(
@@ -668,9 +700,16 @@ mod tests {
         let before = image.clone();
         let report = whiten_teeth(&mut image, &geometry, 80.0, &CancelToken::default())
             .expect("teeth whitening should not error");
-        assert!(!report.detected, "closed mouth must not be treated as teeth");
+        assert!(
+            !report.detected,
+            "closed mouth must not be treated as teeth"
+        );
         assert!(report.skipped_reason.is_some());
-        assert_eq!(image.as_raw(), before.as_raw(), "image must be unchanged when skipped");
+        assert_eq!(
+            image.as_raw(),
+            before.as_raw(),
+            "image must be unchanged when skipped"
+        );
     }
 
     #[test]
@@ -701,8 +740,15 @@ mod tests {
         let before = image.clone();
         let report = whiten_teeth(&mut image, &geometry, 80.0, &CancelToken::default())
             .expect("widened search should not error");
-        assert!(report.detected, "wide smile should be detected via widening: {report:?}");
-        assert!(report.whitened_pixels > 30, "expected teeth pixels, got {}", report.whitened_pixels);
+        assert!(
+            report.detected,
+            "wide smile should be detected via widening: {report:?}"
+        );
+        assert!(
+            report.whitened_pixels > 30,
+            "expected teeth pixels, got {}",
+            report.whitened_pixels
+        );
         assert!(
             report.notes.iter().any(|note| note.contains("加宽")),
             "report should explain the widened band: {:?}",

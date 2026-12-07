@@ -121,10 +121,7 @@ pub struct RepairSelection {
 
 impl RepairSelection {
     pub fn is_empty(&self) -> bool {
-        self.strokes
-            .iter()
-            .all(|stroke| stroke.points.is_empty())
-            && self.points.is_empty()
+        self.strokes.iter().all(|stroke| stroke.points.is_empty()) && self.points.is_empty()
     }
 }
 
@@ -152,11 +149,7 @@ pub struct RepairOutcome {
 }
 
 /// 把归一化选区光栅化成蒙版。
-pub fn build_region_mask(
-    width: u32,
-    height: u32,
-    selection: &RepairSelection,
-) -> MaskBuffer {
+pub fn build_region_mask(width: u32, height: u32, selection: &RepairSelection) -> MaskBuffer {
     let mut mask = MaskBuffer::new(0, 0, width, height);
     for stroke in &selection.strokes {
         let radius = (stroke.radius.clamp(0.001, 0.5) * width as f32).max(1.0);
@@ -332,7 +325,8 @@ pub fn apply_repair_layers(
                         "选区较大：当前没有纹理修复模型，大面积祛纹身/去胡渣只能用近似填充（可能发糊、不自然），建议缩小选区或等待模型接入"
                             .to_string(),
                     )
-                } else if large_region && matches!(feature, RepairFeature::Passerby | RepairFeature::Object)
+                } else if large_region
+                    && matches!(feature, RepairFeature::Passerby | RepairFeature::Object)
                     && outcome.quality.degraded.is_some()
                 {
                     Some(
@@ -392,7 +386,7 @@ mod tests {
         let mut image = Image16::new(width, height);
         for y in 0..height {
             for x in 0..width {
-                let seed = (x as u32).wrapping_mul(2654435761) ^ (y as u32).wrapping_mul(40503);
+                let seed = x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503);
                 let value = 40000 + (seed % 8000) as u16;
                 image.put_pixel(x, y, image::Rgba([value, value, value, 65535]));
             }
@@ -451,7 +445,9 @@ mod tests {
         let selection = RepairSelection::default();
         assert!(selection.is_empty());
         let mut image = Image16::new(8, 8);
-        image.pixels_mut().for_each(|pixel| *pixel = image::Rgba([0, 0, 0, u16::MAX]));
+        image
+            .pixels_mut()
+            .for_each(|pixel| *pixel = image::Rgba([0, 0, 0, u16::MAX]));
         let request = RepairRequest {
             feature: RepairFeature::Passerby,
             selection: &selection,

@@ -12,19 +12,29 @@ fn probe_sky_coverage_all_assets() {
     ];
     dirs.push(root.join("src-tauri/tests/fixtures/v2_preview"));
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(ext) = path.extension().and_then(|e| e.to_str()) else { continue };
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
             if !matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png") {
                 continue;
             }
-            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
             if meta.len() > 3 * 1024 * 1024 {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&path) else { continue };
-            let Ok(decoded) = image::load_from_memory(&bytes) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(decoded) = image::load_from_memory(&bytes) else {
+                continue;
+            };
             let fitted = fit_within(&decoded.to_rgba16(), 1280);
             let detection = detect_sky(&fitted, &CancelToken::default()).expect("detect");
             println!(

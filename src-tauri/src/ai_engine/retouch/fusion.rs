@@ -36,9 +36,7 @@ pub fn fuse(req: FusionRequest<'_>, cancel: &CancelToken) -> AppResult<FusionRep
     let strength = req.strength.clamp(0.0, 1.0);
     let n = (req.roi_w * req.roi_h) as usize;
     if req.processed_rgb.len() != n * 3 || req.weight.len() != n {
-        return Err(AppError::Unsupported(
-            "融合缓冲长度与 ROI 不一致".into(),
-        ));
+        return Err(AppError::Unsupported("融合缓冲长度与 ROI 不一致".into()));
     }
     if req.roi_w == 0 || req.roi_h == 0 {
         return Ok(FusionReport::default());
@@ -46,9 +44,7 @@ pub fn fuse(req: FusionRequest<'_>, cancel: &CancelToken) -> AppResult<FusionRep
     // Alpha 范围
     for (i, w) in req.weight.iter().enumerate() {
         if !w.is_finite() || *w < -1e-4 || *w > 1.0 + 1e-4 {
-            return Err(AppError::Unsupported(format!(
-                "融合权重越界 @ {i}: {w}"
-            )));
+            return Err(AppError::Unsupported(format!("融合权重越界 @ {i}: {w}")));
         }
     }
     for (i, v) in req.processed_rgb.iter().enumerate() {
@@ -74,10 +70,7 @@ pub fn fuse(req: FusionRequest<'_>, cancel: &CancelToken) -> AppResult<FusionRep
         max_edge = max_edge.max(edge(0, y)).max(edge(req.roi_w - 1, y));
     }
     report.seam_risk = max_edge > 0.85;
-    report.max_weight = req
-        .weight
-        .iter()
-        .fold(0.0f32, |a, b| a.max(*b));
+    report.max_weight = req.weight.iter().fold(0.0f32, |a, b| a.max(*b));
 
     for y in 0..req.roi_h {
         if y % 64 == 0 {
@@ -155,7 +148,11 @@ mod tests {
         .unwrap();
         assert_eq!(report.fused_pixels, 16);
         let p = img.get_pixel(1, 1).0;
-        assert!((p[0] as f32 - 32768.0).abs() < 200.0, "half mix got {}", p[0]);
+        assert!(
+            (p[0] as f32 - 32768.0).abs() < 200.0,
+            "half mix got {}",
+            p[0]
+        );
     }
 
     /// S1.2.2 §4.4：处理结果与原图必须严格同坐标（无一像素偏移）。
@@ -213,9 +210,7 @@ mod tests {
                 [v, 30_000.0 / 65535.0, 30_000.0 / 65535.0]
             })
             .collect();
-        let weight: Vec<f32> = (0..32 * 8)
-            .map(|i| (i % 32) as f32 / 31.0)
-            .collect();
+        let weight: Vec<f32> = (0..32 * 8).map(|i| (i % 32) as f32 / 31.0).collect();
         fuse(
             FusionRequest {
                 image: &mut img,
@@ -235,10 +230,7 @@ mod tests {
                 let v = img.get_pixel(x, y).0[0] as f32;
                 let jump = (v - prev).abs();
                 // 原图本身行跳变 =2000；融合后单步不应超过原跳变 + 权重带来的平滑增量
-                assert!(
-                    jump <= 2400.0,
-                    "边缘出现硬跳变 ({x},{y}) jump={jump}"
-                );
+                assert!(jump <= 2400.0, "边缘出现硬跳变 ({x},{y}) jump={jump}");
                 prev = v;
             }
             let _ = before;

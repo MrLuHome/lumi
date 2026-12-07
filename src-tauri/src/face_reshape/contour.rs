@@ -63,7 +63,11 @@ pub struct FaceContourAnalysis {
 pub const AGGRESSIVE_MIN_CONFIDENCE: f32 = 0.55;
 
 /// 分析单张脸。`image_width/height` 用于像素几何，输出锚点仍为归一化。
-pub fn analyze_face_contour(face: &FaceFrame, image_width: u32, image_height: u32) -> AppResult<FaceContourAnalysis> {
+pub fn analyze_face_contour(
+    face: &FaceFrame,
+    image_width: u32,
+    image_height: u32,
+) -> AppResult<FaceContourAnalysis> {
     if !face.is_usable() {
         return Err(AppError::Unsupported(
             "人脸缺少可用关键点，无法分析轮廓".into(),
@@ -72,9 +76,8 @@ pub fn analyze_face_contour(face: &FaceFrame, image_width: u32, image_height: u3
     let geometry = FaceGeometry::from_face(face, image_width, image_height)?;
     let w = image_width.max(1) as f32;
     let h = image_height.max(1) as f32;
-    let to_norm = |px: (f32, f32)| -> (f32, f32) {
-        ((px.0 / w).clamp(0.0, 1.0), (px.1 / h).clamp(0.0, 1.0))
-    };
+    let to_norm =
+        |px: (f32, f32)| -> (f32, f32) { ((px.0 / w).clamp(0.0, 1.0), (px.1 / h).clamp(0.0, 1.0)) };
 
     let mut notes = Vec::new();
     // 检测分 → 基础置信度。
@@ -116,12 +119,21 @@ pub fn analyze_face_contour(face: &FaceFrame, image_width: u32, image_height: u3
 
     // 脸颊：眼高略下、框内侧。
     let eye_y = face.y + face.height * 0.42;
-    let left_cheek = ContourPoint::new(img_left + face.width * 0.28, eye_y + face.height * 0.08, confidence * 0.8);
-    let right_cheek = ContourPoint::new(img_right - face.width * 0.28, eye_y + face.height * 0.08, confidence * 0.8);
+    let left_cheek = ContourPoint::new(
+        img_left + face.width * 0.28,
+        eye_y + face.height * 0.08,
+        confidence * 0.8,
+    );
+    let right_cheek = ContourPoint::new(
+        img_right - face.width * 0.28,
+        eye_y + face.height * 0.08,
+        confidence * 0.8,
+    );
 
     // 颧骨：眼线高度、框侧。
     let left_cheekbone = ContourPoint::new(img_left + face.width * 0.22, eye_y, confidence * 0.75);
-    let right_cheekbone = ContourPoint::new(img_right - face.width * 0.22, eye_y, confidence * 0.75);
+    let right_cheekbone =
+        ContourPoint::new(img_right - face.width * 0.22, eye_y, confidence * 0.75);
 
     // 下颌线：嘴角高度两侧。
     let jaw_y = face.y + face.height * 0.72;
@@ -134,11 +146,20 @@ pub fn analyze_face_contour(face: &FaceFrame, image_width: u32, image_height: u3
     // 太阳穴：框上部两侧。
     let temple_y = face.y + face.height * 0.28;
     let left_temple = ContourPoint::new(img_left + face.width * 0.12, temple_y, confidence * 0.65);
-    let right_temple = ContourPoint::new(img_right - face.width * 0.12, temple_y, confidence * 0.65);
+    let right_temple =
+        ContourPoint::new(img_right - face.width * 0.12, temple_y, confidence * 0.65);
 
     // 耳朵：框外侧近似（更不可靠）。
-    let left_ear = ContourPoint::new(img_left - face.width * 0.06, face.y + face.height * 0.48, confidence * 0.4);
-    let right_ear = ContourPoint::new(img_right + face.width * 0.06, face.y + face.height * 0.48, confidence * 0.4);
+    let left_ear = ContourPoint::new(
+        img_left - face.width * 0.06,
+        face.y + face.height * 0.48,
+        confidence * 0.4,
+    );
+    let right_ear = ContourPoint::new(
+        img_right + face.width * 0.06,
+        face.y + face.height * 0.48,
+        confidence * 0.4,
+    );
     notes.push("耳朵/下颌为框级近似，非稠密轮廓模型".into());
 
     // 点数与侧脸启发：双眼与嘴不共线程度过高时降置信度。
@@ -232,7 +253,10 @@ mod tests {
         let contour = analyze_face_contour(&face, 1000, 1000).unwrap();
         assert!(!contour.allow_aggressive);
         assert!(contour.confidence < AGGRESSIVE_MIN_CONFIDENCE);
-        assert!(contour.notes.iter().any(|n| n.contains("激进") || n.contains("遮挡")));
+        assert!(contour
+            .notes
+            .iter()
+            .any(|n| n.contains("激进") || n.contains("遮挡")));
     }
 
     #[test]
@@ -249,10 +273,7 @@ mod tests {
         face.landmarks[3] = NormPoint { x: 0.48, y: 0.44 };
         face.landmarks[4] = NormPoint { x: 0.52, y: 0.44 };
         let contour = analyze_face_contour(&face, 1000, 1000).unwrap();
-        assert!(contour
-            .notes
-            .iter()
-            .any(|n| n.contains("侧脸")));
+        assert!(contour.notes.iter().any(|n| n.contains("侧脸")));
         assert!(contour.confidence <= 0.9 * 0.85 + 1e-3);
     }
 }

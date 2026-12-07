@@ -83,11 +83,7 @@ fn base_dirs() -> Vec<PathBuf> {
 }
 
 fn model_path() -> Option<PathBuf> {
-    locate::locate(
-        &base_dirs(),
-        "models/face_parser",
-        "faceparser.onnx",
-    )
+    locate::locate(&base_dirs(), "models/face_parser", "faceparser.onnx")
 }
 
 /// 可选模型是否可用（只做文件存在性判断，不加载）。
@@ -96,12 +92,14 @@ pub fn available() -> bool {
 }
 
 fn load_plan() -> Result<Arc<TypedRunnableModel>, String> {
-    PLAN.get_or_init(load_plan_inner).as_ref().map(Arc::clone).map_err(|error| error.clone())
+    PLAN.get_or_init(load_plan_inner)
+        .as_ref()
+        .map(Arc::clone)
+        .map_err(|error| error.clone())
 }
 
 fn load_plan_inner() -> Result<Arc<TypedRunnableModel>, String> {
-    let path = model_path()
-        .ok_or_else(|| "未找到人脸分区解析模型（可选）".to_string())?;
+    let path = model_path().ok_or_else(|| "未找到人脸分区解析模型（可选）".to_string())?;
     let model = tract_onnx::onnx()
         .model_for_path(&path)
         .map_err(|error| format!("人脸分区模型解析失败：{error}"))?;
@@ -290,7 +288,9 @@ pub fn parse_face_cached(
     let roi = face_roi(image, face);
     let key = parse_key(image, face, roi);
     {
-        let mut guard = cache().lock().map_err(|_| "人脸分区缓存锁异常".to_string())?;
+        let mut guard = cache()
+            .lock()
+            .map_err(|_| "人脸分区缓存锁异常".to_string())?;
         if let Some(parsing) = guard.get(&key) {
             return Ok(Some(parsing));
         }

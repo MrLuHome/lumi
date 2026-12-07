@@ -19,8 +19,7 @@ pub mod ort_backend;
 pub mod tensor;
 
 pub use backend::{
-    BackendCapabilities, InferenceBackend, LoadedPlan, ModelIntrospection, PlanHandle,
-    RunOptions,
+    BackendCapabilities, InferenceBackend, LoadedPlan, ModelIntrospection, PlanHandle, RunOptions,
 };
 pub use cpu_tract::{check_contract, inspect_contract, ContractSnapshot, CpuTractBackend};
 pub use error::{InferenceError, ERROR_CODES};

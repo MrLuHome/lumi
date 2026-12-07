@@ -89,7 +89,13 @@ pub fn scan_for_pipeline_with_displacement(
 ) -> AppResult<ArtifactReport> {
     let long_edge = before.width().max(before.height());
     if long_edge >= CANONICAL_EDGE {
-        return scan_scaled_with_displacement(before, after, CANONICAL_EDGE, displacement_px, cancel);
+        return scan_scaled_with_displacement(
+            before,
+            after,
+            CANONICAL_EDGE,
+            displacement_px,
+            cancel,
+        );
     }
     let mut report = scan_with_displacement(before, after, displacement_px, cancel)?;
     report.basis = format!("structuralOnly@{long_edge}");
@@ -409,7 +415,11 @@ mod tests {
         let mut before = Image16::new(64, 64);
         for y in 0..64u32 {
             for x in 0..64u32 {
-                let value = if (x * 7 + y * 13) % 5 == 0 { 40800u16 } else { 39200u16 };
+                let value = if (x * 7 + y * 13) % 5 == 0 {
+                    40800u16
+                } else {
+                    39200u16
+                };
                 before.put_pixel(x, y, Rgba([value, value, value, u16::MAX]));
             }
         }
@@ -497,7 +507,7 @@ mod tests {
                 seed ^= seed << 13;
                 seed ^= seed >> 7;
                 seed ^= seed << 17;
-                let v = (30000 + (seed % 18000) as u16).max(24000).min(52000);
+                let v = (30000 + (seed % 18000) as u16).clamp(24000, 52000);
                 before.put_pixel(x, y, Rgba([v, v, v, u16::MAX]));
             }
         }
@@ -544,7 +554,10 @@ mod tests {
         let exported = scan_scaled(&before, &after, CANONICAL_EDGE, &CancelToken::default())
             .expect("scan_scaled");
         assert_eq!(report.changed_pixels, exported.changed_pixels);
-        assert_eq!(report.introduced_edge_pixels, exported.introduced_edge_pixels);
+        assert_eq!(
+            report.introduced_edge_pixels,
+            exported.introduced_edge_pixels
+        );
     }
 
     #[test]
@@ -569,7 +582,11 @@ mod tests {
         let mut before = Image16::new(640, 480);
         for y in 0..480u32 {
             for x in 0..640u32 {
-                let value = if (x * 7 + y * 13) % 5 == 0 { 40800u16 } else { 39200u16 };
+                let value = if (x * 7 + y * 13) % 5 == 0 {
+                    40800u16
+                } else {
+                    39200u16
+                };
                 before.put_pixel(x, y, Rgba([value, value, value, u16::MAX]));
             }
         }
