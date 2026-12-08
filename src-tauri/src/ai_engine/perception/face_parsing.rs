@@ -16,9 +16,11 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use tract_onnx::prelude::*;
+use ort::session::Session;
+use ort::value::Tensor;
 
 use crate::ai_engine::face_frame::FaceFrame;
+use crate::ai_engine::inference::ort_backend::OrtBackend;
 use crate::ai_engine::model_registry::locate;
 use crate::image_engine::buffer::Image16;
 
@@ -69,7 +71,7 @@ pub struct FaceParsing {
 
 /// 由 `commands` 层注入的资源根目录；测试里回退到 `locate::dev_base_dirs()`。
 static BASE_DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
-static PLAN: OnceLock<Result<Arc<TypedRunnableModel>, String>> = OnceLock::new();
+static PLAN: OnceLock<Result<Arc<Mutex<Session>>, String>> = OnceLock::new();
 
 pub fn configure_base_dirs(dirs: Vec<PathBuf>) {
     let _ = BASE_DIRS.set(dirs);
@@ -91,28 +93,21 @@ pub fn available() -> bool {
     model_path().is_some()
 }
 
-fn load_plan() -> Result<Arc<TypedRunnableModel>, String> {
+fn load_plan() -> Result<Arc<Mutex<Session>>, String> {
     PLAN.get_or_init(load_plan_inner)
         .as_ref()
         .map(Arc::clone)
         .map_err(|error| error.clone())
 }
 
-fn load_plan_inner() -> Result<Arc<TypedRunnableModel>, String> {
+fn load_plan_inner() -> Result<Arc<Mutex<Session>>, String> {
     let path = model_path().ok_or_else(|| "未找到人脸分区解析模型（可选）".to_string())?;
-    let model = tract_onnx::onnx()
-        .model_for_path(&path)
-        .map_err(|error| format!("人脸分区模型解析失败：{error}"))?;
-    let model = model
-        .with_input_fact(0, f32::fact([1, 3, INPUT_SIDE, INPUT_SIDE]).into())
-        .map_err(|error| format!("人脸分区模型输入契约不匹配：{error}"))?;
-    let model = model
-        .into_optimized()
-        .map_err(|error| format!("人脸分区模型优化失败：{error}"))?;
-    let runnable = model
-        .into_runnable()
-        .map_err(|error| format!("人脸分区模型编译失败：{error}"))?;
-    Ok(runnable)
+    let backend =
+        OrtBackend::from_env().map_err(|error| format!("ONNX Runtime 初始化失败：{error}"))?;
+    let session = backend
+        .build_session(&path, "face-parser")
+        .map_err(|error| format!("人脸分区模型加载失败：{error}"))?;
+    Ok(Arc::new(Mutex::new(session)))
 }
 
 fn clamp_to_image(value: f32, limit: f32) -> u32 {
@@ -353,27 +348,30 @@ pub fn parse_face(image: &Image16, face: &FaceFrame) -> Result<Option<FaceParsin
         }
     }
 
-    let plan = load_plan()?;
-    let array = tract_ndarray::ArrayD::from_shape_vec(
-        tract_ndarray::IxDyn(&[1, 3, INPUT_SIDE, INPUT_SIDE]),
-        plane,
-    )
-    .map_err(|error| format!("人脸分区输入张量构造失败：{error}"))?;
-    let outputs = plan
-        .run(tvec!(array.into_tensor().into_tvalue()))
-        .map_err(|error| format!("人脸分区推理失败：{error}"))?;
-    let first = outputs
-        .first()
-        .ok_or_else(|| "人脸分区推理无输出".to_string())?;
-    let view = first
-        .to_plain_array_view::<f32>()
-        .map_err(|error| format!("人脸分区输出不是 f32 张量：{error}"))?;
-    if view.shape() != [1, FACE_CLASSES, INPUT_SIDE, INPUT_SIDE] {
-        return Err(format!(
-            "人脸分区输出形状异常：期望 [1,{FACE_CLASSES},{INPUT_SIDE},{INPUT_SIDE}]，实际 {:?}",
-            view.shape()
-        ));
-    }
+    let session = load_plan()?;
+    let input_tensor = Tensor::from_array(([1usize, 3, INPUT_SIDE, INPUT_SIDE], plane))
+        .map_err(|error| format!("人脸分区输入张量构造失败：{error}"))?;
+    let data: Vec<f32> = {
+        let mut guard = session
+            .lock()
+            .map_err(|_| "人脸分区会话锁中毒".to_string())?;
+        let outputs = guard
+            .run(ort::inputs![input_tensor])
+            .map_err(|error| format!("人脸分区推理失败：{error}"))?;
+        let (shape, raw) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|error| format!("人脸分区输出不是 f32 张量：{error}"))?;
+        let dims: Vec<usize> = shape.iter().map(|&d| d.max(0) as usize).collect();
+        if dims != [1, FACE_CLASSES, INPUT_SIDE, INPUT_SIDE] {
+            return Err(format!(
+                "人脸分区输出形状异常：期望 [1,{FACE_CLASSES},{INPUT_SIDE},{INPUT_SIDE}]，实际 {dims:?}"
+            ));
+        }
+        raw.to_vec()
+    };
+    let at = |class: usize, ty: usize, tx: usize| -> f32 {
+        data[(class * INPUT_SIDE + ty) * INPUT_SIDE + tx]
+    };
 
     // argmax + 类别合并（只保留 8 类有用掩膜）。
     let mut skin_crop = vec![0f32; roi_w as usize * roi_h as usize];
@@ -395,7 +393,7 @@ pub fn parse_face(image: &Image16, face: &FaceFrame) -> Result<Option<FaceParsin
             let mut best_class = 0usize;
             let mut best_value = f32::NEG_INFINITY;
             for class in 0..FACE_CLASSES {
-                let value = view[[0, class, ty, tx]];
+                let value = at(class, ty, tx);
                 if value > best_value {
                     best_value = value;
                     best_class = class;
@@ -429,12 +427,12 @@ pub fn parse_face(image: &Image16, face: &FaceFrame) -> Result<Option<FaceParsin
                     | CLASS_LEFT_EAR
                     | CLASS_RIGHT_EAR
             );
-            if is_head && view[[0, best_class, ty, tx]] > 0.0 {
+            if is_head && at(best_class, ty, tx) > 0.0 {
                 head_pixels += 1;
-                head_prob_sum += view[[0, best_class, ty, tx]] as f64;
+                head_prob_sum += at(best_class, ty, tx) as f64;
             }
             if matches!(best_class, CLASS_SKIN | CLASS_NOSE) {
-                skin_prob_sum += view[[0, best_class, ty, tx]] as f64;
+                skin_prob_sum += at(best_class, ty, tx) as f64;
             }
             head_crop[index] = if is_head { 1.0 } else { 0.0 };
         }

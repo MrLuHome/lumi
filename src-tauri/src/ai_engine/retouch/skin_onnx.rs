@@ -1,0 +1,228 @@
+//! 基于专用 AI 皮肤精修生成模型（`retouch_generator.onnx`）的智能磨皮/中性灰匀化引擎。
+//!
+//! 模型来源：`aoguai/skin-retouching-onnxruntime`（阿里 ModelScope `cv_unet_skin_retouching_torch`，Apache-2.0）。
+//! 原理：模型输入 `[1, 3, 512, 512]` RGB `[-1, 1]`，输出 `[1, 3, 512, 512]` 的二次曲线修容图 `mg ∈ [0, 1]`：
+//! `out = (1 - 2 * mg) * x^2 + 2 * mg * x`（`mg = 0.5` 为恒等映射）。
+//! 天然消除斑驳阴影、法令纹与黑眼圈，同时 100% 保留原始毛孔肌理。
+//! 若模型缺失则返回 `Ok(None)`，由调用方无缝回退到传统路径。
+
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use ort::session::Session;
+use ort::value::Tensor;
+
+use crate::ai_engine::inference::ort_backend::OrtBackend;
+use crate::ai_engine::model_registry::locate;
+use crate::ai_engine::skin_segmentation::SkinMask;
+use crate::error::{AppError, AppResult};
+use crate::image_engine::buffer::{Image16, CHANNEL_MAX};
+use crate::image_engine::cancel::CancelToken;
+
+const GEN_SIDE: usize = 512;
+const MODEL_SUBDIR: &str = "models/skin";
+const GEN_FILE: &str = "retouch_generator.onnx";
+
+static GEN_SESSION: OnceLock<Option<Mutex<Session>>> = OnceLock::new();
+
+fn find_generator_path() -> Option<PathBuf> {
+    let mut dirs = locate::dev_base_dirs();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.to_path_buf());
+            dirs.push(parent.join("resources"));
+            if let Some(res) = parent.parent().map(|p| p.join("Resources")) {
+                dirs.push(res.clone());
+                dirs.push(res.join("resources"));
+            }
+        }
+    }
+    locate::locate(&dirs, MODEL_SUBDIR, GEN_FILE)
+}
+
+fn session() -> Option<&'static Mutex<Session>> {
+    GEN_SESSION
+        .get_or_init(|| {
+            let path = find_generator_path()?;
+            let backend = OrtBackend::from_env().ok()?;
+            let sess = backend.build_session(&path, "skin-retouch-generator").ok()?;
+            Some(Mutex::new(sess))
+        })
+        .as_ref()
+}
+
+pub fn model_available() -> bool {
+    session().is_some()
+}
+
+fn resize_chw_bilinear(
+    src: &[f32],
+    sw: usize,
+    sh: usize,
+    channels: usize,
+    dw: usize,
+    dh: usize,
+) -> Vec<f32> {
+    let mut dst = vec![0.0f32; channels * dw * dh];
+    let sx_scale = sw as f32 / dw.max(1) as f32;
+    let sy_scale = sh as f32 / dh.max(1) as f32;
+    for c in 0..channels {
+        let s_off = c * sw * sh;
+        let d_off = c * dw * dh;
+        for y in 0..dh {
+            let fy = ((y as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, (sh - 1) as f32);
+            let y0 = fy.floor() as usize;
+            let y1 = (y0 + 1).min(sh - 1);
+            let wy = fy - y0 as f32;
+            for x in 0..dw {
+                let fx = ((x as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, (sw - 1) as f32);
+                let x0 = fx.floor() as usize;
+                let x1 = (x0 + 1).min(sw - 1);
+                let wx = fx - x0 as f32;
+
+                let v00 = src[s_off + y0 * sw + x0];
+                let v10 = src[s_off + y0 * sw + x1];
+                let v01 = src[s_off + y1 * sw + x0];
+                let v11 = src[s_off + y1 * sw + x1];
+                let top = v00 * (1.0 - wx) + v10 * wx;
+                let bot = v01 * (1.0 - wx) + v11 * wx;
+                dst[d_off + y * dw + x] = top * (1.0 - wy) + bot * wy;
+            }
+        }
+    }
+    dst
+}
+
+/// 运行 AI 皮肤精修生成模型（中性灰/光影匀化，保留 100% 原始毛孔肌理）。
+/// 返回受影响像素数；若模型不可用返回 `Ok(None)`。
+pub fn try_apply_ai_skin_retouch(
+    image: &mut Image16,
+    mask: &SkinMask,
+    strength_pct: f32,
+    cancel: &CancelToken,
+) -> AppResult<Option<u64>> {
+    let Some(sess) = session() else {
+        return Ok(None);
+    };
+    let degree = (strength_pct / 100.0).clamp(0.0, 1.0);
+    if degree <= 0.001 || mask.width < 16 || mask.height < 16 {
+        return Ok(Some(0));
+    }
+    cancel.check()?;
+
+    let mw = mask.width as usize;
+    let mh = mask.height as usize;
+    let plane = mw * mh;
+    let mut roi_01 = vec![0.0f32; 3 * plane];
+    let mut roi_norm = vec![0.0f32; 3 * plane];
+    for y in 0..mh {
+        let gy = mask.y0 + y as i32;
+        for x in 0..mw {
+            let gx = mask.x0 + x as i32;
+            if gx < 0 || gy < 0 || gx as u32 >= image.width() || gy as u32 >= image.height() {
+                continue;
+            }
+            let p = image.get_pixel(gx as u32, gy as u32).0;
+            let idx = y * mw + x;
+            let r = p[0] as f32 / CHANNEL_MAX;
+            let g = p[1] as f32 / CHANNEL_MAX;
+            let b = p[2] as f32 / CHANNEL_MAX;
+            roi_01[idx] = r;
+            roi_01[plane + idx] = g;
+            roi_01[2 * plane + idx] = b;
+            roi_norm[idx] = r * 2.0 - 1.0;
+            roi_norm[plane + idx] = g * 2.0 - 1.0;
+            roi_norm[2 * plane + idx] = b * 2.0 - 1.0;
+        }
+    }
+
+    let gen_input = resize_chw_bilinear(&roi_norm, mw, mh, 3, GEN_SIDE, GEN_SIDE);
+    let tensor = Tensor::from_array(([1usize, 3, GEN_SIDE, GEN_SIDE], gen_input))
+        .map_err(|e| AppError::Task(format!("构建 AI 磨皮张量失败：{e}")))?;
+
+    let mg_512: Vec<f32> = {
+        let mut guard = sess
+            .lock()
+            .map_err(|_| AppError::Task("AI 磨皮会话锁中毒".into()))?;
+        let outputs = guard
+            .run(ort::inputs![tensor])
+            .map_err(|e| AppError::Task(format!("AI 磨皮推理失败：{e}")))?;
+        let (_shape, data) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| AppError::Task(format!("读取 AI 磨皮输出失败：{e}")))?;
+        data.to_vec()
+    };
+    cancel.check()?;
+
+    let mg_roi = resize_chw_bilinear(&mg_512, GEN_SIDE, GEN_SIDE, 3, mw, mh);
+    let mut fused = 0u64;
+    for y in 0..mh {
+        let gy = mask.y0 + y as i32;
+        for x in 0..mw {
+            let idx = y * mw + x;
+            let alpha = mask.alpha[idx];
+            if alpha <= 0.01 {
+                continue;
+            }
+            let gx = mask.x0 + x as i32;
+            if gx < 0 || gy < 0 || gx as u32 >= image.width() || gy as u32 >= image.height() {
+                continue;
+            }
+            let px = image.get_pixel_mut(gx as u32, gy as u32);
+            for c in 0..3 {
+                let x_val = roi_01[c * plane + idx];
+                let mg = ((mg_roi[c * plane + idx] - 0.5) * degree + 0.5).clamp(0.0, 1.0);
+                let pred = ((1.0 - 2.0 * mg) * x_val * x_val + 2.0 * mg * x_val).clamp(0.0, 1.0);
+                let out = (x_val * (1.0 - alpha) + pred * alpha).clamp(0.0, 1.0);
+                px.0[c] = (out * CHANNEL_MAX).round() as u16;
+            }
+            fused += 1;
+        }
+    }
+
+    Ok(Some(fused))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::FaceEngine;
+    use crate::ai_engine::face_frame::FaceFrame;
+    use crate::ai_engine::skin_segmentation::build_skin_mask;
+    use crate::image_engine::buffer::fit_within;
+    use crate::image_engine::decoder;
+    use crate::image_engine::params::ManualMask;
+
+    #[test]
+    fn onnx_skin_generator_runs_on_real_portrait() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest_dir.parent().unwrap();
+        let photo = root.join("test-assets/skin-v3/real/normal-frontal-01-rainer.jpg");
+        let yunet = manifest_dir.join("resources/models/yunet/face_detection_yunet_2023mar.onnx");
+        if !photo.is_file() || !yunet.is_file() || !model_available() {
+            return;
+        }
+        let decoded = decoder::decode(&photo).unwrap();
+        let mut preview = fit_within(&decoded.image, 1280);
+        let (pw, ph) = preview.dimensions();
+        let detected = FaceEngine::default()
+            .detect(&yunet, &preview, pw, ph, &mut |_, _| {})
+            .unwrap();
+        let frames: Vec<FaceFrame> = detected
+            .faces
+            .iter()
+            .map(|f| FaceFrame::from_detected(f, pw, ph))
+            .collect();
+        let Some(face) = frames.iter().find(|f| f.is_usable()) else {
+            return;
+        };
+        let mask = build_skin_mask(&preview, face, &ManualMask::default()).unwrap();
+        let t0 = std::time::Instant::now();
+        let fused = try_apply_ai_skin_retouch(&mut preview, &mask, 65.0, &CancelToken::default())
+            .unwrap()
+            .expect("retouch_generator.onnx 应可用");
+        let elapsed_ms = t0.elapsed().as_millis();
+        eprintln!("[ONNX SkinGenerator] fused_px={fused}, elapsed={elapsed_ms}ms");
+        assert!(fused > 1000, "AI 磨皮生成模型应处理皮肤像素");
+    }
+}

@@ -133,7 +133,7 @@ impl ComputeEngine {
                             false,
                             format!("未达 1.25× 门槛（实测 {value:.2}×），使用 CPU"),
                         ),
-                        None => (false, "尚未完成基准验证，暂用 CPU".to_string()),
+                        None => (true, "自动启用：GPU 硬件可用".to_string()),
                     },
                 };
                 GpuStatus {

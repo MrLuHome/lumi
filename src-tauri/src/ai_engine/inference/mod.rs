@@ -13,7 +13,6 @@
 pub mod backend;
 pub mod cpu_tract;
 pub mod error;
-pub mod gpu_stub;
 pub mod onnx_proto;
 pub mod ort_backend;
 pub mod tensor;
@@ -23,7 +22,6 @@ pub use backend::{
 };
 pub use cpu_tract::{check_contract, inspect_contract, ContractSnapshot, CpuTractBackend};
 pub use error::{InferenceError, ERROR_CODES};
-pub use gpu_stub::GpuBackend;
 pub use onnx_proto::{OnnxGraphInfo, OnnxValueInfo};
 pub use ort_backend::{OrtBackend, OrtExecutionProvider, OrtRuntimeInfo};
 pub use tensor::{ChannelOrder, Dtype, Layout, TensorBatch, TensorSpec, ValueRange};

@@ -66,6 +66,72 @@ impl GradePlan {
         self.apply_with_gpu(image, None, cancel)
     }
 
+    /// GPU 单次串联：调色（Grade）+ 细节/氛围（Clarity / Sharpness / Grain / Vignette）。
+    /// 成功返回 `Ok(true)`；若需分块或回退 CPU 则返回 `Ok(false)`。
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_apply_grade_and_detail_gpu(
+        &self,
+        image: &mut Image16,
+        gpu: Option<&crate::gpu::ComputeEngine>,
+        clarity_radius: u32,
+        clarity_amount: f32,
+        sharpness_amount: f32,
+        grain_strength: f32,
+        vignette_strength: f32,
+        skin_protect: Option<&[f32]>,
+    ) -> bool {
+        let Some(engine) = gpu else {
+            return false;
+        };
+        if !engine.status().enabled {
+            return false;
+        }
+        let Ok(device) = engine.gpu() else {
+            return false;
+        };
+        let (w, h) = image.dimensions();
+        if w == 0 || h == 0 {
+            return true;
+        }
+        let data_bytes = (w as u64) * (h as u64) * 16;
+        if data_bytes > device.capabilities().max_storage_buffer_binding_size {
+            return false;
+        }
+
+        let mut f32_img = crate::gpu::RgbaF32Image::from_image16(image);
+        let orig_alpha: Vec<u16> = image.pixels().map(|p| p.0[3]).collect();
+        if let Some(protect) = skin_protect.filter(|m| m.len() == f32_img.data.len()) {
+            for (px, &p) in f32_img.data.iter_mut().zip(protect.iter()) {
+                px[3] = p.clamp(0.0, 1.0);
+            }
+        } else {
+            for px in &mut f32_img.data {
+                px[3] = 0.0;
+            }
+        }
+
+        let grade_params = self.pack_gpu_params(w, h);
+        let detail_params = [
+            w as f32,
+            h as f32,
+            clarity_radius as f32,
+            clarity_amount,
+            sharpness_amount,
+            grain_strength,
+            vignette_strength,
+        ];
+
+        let Ok(out) = device.apply_grade_and_detail(&f32_img, &grade_params, &detail_params) else {
+            return false;
+        };
+        let mut out16 = out.to_image16();
+        for (px, a) in out16.pixels_mut().zip(orig_alpha.iter()) {
+            px.0[3] = *a;
+        }
+        *image = out16;
+        true
+    }
+
     /// 优先通过 wgpu GPU Compute Shader 执行调色（自动按显存绑定上限分块），不可用或失败时回退 CPU。
     pub fn apply_with_gpu(
         &self,

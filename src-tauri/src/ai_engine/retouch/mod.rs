@@ -5,6 +5,7 @@ pub mod adaptive;
 pub mod analyze;
 pub mod bilateral_grid;
 pub mod blemish;
+pub mod blemish_onnx;
 pub mod eyes;
 pub mod filter;
 pub mod frequency;
@@ -17,6 +18,7 @@ pub mod quality_gate;
 pub mod relight;
 pub mod report;
 pub mod skin_engine;
+pub mod skin_onnx;
 pub mod smoothing;
 pub mod teeth;
 pub mod texture_protect;
@@ -212,9 +214,38 @@ pub fn apply_face_retouch_with_options(
     };
     let mask = lip_filtered.as_ref().unwrap_or(mask);
 
+    // LUMI 2.0：优先运行 AI 皮肤精修生成模型（中性灰/光影匀化，保留 100% 毛孔），
+    // 再以适度高频保护平滑收敛残余粗糙感，避免双核过度磨皮。
+    let effective_smooth = beauty.skin_smooth.max(legacy_strength).clamp(0.0, 100.0);
+    let ai_ran = if effective_smooth > 0.0 {
+        crate::ai_engine::retouch::skin_onnx::try_apply_ai_skin_retouch(
+            image,
+            mask,
+            effective_smooth,
+            cancel,
+        )?
+        .unwrap_or(0)
+            > 0
+    } else {
+        false
+    };
+    let mut adjusted_beauty = beauty.clone();
+    let adjusted_legacy = if ai_ran {
+        adjusted_beauty.skin_smooth = (beauty.skin_smooth * 0.45).clamp(0.0, 100.0);
+        (legacy_strength * 0.45).clamp(0.0, 100.0)
+    } else {
+        legacy_strength
+    };
+
     // S1 核心：双边网格 + 频率分离 + 纹理保护 + 融合
-    let out =
-        skin_engine::run_skin_retouch(image, mask, geometry, beauty, legacy_strength, cancel)?;
+    let out = skin_engine::run_skin_retouch(
+        image,
+        mask,
+        geometry,
+        &adjusted_beauty,
+        adjusted_legacy,
+        cancel,
+    )?;
     report.skin_engine_ran = true;
     report.bilateral_grid_ran = out.grid_ran;
     report.fused_pixels = out.fused_pixels;

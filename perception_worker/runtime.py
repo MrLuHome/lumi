@@ -362,22 +362,13 @@ class ModelRegistry:
             )
         return mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
-    def detect_face(
-        self, rgb: np.ndarray, options: FaceOptions
-    ) -> Tuple[List[Dict[str, Any]], float]:
-        """Run FaceLandmarker in IMAGE mode; returns (faces, inference_ms)."""
-
-        landmarker = self.face_landmarker(options)
-        mp_image = self._make_mp_image(rgb)
-        started = time.perf_counter()
-        try:
-            result = landmarker.detect(mp_image)
-        except Exception as exc:  # noqa: BLE001 - report, keep the worker alive
-            raise WorkerError(
-                "E_INFERENCE_FAILED", f"FaceLandmarker inference failed: {exc}"
-            ) from exc
-        inference_ms = (time.perf_counter() - started) * 1000.0
-
+    def _extract_faces(
+        self,
+        result: Any,
+        options: FaceOptions,
+        crop_box: Optional[Tuple[int, int, int, int]] = None,
+        full_size: Optional[Tuple[int, int]] = None,
+    ) -> List[Dict[str, Any]]:
         landmark_lists: Sequence[Sequence[Any]] = result.face_landmarks or []
         blendshape_lists: Sequence[Sequence[Any]] = result.face_blendshapes or []
         matrix_list: Sequence[Any] = result.facial_transformation_matrixes or []
@@ -386,7 +377,24 @@ class ModelRegistry:
         for index, landmarks in enumerate(landmark_lists):
             if not landmarks:
                 continue
-            points = [_xyz(point) for point in landmarks]
+            if crop_box is not None and full_size is not None:
+                tx0, ty0, tw, th = crop_box
+                fw, fh = full_size
+                scale_x = tw / max(1, fw)
+                scale_y = th / max(1, fh)
+                ox = tx0 / max(1, fw)
+                oy = ty0 / max(1, fh)
+                points = [
+                    {
+                        "x": _round6(ox + float(point.x) * scale_x),
+                        "y": _round6(oy + float(point.y) * scale_y),
+                        "z": _round6(float(point.z) * scale_x),
+                    }
+                    for point in landmarks
+                ]
+            else:
+                points = [_xyz(point) for point in landmarks]
+
             bbox = quality.face_bbox(points)
 
             matrix: Optional[List[float]] = None
@@ -424,7 +432,101 @@ class ModelRegistry:
                     "transformation_matrix": matrix if matrix is not None else [],
                 }
             )
+        return faces
 
+    @staticmethod
+    def _bbox_iou(a: Mapping[str, float], b: Mapping[str, float]) -> float:
+        ax0, ay0 = a["x"], a["y"]
+        ax1, ay1 = ax0 + a["width"], ay0 + a["height"]
+        bx0, by0 = b["x"], b["y"]
+        bx1, by1 = bx0 + b["width"], by0 + b["height"]
+        ix = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+        iy = max(0.0, min(ay1, by1) - max(ay0, by0))
+        inter = ix * iy
+        if inter <= 0.0:
+            return 0.0
+        union = a["width"] * a["height"] + b["width"] * b["height"] - inter
+        return inter / union if union > 0.0 else 0.0
+
+    @staticmethod
+    def _tile_windows(width: int, height: int, grid: int, tile_frac: float) -> List[Tuple[int, int, int, int]]:
+        tw = max(64, int(round(width * tile_frac)))
+        th = max(64, int(round(height * tile_frac)))
+        if tw >= width and th >= height:
+            return [(0, 0, width, height)]
+        xs = [0] if grid <= 1 or tw >= width else [
+            int(round(i * (width - tw) / (grid - 1))) for i in range(grid)
+        ]
+        ys = [0] if grid <= 1 or th >= height else [
+            int(round(j * (height - th) / (grid - 1))) for j in range(grid)
+        ]
+        windows: List[Tuple[int, int, int, int]] = []
+        for ty in ys:
+            for tx in xs:
+                windows.append((tx, ty, min(tw, width - tx), min(th, height - ty)))
+        return windows
+
+    def detect_face(
+        self, rgb: np.ndarray, options: FaceOptions
+    ) -> Tuple[List[Dict[str, Any]], float]:
+        """Run FaceLandmarker in IMAGE mode; falls back to multi-scale tiles for distant faces."""
+
+        landmarker = self.face_landmarker(options)
+        mp_image = self._make_mp_image(rgb)
+        started = time.perf_counter()
+        try:
+            result = landmarker.detect(mp_image)
+        except Exception as exc:  # noqa: BLE001 - report, keep the worker alive
+            raise WorkerError(
+                "E_INFERENCE_FAILED", f"FaceLandmarker inference failed: {exc}"
+            ) from exc
+
+        faces = self._extract_faces(result, options)
+
+        # 远景/全身照兜底：MediaPipe 内部 BlazeFace 会把全图缩到 ~192px，远景小脸容易漏检；
+        # 仅在全图返回 0 张人脸时触发重叠分块多尺度检测，近景照零额外耗时。
+        if not faces and rgb.shape[0] >= 256 and rgb.shape[1] >= 256:
+            h, w = rgb.shape[:2]
+            tile_options = FaceOptions(
+                num_faces=options.num_faces,
+                min_face_detection_confidence=min(options.min_face_detection_confidence, 0.35),
+                min_face_presence_confidence=min(options.min_face_presence_confidence, 0.35),
+                output_blendshapes=options.output_blendshapes,
+                output_transformation_matrix=options.output_transformation_matrix,
+            )
+            tile_landmarker = self.face_landmarker(tile_options)
+            collected: List[Dict[str, Any]] = []
+
+            for grid, frac in ((2, 0.60), (3, 0.42)):
+                for tx, ty, tw, th in self._tile_windows(w, h, grid, frac):
+                    crop = np.ascontiguousarray(rgb[ty : ty + th, tx : tx + tw])
+                    tile_mp = self._make_mp_image(crop)
+                    try:
+                        tile_res = tile_landmarker.detect(tile_mp)
+                    except Exception:
+                        continue
+                    collected.extend(
+                        self._extract_faces(
+                            tile_res,
+                            tile_options,
+                            crop_box=(tx, ty, tw, th),
+                            full_size=(w, h),
+                        )
+                    )
+                if collected:
+                    break
+
+            collected.sort(key=lambda item: item["confidence"], reverse=True)
+            deduped: List[Dict[str, Any]] = []
+            for cand in collected:
+                if all(self._bbox_iou(cand["bbox"], kept["bbox"]) <= 0.45 for kept in deduped):
+                    cand["face_id"] = f"f{len(deduped)}"
+                    deduped.append(cand)
+                if len(deduped) >= options.num_faces:
+                    break
+            faces = deduped
+
+        inference_ms = (time.perf_counter() - started) * 1000.0
         return faces, round(inference_ms, 3)
 
     def detect_pose(

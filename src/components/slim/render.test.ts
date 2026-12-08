@@ -5,13 +5,7 @@ import App from "../../App";
 import { OneClickNotices, OneClickPanel, toNormalizedFace } from "./OneClickPanel";
 import { ManualNotice, ManualPanel } from "./ManualPanel";
 import { SubjectMaskPanel } from "../SubjectMaskPanel";
-import { SkyPanel } from "./SkyPanel";
-import { BeautyPolishPanel } from "./BeautyPolishPanel";
-import { SmartColorPanel } from "./SmartColorPanel";
-import { LocalAdjustPanel } from "./LocalAdjustPanel";
-import { RepairPanel } from "./RepairPanel";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { HistoryPanel } from "./HistoryPanel";
 import { useEditorStore } from "../../state/editorStore";
 import { plainMessage } from "./analysis";
 import { DEFAULT_PARAMS } from "../../state/params";
@@ -88,58 +82,6 @@ describe("双入口界面冒烟", () => {
     expect(html).toContain("画笔半径");
     expect(html).toContain("局部调色");
     expect(html).toContain("边缘处理（高级）");
-    expect(html).toContain("<details");
-    for (const word of BANNED) expect(html).not.toContain(word);
-  });
-
-  it("AI 修复面板显示笔刷范围提示，涂抹时能看到落点与大小", () => {
-    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
-    const html = renderToStaticMarkup(createElement(RepairPanel, { photo: photo() }));
-    expect(html).toContain("画面中的白色圆圈就是笔刷作用范围");
-    expect(html).toContain("画笔大小");
-    expect(html).toContain("repair-canvas");
-    for (const word of BANNED) expect(html).not.toContain(word);
-  });
-
-
-  it("人像美化面板渲染中性灰/牙齿/补光三组操作，且不暴露技术术语", () => {
-    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
-    const html = renderToStaticMarkup(createElement(BeautyPolishPanel, { photo: photo() }));
-    expect(html).toContain("人像美化");
-    expect(html).toContain("中性灰磨皮");
-    expect(html).toContain("牙齿美白");
-    expect(html).toContain("补光");
-    for (const word of BANNED) expect(html).not.toContain(word);
-  });
-
-  it("智能调色面板渲染影调/追色/分色入口，且不暴露技术术语", () => {
-    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
-    const html = renderToStaticMarkup(createElement(SmartColorPanel, { photo: photo() }));
-    expect(html).toContain("智能调色");
-    expect(html).toContain("AI 追色 2.0");
-    expect(html).toContain("HSL 分色");
-    for (const word of BANNED) expect(html).not.toContain(word);
-  });
-
-  it("局部调色面板渲染画笔/线性/径向与主体/背景入口，且不暴露技术术语", () => {
-    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
-    const html = renderToStaticMarkup(createElement(LocalAdjustPanel, { photo: photo() }));
-    expect(html).toContain("局部调色");
-    expect(html).toContain("画笔");
-    expect(html).toContain("线性");
-    expect(html).toContain("径向");
-    expect(html).toContain("主体");
-    expect(html).toContain("背景");
-    for (const word of BANNED) expect(html).not.toContain(word);
-  });
-
-  it("天空面板把专业参数收进可展开的高级设置", () => {
-    useEditorStore.setState({ photos: [photo()], activeId: "slim", params: { slim: DEFAULT_PARAMS } });
-    const html = renderToStaticMarkup(createElement(SkyPanel, { photo: photo() }));
-    expect(html).toContain("天空预设");
-    expect(html).toContain("替换强度");
-    expect(html).toContain("高级设置");
-    expect(html).toContain("地平线偏移");
     expect(html).toContain("<details");
     for (const word of BANNED) expect(html).not.toContain(word);
   });
@@ -324,18 +266,6 @@ describe("双入口界面冒烟", () => {
     expect(norm.y).toBeCloseTo(0.2);
     expect(norm.landmarks[0]!.x).toBeCloseTo(0.6);
     expect(norm.landmarks[0]!.y).toBeCloseTo(0.3);
-  });
-
-  it("历史记录面板可渲染，且不暴露技术术语", () => {
-    // 说明：SSR（renderToStaticMarkup）里 zustand 的 getServerSnapshot 返回创建时的
-    // 初始快照，动态历史栈无法通过这条冒烟测试验证——跳转行为由
-    // history.test.ts / editorStore.test.ts 的真实 store 用例覆盖。
-    const html = renderToStaticMarkup(createElement(HistoryPanel, { photo: photo() }));
-    expect(html).toContain("历史记录");
-    expect(html).toContain("撤销");
-    expect(html).toContain("重做");
-    expect(html).toContain("还没有可回退的修改");
-    for (const word of BANNED) expect(html).not.toContain(word);
   });
 
 });

@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::ai::model::{DETECT_SIZE, MODEL_OUTPUTS, NMS_THRESHOLD, SCORE_THRESHOLD};
 use crate::ai::postprocess::{self, Candidate};
 use crate::ai_engine::inference::{
-    CpuTractBackend, InferenceBackend, InferenceError, LoadedPlan, RunOptions, TensorBatch,
+    InferenceBackend, InferenceError, LoadedPlan, OrtBackend, RunOptions, TensorBatch,
 };
 use crate::ai_engine::model_registry::{builtin::YUNET, verify};
 use crate::error::{AppError, AppResult};
@@ -158,8 +158,9 @@ impl FaceEngine {
             return Err(error);
         }
         cancel.check().map_err(|_| InferenceError::Cancelled)?;
-        // ⑥ 解析 + 优化 + 编译（后端内部再校验一次契约）。
-        let plan = CpuTractBackend::new().load(&YUNET, model_path, cancel)?;
+        // ⑥ 解析 + 优化 + 编译（统一走 ONNX Runtime 后端）。
+        let backend = OrtBackend::from_env()?;
+        let plan = backend.load(&YUNET, model_path, cancel)?;
         let mut guard = self
             .inner
             .lock()
@@ -264,40 +265,87 @@ impl FaceEngine {
         cancel.check().map_err(|_| InferenceError::Cancelled)?;
 
         progress("预处理", 0.25);
-        let resized =
-            image::imageops::resize(preview, DETECT_SIZE, DETECT_SIZE, FilterType::Triangle);
-        let plane = (DETECT_SIZE * DETECT_SIZE) as usize;
-        let mut input = vec![0f32; 3 * plane];
-        // YuNet 使用 BGR、0..255 输入（OpenCV 训练口径）。
-        // 16 位内部表示除以 257 后恰好落在 0..255，与登记表声明的
-        // `ValueRange::Raw255` 一致 —— 这正是 R9 风险的反面证据。
-        let checkpoint = (plane / 8).max(1);
-        for (index, pixel) in resized.pixels().enumerate() {
-            if index % checkpoint == 0 {
-                cancel.check().map_err(|_| InferenceError::Cancelled)?;
-            }
-            let value = pixel.0;
-            input[index] = value[2] as f32 / PIXEL_SCALE;
-            input[plane + index] = value[1] as f32 / PIXEL_SCALE;
-            input[2 * plane + index] = value[0] as f32 / PIXEL_SCALE;
-        }
-        let tensor = TensorBatch::new_for(YUNET.id, YUNET.input, input)?;
-
-        progress("推理", 0.45);
+        let backend = OrtBackend::from_env()?;
         let inference_started = Instant::now();
-        let outputs =
-            CpuTractBackend::new().run(&plan, &tensor, &RunOptions::cpu_default(), cancel)?;
+        let mut candidates = run_yunet_on_image(
+            &backend,
+            &plan,
+            preview,
+            SCORE_THRESHOLD,
+            NMS_THRESHOLD,
+            cancel,
+        )?;
+        let mut faces: Vec<DetectedFace> = {
+            let scale_x = original_width as f32 / DETECT_SIZE as f32;
+            let scale_y = original_height as f32 / DETECT_SIZE as f32;
+            candidates
+                .iter()
+                .map(|c| to_face(&postprocess::scale_to_original(c, scale_x, scale_y)))
+                .collect()
+        };
+
+        // 远景/小人脸兜底：全图 640×640 漏检时，触发重叠分块多尺度检测。
+        if faces.is_empty() && preview.width() >= 256 && preview.height() >= 256 {
+            let pw = preview.width();
+            let ph = preview.height();
+            let mut tile_cands: Vec<Candidate> = Vec::new();
+            let tile_thresh = SCORE_THRESHOLD.min(0.45);
+            for &(grid, frac) in &[(2usize, 0.60f32), (3usize, 0.42f32)] {
+                let tw = ((pw as f32 * frac).round() as u32).clamp(64, pw);
+                let th = ((ph as f32 * frac).round() as u32).clamp(64, ph);
+                let xs: Vec<u32> = if grid <= 1 || tw >= pw {
+                    vec![0]
+                } else {
+                    (0..grid)
+                        .map(|i| ((i as f32) * (pw - tw) as f32 / (grid - 1) as f32).round() as u32)
+                        .collect()
+                };
+                let ys: Vec<u32> = if grid <= 1 || th >= ph {
+                    vec![0]
+                } else {
+                    (0..grid)
+                        .map(|j| ((j as f32) * (ph - th) as f32 / (grid - 1) as f32).round() as u32)
+                        .collect()
+                };
+                for &ty in &ys {
+                    for &tx in &xs {
+                        let cw = tw.min(pw - tx);
+                        let ch = th.min(ph - ty);
+                        let crop = image::imageops::crop_imm(preview, tx, ty, cw, ch).to_image();
+                        if let Ok(found) =
+                            run_yunet_on_image(&backend, &plan, &crop, tile_thresh, NMS_THRESHOLD, cancel)
+                        {
+                            for c in found {
+                                let sx = cw as f32 / DETECT_SIZE as f32;
+                                let sy = ch as f32 / DETECT_SIZE as f32;
+                                let mut mapped = postprocess::scale_to_original(&c, sx, sy);
+                                mapped.cx += tx as f32;
+                                mapped.cy += ty as f32;
+                                for pt in &mut mapped.landmarks {
+                                    pt[0] += tx as f32;
+                                    pt[1] += ty as f32;
+                                }
+                                tile_cands.push(mapped);
+                            }
+                        }
+                    }
+                }
+                if !tile_cands.is_empty() {
+                    break;
+                }
+            }
+            let kept = postprocess::nms(tile_cands, NMS_THRESHOLD);
+            let ox = original_width as f32 / pw as f32;
+            let oy = original_height as f32 / ph as f32;
+            faces = kept
+                .iter()
+                .map(|c| to_face(&postprocess::scale_to_original(c, ox, oy)))
+                .collect();
+        }
+
         let inference_ms = inference_started.elapsed().as_millis() as u64;
         progress("后处理", 0.88);
-
-        let vectors: Vec<Vec<f32>> = outputs.into_iter().map(|batch| batch.data).collect();
-        let candidates = postprocess::decode_all(&vectors, SCORE_THRESHOLD, NMS_THRESHOLD);
-        let scale_x = original_width as f32 / DETECT_SIZE as f32;
-        let scale_y = original_height as f32 / DETECT_SIZE as f32;
-        let mut faces: Vec<DetectedFace> = candidates
-            .iter()
-            .map(|candidate| to_face(&postprocess::scale_to_original(candidate, scale_x, scale_y)))
-            .collect();
+        let _ = &mut candidates;
         // 从左到右排序，前端人脸切换顺序稳定。
         faces.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
         for (index, face) in faces.iter_mut().enumerate() {
@@ -314,6 +362,33 @@ impl FaceEngine {
             model: YUNET.display_name.into(),
         })
     }
+}
+
+fn run_yunet_on_image(
+    backend: &OrtBackend,
+    plan: &LoadedPlan,
+    img: &Image16,
+    score_threshold: f32,
+    nms_threshold: f32,
+    cancel: &CancelToken,
+) -> Result<Vec<Candidate>, InferenceError> {
+    let resized = image::imageops::resize(img, DETECT_SIZE, DETECT_SIZE, FilterType::Triangle);
+    let plane = (DETECT_SIZE * DETECT_SIZE) as usize;
+    let mut input = vec![0f32; 3 * plane];
+    let checkpoint = (plane / 8).max(1);
+    for (index, pixel) in resized.pixels().enumerate() {
+        if index % checkpoint == 0 {
+            cancel.check().map_err(|_| InferenceError::Cancelled)?;
+        }
+        let value = pixel.0;
+        input[index] = value[2] as f32 / PIXEL_SCALE;
+        input[plane + index] = value[1] as f32 / PIXEL_SCALE;
+        input[2 * plane + index] = value[0] as f32 / PIXEL_SCALE;
+    }
+    let tensor = TensorBatch::new_for(YUNET.id, YUNET.input, input)?;
+    let outputs = backend.run(plan, &tensor, &RunOptions::cpu_default(), cancel)?;
+    let vectors: Vec<Vec<f32>> = outputs.into_iter().map(|batch| batch.data).collect();
+    Ok(postprocess::decode_all(&vectors, score_threshold, nms_threshold))
 }
 
 fn to_face(candidate: &Candidate) -> DetectedFace {

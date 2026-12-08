@@ -342,7 +342,7 @@ impl OrtBackend {
         self.provider
     }
 
-    fn build_session(&self, path: &Path, model_id: &str) -> Result<Session, InferenceError> {
+    pub fn build_session(&self, path: &Path, model_id: &str) -> Result<Session, InferenceError> {
         let mut builder = Session::builder(self.environment).map_err(|error| {
             InferenceError::ModelLoadFailed {
                 model_id: model_id.to_string(),

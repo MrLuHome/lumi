@@ -455,7 +455,6 @@ pub fn render_with_report_and_gpu(
 
     progress.report(0.60, "调色");
     let plan = grade::GradePlan::build(&params)?;
-    plan.apply_with_gpu(&mut output, gpu, cancel)?;
 
     // A2：当开启了美肤平滑且随后开启清晰度/锐化时，基于当前（已对齐塑形后）人脸构建
     // 皮肤保护权重（已排除眼/眉/唇），防止把刚平滑掉的皮肤毛孔重新锐化放大。
@@ -468,35 +467,78 @@ pub fn render_with_report_and_gpu(
         None
     };
 
-    if params.clarity > 0.0 {
-        progress.report(0.68, "清晰度");
-        let radius = (output.width().min(output.height()) / 160).clamp(2, 18);
-        output = detail::unsharp_mask_with_skin_protect(
-            &output,
-            radius,
-            params.clarity / 100.0 * 0.6,
-            skin_protect_for_detail.as_deref(),
-        );
+    let clarity_radius = if params.clarity > 0.0 {
+        (output.width().min(output.height()) / 160).clamp(2, 18)
+    } else {
+        0
+    };
+    let clarity_amount = if params.clarity > 0.0 {
+        params.clarity / 100.0 * 0.6
+    } else {
+        0.0
+    };
+    let sharpness_amount = if params.sharpness > 0.0 {
+        params.sharpness / 100.0 * 1.5
+    } else {
+        0.0
+    };
+    let grain_strength = if params.grain > 0.0 {
+        params.grain / 100.0
+    } else {
+        0.0
+    };
+    let vignette_strength = if params.vignette > 0.0 {
+        params.vignette / 100.0
+    } else {
+        0.0
+    };
+
+    // LUMI 2.0：单次 GPU 串联调色 + 清晰度 + 锐化 + 颗粒 + 暗角（零中间 CPU 读回）
+    let ran_chained_gpu = plan.try_apply_grade_and_detail_gpu(
+        &mut output,
+        gpu,
+        clarity_radius,
+        clarity_amount,
+        sharpness_amount,
+        grain_strength,
+        vignette_strength,
+        skin_protect_for_detail.as_deref(),
+    );
+    if !ran_chained_gpu {
+        plan.apply_with_gpu(&mut output, gpu, cancel)?;
+
+        if params.clarity > 0.0 {
+            progress.report(0.68, "清晰度");
+            output = detail::unsharp_mask_with_skin_protect(
+                &output,
+                clarity_radius,
+                clarity_amount,
+                skin_protect_for_detail.as_deref(),
+            );
+            cancel.check()?;
+        }
+        if params.sharpness > 0.0 {
+            progress.report(0.76, "锐化");
+            output = detail::unsharp_mask_with_skin_protect(
+                &output,
+                1,
+                sharpness_amount,
+                skin_protect_for_detail.as_deref(),
+            );
+            cancel.check()?;
+        }
+        if params.grain > 0.0 {
+            progress.report(0.84, "颗粒");
+            detail::add_grain(&mut output, grain_strength);
+            cancel.check()?;
+        }
+        if params.vignette > 0.0 {
+            progress.report(0.90, "暗角");
+            detail::add_vignette(&mut output, vignette_strength);
+        }
+    } else {
+        progress.report(0.90, "GPU 调色与细节");
         cancel.check()?;
-    }
-    if params.sharpness > 0.0 {
-        progress.report(0.76, "锐化");
-        output = detail::unsharp_mask_with_skin_protect(
-            &output,
-            1,
-            params.sharpness / 100.0 * 1.5,
-            skin_protect_for_detail.as_deref(),
-        );
-        cancel.check()?;
-    }
-    if params.grain > 0.0 {
-        progress.report(0.84, "颗粒");
-        detail::add_grain(&mut output, params.grain / 100.0);
-        cancel.check()?;
-    }
-    if params.vignette > 0.0 {
-        progress.report(0.90, "暗角");
-        detail::add_vignette(&mut output, params.vignette / 100.0);
     }
 
     if params.has_color_match() {

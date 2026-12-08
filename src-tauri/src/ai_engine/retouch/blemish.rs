@@ -91,12 +91,23 @@ pub fn repair_blemishes(
     let mut report = BlemishReport::default();
     let targets = repair_targets(image, repair_points);
     let amount = blemish.max(spots).clamp(0.0, 100.0);
+    // 优先走专用 AI 皮肤修复 ONNX 管线（local_detection + local_inpainting）；
+    // 若用户指定了手动修复点或模型缺失，则回退到传统算法路径。
+    if amount > 0.0 && targets.is_empty() {
+        if let Some(onnx_report) =
+            crate::ai_engine::retouch::blemish_onnx::try_repair_blemishes_onnx(
+                image, mask, amount, cancel,
+            )?
+        {
+            return Ok(onnx_report);
+        }
+    }
     if amount > 0.0 {
         let result = repair_pass(
             image,
             mask,
             amount,
-            0.030 + 0.022 * (1.0 - amount / 100.0),
+            0.018 + 0.018 * (1.0 - amount / 100.0),
             0.0200,
             3,
             -0.36,
@@ -156,7 +167,7 @@ pub fn diagnose_blemishes(
             &mut scratch,
             mask,
             amount,
-            0.030 + 0.022 * (1.0 - amount / 100.0),
+            0.018 + 0.018 * (1.0 - amount / 100.0),
             0.0200,
             3,
             -0.36,
@@ -235,19 +246,30 @@ fn repair_pass(
 ) -> AppResult<BlemishReport> {
     let width = mask.width;
     let height = mask.height;
-    // 全 ROI 真实亮度（非 0 占位），避免 box_mean 被 0 拉偏产生条纹/假候选。
+    // 全 ROI 真实亮度与红度（R - 0.5*(G+B)），兼顾暗斑与红肿痘印。
     let mut luma_plane = vec![0f32; (width * height) as usize];
+    let mut redness_plane = vec![0f32; (width * height) as usize];
+    let mut roi_rgb = vec![[0f32; 3]; (width * height) as usize];
     let mut skin_pixels = 0usize;
     for y in 0..height {
         for x in 0..width {
             let index = (y * width + x) as usize;
-            let image_x = mask.x0 as u32 + x;
-            let image_y = mask.y0 as u32 + y;
-            if image_x >= image.width() || image_y >= image.height() {
+            let image_x = mask.x0 + x as i32;
+            let image_y = mask.y0 + y as i32;
+            if image_x < 0
+                || image_y < 0
+                || image_x as u32 >= image.width()
+                || image_y as u32 >= image.height()
+            {
                 continue;
             }
-            let value = luma(image.get_pixel(image_x, image_y).0);
-            luma_plane[index] = value;
+            let px = image.get_pixel(image_x as u32, image_y as u32).0;
+            let r = px[0] as f32 / CHANNEL_MAX;
+            let g = px[1] as f32 / CHANNEL_MAX;
+            let b = px[2] as f32 / CHANNEL_MAX;
+            roi_rgb[index] = [r, g, b];
+            luma_plane[index] = luma(px);
+            redness_plane[index] = r - 0.5 * (g + b);
             if mask.alpha[index] > 0.3 {
                 skin_pixels += 1;
             }
@@ -271,6 +293,10 @@ fn repair_pass(
     let r_large = ((width as f32 * 0.075).round() as u32).clamp(10, 48);
     stats.base_radius = r_large;
     let base_large = box_mean(&luma_plane, width, height, r_large);
+    let base_redness = box_mean(&redness_plane, width, height, r_large);
+
+    // Phase B：提取 4px 半径高频毛孔纹理层，用于修复时从健康邻域移植真实肤质
+    let hf_layer = extract_high_frequency_layer(&roi_rgb, width, height, 4);
 
     // 修复填充色用「皮肤加权的大尺度 RGB 基底」。
     // 旧实现采样连通域外一圈皮肤像素求均值：痘印成片时环里本身就含邻近痘印的暗色，
@@ -336,8 +362,13 @@ fn repair_pass(
         let local_thresh = active_threshold * luma_scale;
         let local_dark_cut = dark_cut * (local_base / 0.55).clamp(0.45, 1.25);
         let residual = luma_plane[index] - local_base;
+        let red_excess = redness_plane[index] - base_redness[index];
         let pass_dark_cut = !targets.is_empty() || residual > local_dark_cut;
-        if residual < -local_thresh && pass_dark_cut && luma_plane[index] > 0.04 {
+        // 亮度暗斑 OR 明显泛红痘印（且不过暗，保留黑痣）
+        let is_dark_blemish = residual < -local_thresh && pass_dark_cut;
+        let is_red_blemish =
+            red_excess > (local_thresh * 0.90).max(0.018) && residual < 0.025 && pass_dark_cut;
+        if (is_dark_blemish || is_red_blemish) && luma_plane[index] > 0.04 {
             candidate[index] = true;
             candidate_count += 1;
         }
@@ -386,7 +417,7 @@ fn repair_pass(
         queue.push_back(start);
         visited[start] = true;
         let mut pixels: Vec<u32> = Vec::new();
-        let mut residual_sum = 0f32;
+        let mut contrast_sum = 0f32;
         let mut x0 = i32::MAX;
         let mut y0 = i32::MAX;
         let mut x1 = i32::MIN;
@@ -396,7 +427,9 @@ fn repair_pass(
             let y = (index as i32) / w;
             if candidate[index] {
                 pixels.push(index as u32);
-                residual_sum += luma_plane[index] - base_large[index];
+                let dark_drop = base_large[index] - luma_plane[index];
+                let red_drop = (redness_plane[index] - base_redness[index]) * 1.1;
+                contrast_sum += dark_drop.max(red_drop);
                 x0 = x0.min(x);
                 y0 = y0.min(y);
                 x1 = x1.max(x);
@@ -459,11 +492,12 @@ fn repair_pass(
             stats.dropped_too_large += 1;
             continue;
         }
-        let mean_residual = residual_sum / area as f32;
-        if mean_residual > -active_threshold * 0.70 {
+        let mean_contrast = contrast_sum / area as f32;
+        if mean_contrast < active_threshold * 0.65 {
             stats.dropped_contrast += 1;
             continue;
         }
+        let mean_residual = -mean_contrast;
         if !targets.is_empty() {
             let center_x = mask.x0 as f32 + (x0 + x1) as f32 * 0.5;
             let center_y = mask.y0 as f32 + (y0 + y1) as f32 * 0.5;
@@ -577,6 +611,18 @@ fn repair_pass(
             }
         }
 
+        let comp_w = (component.x1 - component.x0 + 1).max(1);
+        let comp_h = (component.y1 - component.y0 + 1).max(1);
+        let donor_offset = pick_donor_offset(
+            &component.pixels,
+            w,
+            h,
+            comp_w,
+            comp_h,
+            &member,
+            &skin_confidence,
+        );
+
         for y in by0..=by1 {
             for x in bx0..=bx1 {
                 let index = (y * w + x) as usize;
@@ -602,7 +648,24 @@ fn repair_pass(
                 {
                     continue;
                 }
-                let target = base_rgb[index];
+                let base = base_rgb[index];
+                let tex = if let Some((ox, oy)) = donor_offset {
+                    let sx = (x + ox).clamp(0, w - 1) as usize;
+                    let sy = (y + oy).clamp(0, h - 1) as usize;
+                    let si = sy * w as usize + sx;
+                    if !member[si] && skin_confidence[si] > 0.55 {
+                        hf_layer[si]
+                    } else {
+                        [0.0; 3]
+                    }
+                } else {
+                    [0.0; 3]
+                };
+                let target = [
+                    (base[0] + tex[0] * 0.90).clamp(0.0, 1.0),
+                    (base[1] + tex[1] * 0.90).clamp(0.0, 1.0),
+                    (base[2] + tex[2] * 0.90).clamp(0.0, 1.0),
+                ];
                 let pixel = image.get_pixel_mut(image_x as u32, image_y as u32);
                 for channel in 0..3 {
                     let source = pixel.0[channel] as f32 / CHANNEL_MAX;
@@ -638,6 +701,60 @@ fn median_in_place(values: &mut [f32]) -> f32 {
         a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
     });
     *median
+}
+
+fn extract_high_frequency_layer(
+    roi_rgb: &[[f32; 3]],
+    width: u32,
+    height: u32,
+    radius: u32,
+) -> Vec<[f32; 3]> {
+    let r_ch: Vec<f32> = roi_rgb.iter().map(|c| c[0]).collect();
+    let g_ch: Vec<f32> = roi_rgb.iter().map(|c| c[1]).collect();
+    let b_ch: Vec<f32> = roi_rgb.iter().map(|c| c[2]).collect();
+    let lr = box_mean(&r_ch, width, height, radius);
+    let lg = box_mean(&g_ch, width, height, radius);
+    let lb = box_mean(&b_ch, width, height, radius);
+    roi_rgb
+        .iter()
+        .enumerate()
+        .map(|(i, c)| [c[0] - lr[i], c[1] - lg[i], c[2] - lb[i]])
+        .collect()
+}
+
+fn pick_donor_offset(
+    pixels: &[u32],
+    w: i32,
+    h: i32,
+    comp_w: i32,
+    comp_h: i32,
+    member: &[bool],
+    skin_confidence: &[f32],
+) -> Option<(i32, i32)> {
+    let cands = [
+        (comp_w + 3, 0),
+        (-(comp_w + 3), 0),
+        (0, comp_h + 3),
+        (0, -(comp_h + 3)),
+    ];
+    let mut best: Option<((i32, i32), usize)> = None;
+    for &(ox, oy) in &cands {
+        let mut valid = 0usize;
+        for &p in pixels {
+            let x = (p as i32) % w + ox;
+            let y = (p as i32) / w + oy;
+            if x >= 0 && y >= 0 && x < w && y < h {
+                let idx = (y * w + x) as usize;
+                if !member[idx] && skin_confidence[idx] > 0.55 {
+                    valid += 1;
+                }
+            }
+        }
+        if valid > 0 && best.map(|(_, b)| valid > b).unwrap_or(true) {
+            best = Some(((ox, oy), valid));
+        }
+    }
+    best.map(|(off, _)| off)
 }
 
 /// 皮肤加权的大尺度 RGB 基底（ROI 尺寸，归一化 0..1）。

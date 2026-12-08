@@ -13,6 +13,7 @@ use super::ops::{identity_lut, RgbaF32Image};
 const EXPOSURE_WGSL: &str = include_str!("shaders/exposure.wgsl");
 const CURVE_WGSL: &str = include_str!("shaders/curve.wgsl");
 const GRADE_WGSL: &str = include_str!("shaders/grade.wgsl");
+const DETAIL_WGSL: &str = include_str!("shaders/detail.wgsl");
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +33,7 @@ pub struct GpuEngine {
     exposure: wgpu::ComputePipeline,
     curve: wgpu::ComputePipeline,
     grade: wgpu::ComputePipeline,
+    detail: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     capabilities: GpuCapabilities,
 }
@@ -81,6 +83,7 @@ impl GpuEngine {
         let exposure = create_pipeline(&device, &pipeline_layout, EXPOSURE_WGSL, "exposure")?;
         let curve = create_pipeline(&device, &pipeline_layout, CURVE_WGSL, "curve")?;
         let grade = create_pipeline(&device, &pipeline_layout, GRADE_WGSL, "grade")?;
+        let detail = create_pipeline(&device, &pipeline_layout, DETAIL_WGSL, "detail")?;
 
         let capabilities = GpuCapabilities {
             device_name: info.name.clone(),
@@ -97,6 +100,7 @@ impl GpuEngine {
             exposure,
             curve,
             grade,
+            detail,
             layout,
             capabilities,
         })
@@ -150,6 +154,166 @@ impl GpuEngine {
         params: &[f32],
     ) -> Result<RgbaF32Image, String> {
         self.dispatch(&self.grade, image, params)
+    }
+
+    /// GPU 细节与氛围（皮肤保护清晰度/锐化/颗粒/暗角）。
+    pub fn apply_detail(
+        &self,
+        image: &RgbaF32Image,
+        params: &[f32],
+    ) -> Result<RgbaF32Image, String> {
+        self.dispatch(&self.detail, image, params)
+    }
+
+    /// GPU 串联调色 + 细节（单次上传、单次读回，零中间 CPU 往返）。
+    pub fn apply_grade_and_detail(
+        &self,
+        image: &RgbaF32Image,
+        grade_params: &[f32],
+        detail_params: &[f32],
+    ) -> Result<RgbaF32Image, String> {
+        if image.width == 0 || image.height == 0 {
+            return Ok(image.clone());
+        }
+        let pixel_bytes = std::mem::size_of_val(&image.data[0]) as u64;
+        let data_size = image.data.len() as u64 * pixel_bytes;
+        let max_binding = self.capabilities.max_storage_buffer_binding_size;
+        if data_size > max_binding {
+            return Err(format!(
+                "图像数据 {data_size} 字节超过 GPU 单次绑定上限 {max_binding}"
+            ));
+        }
+
+        let input_buf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("lumi-chain-in"),
+                contents: bytemuck::cast_slice(&image.data),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let mid_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("lumi-chain-mid"),
+            size: data_size,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let output_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("lumi-chain-out"),
+            size: data_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("lumi-chain-staging"),
+            size: data_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let grade_pbuf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("lumi-chain-grade-params"),
+                contents: bytemuck::cast_slice(grade_params),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let detail_pbuf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("lumi-chain-detail-params"),
+                contents: bytemuck::cast_slice(detail_params),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+
+        let bg_grade = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lumi-bg-grade"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: input_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: mid_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: grade_pbuf.as_entire_binding(),
+                },
+            ],
+        });
+        let bg_detail = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lumi-bg-detail"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: mid_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: output_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: detail_pbuf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lumi-chain-encoder"),
+            });
+        let wx = image.width.div_ceil(16);
+        let wy = image.height.div_ceil(16);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("lumi-chain-grade-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.grade);
+            pass.set_bind_group(0, &bg_grade, &[]);
+            pass.dispatch_workgroups(wx, wy, 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("lumi-chain-detail-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.detail);
+            pass.set_bind_group(0, &bg_detail, &[]);
+            pass.dispatch_workgroups(wx, wy, 1);
+        }
+        encoder.copy_buffer_to_buffer(&output_buf, 0, &staging, 0, data_size);
+        self.queue.submit(Some(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("等待 GPU 失败：{error}"))?;
+        match receiver.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(format!("读回 GPU 数据失败：{error}")),
+            Err(error) => return Err(format!("GPU 回调丢失：{error}")),
+        }
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|error| format!("映射 GPU 数据失败：{error}"))?;
+        let data: Vec<[f32; 4]> = bytemuck::cast_slice(&mapped).to_vec();
+        drop(mapped);
+        staging.unmap();
+
+        Ok(RgbaF32Image {
+            width: image.width,
+            height: image.height,
+            data,
+        })
     }
 
     fn dispatch(
