@@ -80,72 +80,31 @@ pub(crate) fn detect_with_intelligence(
     width: u32,
     height: u32,
 ) -> AppResult<FaceDetectionResult> {
-    let mut frames = Vec::new();
-    let mut elapsed_ms = 0u64;
-    let mut model_label = "YuNet ONNX (Multi-Scale)".to_string();
+    let (analysis, record) = fi
+        .analyze(path, preview, &CancelToken::default())
+        .map_err(|error| AppError::Unsupported(error.to_string()))?;
 
-    if let Ok((analysis, record)) = fi.analyze(path, preview, &CancelToken::default()) {
-        elapsed_ms = analysis.processing_time_ms;
-        model_label = format!("{} ({})", record.provider_name, record.topology_id);
-        for (face, analyzed) in analysis.faces.iter().zip(record.faces.iter()) {
-            let dense_face = dense::assemble_dense(face, &analysis);
-            let frame = FaceFrame {
-                id: 0,
-                uuid: String::new(),
-                score: face.confidence,
-                x: face.bounding_box.x,
-                y: face.bounding_box.y,
-                width: face.bounding_box.width,
-                height: face.bounding_box.height,
-                landmarks: extract_five_anchors(face),
-                dense: if dense_face.regions.is_empty() {
-                    None
-                } else {
-                    Some(dense_face)
-                },
-                level3: Some(analyzed.gate.clone()),
-            };
-            if is_trustworthy_detection(&frame) {
-                frames.push(frame);
-            }
-        }
-    }
-
-    // 纯 Rust ONNX 多尺度兜底：当 Python perception_worker 不可用或未检出远景小脸时，
-    // 直接用原生 ort YuNet 多尺度分块检测，不依赖 Python 环境。
-    if frames.is_empty() {
-        let mut dirs = crate::ai_engine::model_registry::locate::dev_base_dirs();
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(parent) = exe.parent() {
-                dirs.push(parent.to_path_buf());
-                dirs.push(parent.join("resources"));
-                if let Some(res) = parent.parent().map(|p| p.join("Resources")) {
-                    dirs.push(res.clone());
-                    dirs.push(res.join("resources"));
-                }
-            }
-        }
-        if let Some(yunet_path) = crate::ai_engine::model_registry::locate::locate(
-            &dirs,
-            "models/yunet",
-            crate::ai::model::MODEL_FILE,
-        ) {
-            if let Ok(res) = crate::ai::FaceEngine::default().detect(
-                &yunet_path,
-                preview,
-                width,
-                height,
-                &mut |_, _| {},
-            ) {
-                elapsed_ms = res.elapsed_ms;
-                model_label = res.model;
-                for face in res.faces {
-                    let frame = FaceFrame::from_detected(&face, width, height);
-                    if is_trustworthy_detection(&frame) {
-                        frames.push(frame);
-                    }
-                }
-            }
+    let mut frames = Vec::with_capacity(analysis.faces.len());
+    for (face, analyzed) in analysis.faces.iter().zip(record.faces.iter()) {
+        let dense_face = dense::assemble_dense(face, &analysis);
+        let frame = FaceFrame {
+            id: 0,
+            uuid: String::new(),
+            score: face.confidence,
+            x: face.bounding_box.x,
+            y: face.bounding_box.y,
+            width: face.bounding_box.width,
+            height: face.bounding_box.height,
+            landmarks: extract_five_anchors(face),
+            dense: if dense_face.regions.is_empty() {
+                None
+            } else {
+                Some(dense_face)
+            },
+            level3: Some(analyzed.gate.clone()),
+        };
+        if is_trustworthy_detection(&frame) {
+            frames.push(frame);
         }
     }
 
@@ -179,9 +138,9 @@ pub(crate) fn detect_with_intelligence(
         faces,
         image_width: width,
         image_height: height,
-        elapsed_ms,
-        inference_ms: elapsed_ms,
-        model: model_label,
+        elapsed_ms: analysis.processing_time_ms,
+        inference_ms: analysis.processing_time_ms,
+        model: format!("{} ({})", record.provider_name, record.topology_id),
     })
 }
 

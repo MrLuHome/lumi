@@ -47,8 +47,6 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "resources/models/yunet/face_detection_yunet_2023mar.onnx",
-      "resources/models/yunet/LICENSE",
       "resources/models/skin/selfie_multiclass_256x256.onnx",
       "resources/models/skin/LICENSE",
       "resources/models/skin/CONVERSION.md",

@@ -13,8 +13,9 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "app:dev": "tauri dev",
-    "app:build": "tauri build",
-    "app:build:beta": "tauri build -c src-tauri/tauri.beta.conf.json -- --no-default-features",
+    "build:worker": "bash scripts/build_perception_worker.sh --verify",
+    "app:build": "bash scripts/build_perception_worker.sh && tauri build",
+    "app:build:beta": "bash scripts/build_perception_worker.sh && tauri build -c src-tauri/tauri.beta.conf.json -- --no-default-features",
     "icons": "tauri icon src-tauri/icons/source.png"
   },
   "dependencies": {

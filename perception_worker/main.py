@@ -60,22 +60,32 @@ _NETWORK_AUDIT_EVENTS = (
 
 
 def _install_network_audit() -> None:
-    """Opt-in audit hook used as offline evidence (``LUMI_WORKER_NETWORK_AUDIT=1``).
+    """Enforce strict offline isolation and optional audit logging.
 
-    The worker never opens a socket; when the environment variable is set this
-    hook writes any attempted network operation to stderr so the self-test can
-    assert the run stayed offline.
+    By default, any outbound socket/HTTP/DNS attempt inside the worker process
+    is blocked with PermissionError so third-party libraries (including MediaPipe)
+    cannot phone home. When ``LUMI_WORKER_NETWORK_AUDIT=1`` is set, every
+    attempted event is also logged to stderr as ``[net-audit]``.
     """
 
-    if os.environ.get("LUMI_WORKER_NETWORK_AUDIT") != "1":
-        return
+    audit_log = os.environ.get("LUMI_WORKER_NETWORK_AUDIT") == "1"
+    allow_net = os.environ.get("LUMI_WORKER_ALLOW_NET") == "1"
 
     def _hook(event: str, args: tuple) -> None:  # pragma: no cover - evidence path
         if event in _NETWORK_AUDIT_EVENTS:
-            sys.stderr.write(f"[net-audit] {event} {args!r}\n")
-            sys.stderr.flush()
+            if audit_log:
+                sys.stderr.write(f"[net-audit] {event} {args!r}\n")
+                sys.stderr.flush()
+            if not allow_net:
+                raise PermissionError(f"LUMI offline guard blocked {event}")
 
     sys.addaudithook(_hook)
+
+
+# Suppress MediaPipe/TFLite C++ verbose logs and ensure offline/CPU deterministic mode.
+os.environ.setdefault("GLOG_minloglevel", "2")
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+os.environ.setdefault("MEDIAPIPE_DISABLE_GPU", "1")
 
 
 def _build_info() -> dict:
