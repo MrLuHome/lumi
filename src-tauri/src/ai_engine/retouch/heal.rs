@@ -369,6 +369,7 @@ fn heal_one(
         comp_l[win.idx(x, y)] = true;
     }
     let mm_l = dilate(&comp_l, ww, wh, sc(1.0, k));
+    let inpaint_hole = dilate(&comp_l, ww, wh, sc(3.5, k));
     let mm_px: Vec<usize> = (0..n).filter(|&i| mm_l[i]).collect();
     let to_g = |li: usize| -> usize { (win.y0 + li / ww) * w + win.x0 + li % ww };
 
@@ -415,7 +416,7 @@ fn heal_one(
                 && gy >= win.y0 as isize
                 && (gx as usize) < win.x0 + ww
                 && (gy as usize) < win.y0 + wh
-                && mm_l[win.idx(gx as usize, gy as usize)]
+                && inpaint_hole[win.idx(gx as usize, gy as usize)]
             {
                 keep[yy * INPAINT_SIDE + xx] = 0.0;
             }

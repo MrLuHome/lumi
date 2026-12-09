@@ -6,11 +6,13 @@
 //! - 低置信度、核心躯干遮挡或未检出时显式标记不可用于瘦身，绝不伪造点位。
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::ai_engine::cache::BudgetCache;
 
 use crate::ai_engine::perception_worker::{
     PerceptionRuntime, PoseLandmarkResult, PoseOptions, PosePoint, PreparedImage,
@@ -22,6 +24,54 @@ pub const PROVIDER_ID: &str = "mediapipe-pose";
 pub const POSE_LANDMARK_COUNT: usize = 33;
 /// 低于该综合可见度/置信度门限时，禁止把姿态点交给瘦身变形算法。
 pub const MIN_USABLE_POSE_CONFIDENCE: f32 = 0.50;
+
+static POSE_CACHE: OnceLock<Mutex<BudgetCache<u64, PoseBodyAnalysis>>> = OnceLock::new();
+
+fn pose_cache() -> &'static Mutex<BudgetCache<u64, PoseBodyAnalysis>> {
+    POSE_CACHE.get_or_init(|| Mutex::new(BudgetCache::new(16 * 1024 * 1024)))
+}
+
+/// 分辨率无关的 16×16 图像内容指纹（预览与原图导出共享同一份归一化 Pose 结果）。
+pub fn image_pose_fingerprint(image: &Image16) -> u64 {
+    let (w, h) = image.dimensions();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |b: u8| {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    if w == 0 || h == 0 {
+        return hash;
+    }
+    let aspect = ((w as f32 / h as f32) * 100.0).round() as u32;
+    for byte in aspect.to_le_bytes() {
+        mix(byte);
+    }
+    for gy in 0..16u32 {
+        let y = (gy * h / 16).min(h - 1);
+        for gx in 0..16u32 {
+            let x = (gx * w / 16).min(w - 1);
+            let p = image.get_pixel(x, y).0;
+            mix((p[0] >> 8) as u8);
+            mix((p[1] >> 8) as u8);
+            mix((p[2] >> 8) as u8);
+        }
+    }
+    hash
+}
+
+pub fn cached_pose_for_image(image: &Image16) -> Option<PoseBodyAnalysis> {
+    let key = image_pose_fingerprint(image);
+    pose_cache().lock().ok()?.get(&key).cloned()
+}
+
+pub fn store_pose_for_image(image: &Image16, analysis: PoseBodyAnalysis) {
+    let key = image_pose_fingerprint(image);
+    let mut stripped = analysis;
+    stripped.mask = None; // 仅缓存轻量 33 点关键点与门控，避免大掩膜占预算
+    if let Ok(mut c) = pose_cache().lock() {
+        c.insert(key, stripped, 4096);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -183,6 +233,9 @@ impl PoseProvider for MediaPipePoseProvider {
             poses.push(map_pose_result(raw)?);
         }
         let any_usable = poses.iter().any(|p| p.usable_for_reshape);
+        if let Some(primary) = poses.first().filter(|p| p.usable_for_reshape) {
+            store_pose_for_image(image, primary.clone());
+        }
         let status = if any_usable {
             PoseDetectionStatus::Detected
         } else {

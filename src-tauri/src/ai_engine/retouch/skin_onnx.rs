@@ -7,12 +7,13 @@
 //! 若模型缺失则返回 `Ok(None)`，由调用方无缝回退到传统路径。
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::ai_engine::cache::BudgetCache;
 use crate::ai_engine::execution::{AiExecutionReport, AiExecutionStatus};
 use crate::ai_engine::inference::ort_backend::OrtBackend;
 use crate::ai_engine::model_registry::{locate, manager};
@@ -29,6 +30,30 @@ const GEN_FILE: &str = "retouch_generator.onnx";
 
 type SessionInitResult = Result<Mutex<Session>, (AiExecutionStatus, String)>;
 static GEN_SESSION: OnceLock<SessionInitResult> = OnceLock::new();
+static MG_CACHE: OnceLock<Mutex<BudgetCache<u64, Arc<Vec<f32>>>>> = OnceLock::new();
+
+fn mg_cache() -> &'static Mutex<BudgetCache<u64, Arc<Vec<f32>>>> {
+    MG_CACHE.get_or_init(|| Mutex::new(BudgetCache::new(32 * 1024 * 1024)))
+}
+
+fn roi_fingerprint(roi_01: &[f32], mw: usize, mh: usize) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |b: u8| {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for byte in (mw as u32).to_le_bytes() {
+        mix(byte);
+    }
+    for byte in (mh as u32).to_le_bytes() {
+        mix(byte);
+    }
+    let step = (roi_01.len() / 512).max(1);
+    for &v in roi_01.iter().step_by(step) {
+        mix((v.clamp(0.0, 1.0) * 255.0) as u8);
+    }
+    hash
+}
 
 fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = locate::dev_base_dirs();
@@ -197,21 +222,32 @@ pub fn execute_ai_skin_retouch(
         }
     }
 
-    let gen_input = resize_chw_bilinear(&roi_norm, mw, mh, 3, GEN_SIDE, GEN_SIDE);
-    let tensor = Tensor::from_array(([1usize, 3, GEN_SIDE, GEN_SIDE], gen_input))
-        .map_err(|e| AppError::Task(format!("构建 AI 磨皮张量失败：{e}")))?;
+    let cache_key = roi_fingerprint(&roi_01, mw, mh);
+    let mg_512: Arc<Vec<f32>> = if let Some(hit) = mg_cache().lock().ok().and_then(|mut c| c.get(&cache_key).cloned()) {
+        hit
+    } else {
+        let gen_input = resize_chw_bilinear(&roi_norm, mw, mh, 3, GEN_SIDE, GEN_SIDE);
+        let tensor = Tensor::from_array(([1usize, 3, GEN_SIDE, GEN_SIDE], gen_input))
+            .map_err(|e| AppError::Task(format!("构建 AI 磨皮张量失败：{e}")))?;
 
-    let mg_512: Vec<f32> = {
-        let mut guard = sess
-            .lock()
-            .map_err(|_| AppError::Task("AI 磨皮会话锁中毒".into()))?;
-        let outputs = guard
-            .run(ort::inputs![tensor])
-            .map_err(|e| AppError::Task(format!("AI 磨皮推理失败：{e}")))?;
-        let (_shape, data) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| AppError::Task(format!("读取 AI 磨皮输出失败：{e}")))?;
-        data.to_vec()
+        let vec_out: Vec<f32> = {
+            let mut guard = sess
+                .lock()
+                .map_err(|_| AppError::Task("AI 磨皮会话锁中毒".into()))?;
+            let outputs = guard
+                .run(ort::inputs![tensor])
+                .map_err(|e| AppError::Task(format!("AI 磨皮推理失败：{e}")))?;
+            let (_shape, data) = outputs[0]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| AppError::Task(format!("读取 AI 磨皮输出失败：{e}")))?;
+            data.to_vec()
+        };
+        let arc = Arc::new(vec_out);
+        let bytes = arc.len() * std::mem::size_of::<f32>();
+        if let Ok(mut c) = mg_cache().lock() {
+            c.insert(cache_key, Arc::clone(&arc), bytes);
+        }
+        arc
     };
     cancel.check()?;
 

@@ -8,12 +8,13 @@
 //! 缺失模型文件时返回 `Ok(None)`，由调用方自动回退到传统算法路径。
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::ai_engine::cache::BudgetCache;
 use crate::ai_engine::execution::{AiExecutionReport, AiExecutionStatus};
 use crate::ai_engine::inference::ort_backend::OrtBackend;
 use crate::ai_engine::model_registry::{locate, manager};
@@ -38,6 +39,39 @@ struct BlemishSessions {
 
 type BlemishInitResult = Result<BlemishSessions, (AiExecutionStatus, String)>;
 static SESSIONS: OnceLock<BlemishInitResult> = OnceLock::new();
+
+struct HealCacheEntry {
+    rgb: Vec<f32>,
+    touched: Vec<bool>,
+    components: usize,
+    detected_pixels: usize,
+    touched_px: usize,
+}
+
+static HEAL_CACHE: OnceLock<Mutex<BudgetCache<u64, Arc<HealCacheEntry>>>> = OnceLock::new();
+
+fn heal_cache() -> &'static Mutex<BudgetCache<u64, Arc<HealCacheEntry>>> {
+    HEAL_CACHE.get_or_init(|| Mutex::new(BudgetCache::new(64 * 1024 * 1024)))
+}
+
+fn blemish_roi_fingerprint(roi_hwc: &[f32], mw: usize, mh: usize) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |b: u8| {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for byte in (mw as u32).to_le_bytes() {
+        mix(byte);
+    }
+    for byte in (mh as u32).to_le_bytes() {
+        mix(byte);
+    }
+    let step = (roi_hwc.len() / 512).max(1);
+    for &v in roi_hwc.iter().step_by(step) {
+        mix((v.clamp(0.0, 1.0) * 255.0) as u8);
+    }
+    hash
+}
 
 fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = locate::dev_base_dirs();
@@ -259,55 +293,138 @@ pub fn execute_blemishes_onnx(
         }
     }
 
-    // 2) 运行 local_detection.onnx (1x3x768x768 [-1,1] -> 1x1x768x768 logits)
-    let det_input = resize_chw_bilinear(&roi_chw_norm, mw, mh, 3, DETECT_SIZE, DETECT_SIZE);
-    let det_tensor = Tensor::from_array(([1usize, 3, DETECT_SIZE, DETECT_SIZE], det_input))
-        .map_err(|e| AppError::Task(format!("构建祛痘检测张量失败：{e}")))?;
-
-    let logits_768: Vec<f32> = {
-        let mut guard = sess
-            .detect
-            .lock()
-            .map_err(|_| AppError::Task("祛痘检测会话锁中毒".into()))?;
-        let outputs = guard
-            .run(ort::inputs![det_tensor])
-            .map_err(|e| AppError::Task(format!("祛痘检测模型推理失败：{e}")))?;
-        let (_shape, data) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| AppError::Task(format!("读取祛痘检测输出失败：{e}")))?;
-        data.to_vec()
-    };
-    cancel.check()?;
-
-    let mut prob_768 = vec![0.0f32; DETECT_SIZE * DETECT_SIZE];
-    for (dst, &logit) in prob_768.iter_mut().zip(logits_768.iter()) {
-        *dst = sigmoid(logit);
-    }
-
-    // 映射回 ROI 尺寸并叠加皮肤蒙版保护（眼/眉/唇/发丝绝不进入修复）
-    let prob_roi = resize_chw_bilinear(&prob_768, DETECT_SIZE, DETECT_SIZE, 1, mw, mh);
-    let mut blemish_alpha = vec![0.0f32; plane];
-    let mut detected_pixels = 0usize;
-    for i in 0..plane {
-        if mask.alpha[i] <= 0.35 {
-            continue;
-        }
-        let p = prob_roi[i];
-        let soft = if p < 0.35 {
-            0.0
-        } else if p >= 0.50 {
-            1.0
+    let strength = (amount / 100.0).clamp(0.0, 1.0);
+    let cache_key = blemish_roi_fingerprint(&roi_hwc, mw, mh);
+    let cached_entry: Arc<HealCacheEntry> =
+        if let Some(hit) = heal_cache().lock().ok().and_then(|mut c| c.get(&cache_key).cloned()) {
+            hit
         } else {
-            p
-        };
-        let w = soft * mask.alpha[i];
-        if w > 0.05 {
-            blemish_alpha[i] = w;
-            detected_pixels += 1;
-        }
-    }
+            // 2) 运行 local_detection.onnx (1x3x768x768 [-1,1] -> 1x1x768x768 logits)
+            let det_input = resize_chw_bilinear(&roi_chw_norm, mw, mh, 3, DETECT_SIZE, DETECT_SIZE);
+            let det_tensor = Tensor::from_array(([1usize, 3, DETECT_SIZE, DETECT_SIZE], det_input))
+                .map_err(|e| AppError::Task(format!("构建祛痘检测张量失败：{e}")))?;
 
-    if detected_pixels < 4 {
+            let logits_768: Vec<f32> = {
+                let mut guard = sess
+                    .detect
+                    .lock()
+                    .map_err(|_| AppError::Task("祛痘检测会话锁中毒".into()))?;
+                let outputs = guard
+                    .run(ort::inputs![det_tensor])
+                    .map_err(|e| AppError::Task(format!("祛痘检测模型推理失败：{e}")))?;
+                let (_shape, data) = outputs[0]
+                    .try_extract_tensor::<f32>()
+                    .map_err(|e| AppError::Task(format!("读取祛痘检测输出失败：{e}")))?;
+                data.to_vec()
+            };
+            cancel.check()?;
+
+            let mut prob_768 = vec![0.0f32; DETECT_SIZE * DETECT_SIZE];
+            for (dst, &logit) in prob_768.iter_mut().zip(logits_768.iter()) {
+                *dst = sigmoid(logit);
+            }
+
+            let prob_roi = resize_chw_bilinear(&prob_768, DETECT_SIZE, DETECT_SIZE, 1, mw, mh);
+            let mut blemish_alpha = vec![0.0f32; plane];
+            let mut detected_pixels = 0usize;
+            for i in 0..plane {
+                if mask.alpha[i] <= 0.25 {
+                    continue;
+                }
+                let p = prob_roi[i];
+                let soft = if p < 0.25 {
+                    0.0
+                } else if p >= 0.40 {
+                    1.0
+                } else {
+                    p
+                };
+                let w = soft * mask.alpha[i];
+                if w > 0.05 {
+                    blemish_alpha[i] = w;
+                    detected_pixels += 1;
+                }
+            }
+
+            let entry = if detected_pixels < 4 {
+                HealCacheEntry {
+                    rgb: Vec::new(),
+                    touched: Vec::new(),
+                    components: 0,
+                    detected_pixels: 0,
+                    touched_px: 0,
+                }
+            } else {
+                // 3) Heal v4：满强度 1.0 计算并缓存，后续滑块调整只做线性混合
+                let p576 = INPAINT_SIZE * INPAINT_SIZE;
+                let mut inpaint_fn = |crop_hwc: &[f32], keep: &[f32]| -> AppResult<Vec<f32>> {
+                    let mut masked_img_576 = vec![0.0f32; 3 * p576];
+                    for i in 0..p576 {
+                        let k = keep[i];
+                        masked_img_576[i] = (crop_hwc[i * 3] * 2.0 - 1.0) * k;
+                        masked_img_576[p576 + i] = (crop_hwc[i * 3 + 1] * 2.0 - 1.0) * k;
+                        masked_img_576[2 * p576 + i] = (crop_hwc[i * 3 + 2] * 2.0 - 1.0) * k;
+                    }
+                    let img_tensor =
+                        Tensor::from_array(([1usize, 3, INPAINT_SIZE, INPAINT_SIZE], masked_img_576))
+                            .map_err(|e| AppError::Task(format!("构建祛痘修复图像张量失败：{e}")))?;
+                    let mask_tensor =
+                        Tensor::from_array(([1usize, 1, INPAINT_SIZE, INPAINT_SIZE], keep.to_vec()))
+                            .map_err(|e| AppError::Task(format!("构建祛痘修复蒙版张量失败：{e}")))?;
+
+                    let inpainted_576: Vec<f32> = {
+                        let mut guard = sess
+                            .inpaint
+                            .lock()
+                            .map_err(|_| AppError::Task("祛痘修复会话锁中毒".into()))?;
+                        let outputs = guard
+                            .run(ort::inputs![
+                                "image" => img_tensor,
+                                "mask" => mask_tensor,
+                            ])
+                            .map_err(|e| AppError::Task(format!("祛痘修复模型推理失败：{e}")))?;
+                        let (_shape, data) = outputs[0]
+                            .try_extract_tensor::<f32>()
+                            .map_err(|e| AppError::Task(format!("读取祛痘修复输出失败：{e}")))?;
+                        data.to_vec()
+                    };
+
+                    let mut out_hwc = vec![0.0f32; 3 * p576];
+                    for i in 0..p576 {
+                        out_hwc[i * 3] = ((inpainted_576[i] + 1.0) * 0.5).clamp(0.0, 1.0);
+                        out_hwc[i * 3 + 1] = ((inpainted_576[p576 + i] + 1.0) * 0.5).clamp(0.0, 1.0);
+                        out_hwc[i * 3 + 2] = ((inpainted_576[2 * p576 + i] + 1.0) * 0.5).clamp(0.0, 1.0);
+                    }
+                    Ok(out_hwc)
+                };
+
+                let heal_out = heal::heal_roi(
+                    &roi_hwc,
+                    mw,
+                    mh,
+                    &mask.alpha,
+                    &blemish_alpha,
+                    1.0,
+                    &mut inpaint_fn,
+                    cancel,
+                )?;
+                HealCacheEntry {
+                    rgb: heal_out.rgb,
+                    touched: heal_out.touched,
+                    components: heal_out.stats.components,
+                    detected_pixels,
+                    touched_px: heal_out.stats.touched_px,
+                }
+            };
+            let arc = Arc::new(entry);
+            let bytes = arc.rgb.len() * std::mem::size_of::<f32>() + arc.touched.len();
+            if let Ok(mut c) = heal_cache().lock() {
+                c.insert(cache_key, Arc::clone(&arc), bytes);
+            }
+            arc
+        };
+
+    if cached_entry.detected_pixels < 4 || cached_entry.touched.is_empty() {
         let elapsed_ms = started.elapsed().as_millis() as u64;
         let exec = AiExecutionReport::applied(
             "blemishRepair",
@@ -329,65 +446,12 @@ pub fn execute_blemishes_onnx(
         ));
     }
 
-    // 3) Heal v4：原分辨率 576 窗口修补 + 分块纹理搬运 + 自测高频能量闭环
-    let strength = (amount / 100.0).clamp(0.0, 1.0);
-    let p576 = INPAINT_SIZE * INPAINT_SIZE;
-    let mut inpaint_fn = |crop_hwc: &[f32], keep: &[f32]| -> AppResult<Vec<f32>> {
-        let mut masked_img_576 = vec![0.0f32; 3 * p576];
-        for i in 0..p576 {
-            let k = keep[i];
-            masked_img_576[i] = (crop_hwc[i * 3] * 2.0 - 1.0) * k;
-            masked_img_576[p576 + i] = (crop_hwc[i * 3 + 1] * 2.0 - 1.0) * k;
-            masked_img_576[2 * p576 + i] = (crop_hwc[i * 3 + 2] * 2.0 - 1.0) * k;
-        }
-        let img_tensor = Tensor::from_array(([1usize, 3, INPAINT_SIZE, INPAINT_SIZE], masked_img_576))
-            .map_err(|e| AppError::Task(format!("构建祛痘修复图像张量失败：{e}")))?;
-        let mask_tensor = Tensor::from_array(([1usize, 1, INPAINT_SIZE, INPAINT_SIZE], keep.to_vec()))
-            .map_err(|e| AppError::Task(format!("构建祛痘修复蒙版张量失败：{e}")))?;
-
-        let inpainted_576: Vec<f32> = {
-            let mut guard = sess
-                .inpaint
-                .lock()
-                .map_err(|_| AppError::Task("祛痘修复会话锁中毒".into()))?;
-            let outputs = guard
-                .run(ort::inputs![
-                    "image" => img_tensor,
-                    "mask" => mask_tensor,
-                ])
-                .map_err(|e| AppError::Task(format!("祛痘修复模型推理失败：{e}")))?;
-            let (_shape, data) = outputs[0]
-                .try_extract_tensor::<f32>()
-                .map_err(|e| AppError::Task(format!("读取祛痘修复输出失败：{e}")))?;
-            data.to_vec()
-        };
-
-        let mut out_hwc = vec![0.0f32; 3 * p576];
-        for i in 0..p576 {
-            out_hwc[i * 3] = ((inpainted_576[i] + 1.0) * 0.5).clamp(0.0, 1.0);
-            out_hwc[i * 3 + 1] = ((inpainted_576[p576 + i] + 1.0) * 0.5).clamp(0.0, 1.0);
-            out_hwc[i * 3 + 2] = ((inpainted_576[2 * p576 + i] + 1.0) * 0.5).clamp(0.0, 1.0);
-        }
-        Ok(out_hwc)
-    };
-
-    let heal_out = heal::heal_roi(
-        &roi_hwc,
-        mw,
-        mh,
-        &mask.alpha,
-        &blemish_alpha,
-        strength,
-        &mut inpaint_fn,
-        cancel,
-    )?;
-
-    // 4) 仅写回 touched 像素，其余像素逐位保留原值
+    // 4) 按当前强度线性混合缓存的满强度修复结果，未触及像素逐位保留原值
     for y in 0..mh {
         let gy = mask.y0 + y as i32;
         for x in 0..mw {
             let idx = y * mw + x;
-            if !heal_out.touched[idx] {
+            if !cached_entry.touched[idx] {
                 continue;
             }
             let gx = mask.x0 + x as i32;
@@ -395,18 +459,23 @@ pub fn execute_blemishes_onnx(
                 continue;
             }
             let px = image.get_pixel_mut(gx as u32, gy as u32);
-            px.0[0] = (heal_out.rgb[idx * 3] * CHANNEL_MAX).round() as u16;
-            px.0[1] = (heal_out.rgb[idx * 3 + 1] * CHANNEL_MAX).round() as u16;
-            px.0[2] = (heal_out.rgb[idx * 3 + 2] * CHANNEL_MAX).round() as u16;
+            for c in 0..3 {
+                let orig = roi_hwc[idx * 3 + c];
+                let healed = cached_entry.rgb[idx * 3 + c];
+                let blended = (orig * (1.0 - strength) + healed * strength).clamp(0.0, 1.0);
+                px.0[c] = (blended * CHANNEL_MAX).round() as u16;
+            }
         }
     }
 
-    let repaired = if heal_out.stats.touched_px == 0 {
+    let repaired = if cached_entry.touched_px == 0 {
         0
     } else {
-        (heal_out.stats.touched_px / 16).max(1)
+        (cached_entry.touched_px / 16).max(1)
     };
-    let detected = heal_out.stats.components.max((detected_pixels / 16).max(1));
+    let detected = cached_entry
+        .components
+        .max((cached_entry.detected_pixels / 16).max(1));
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let exec = AiExecutionReport::applied(
         "blemishRepair",
@@ -415,7 +484,7 @@ pub fn execute_blemishes_onnx(
         elapsed_ms,
         mask.width,
         mask.height,
-        heal_out.stats.touched_px as u64,
+        cached_entry.touched_px as u64,
     );
     Ok((
         Some(BlemishReport {

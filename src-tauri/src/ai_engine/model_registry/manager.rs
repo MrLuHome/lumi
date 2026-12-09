@@ -7,8 +7,6 @@
 //! - 安装包体积统计（确保模型 + ORT + Worker + LibRaw 总体积 < 3GB）
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -280,190 +278,13 @@ pub fn verify_all_models(base_dirs: &[PathBuf]) -> Vec<ModelVerificationReport> 
         .collect()
 }
 
-/// 断点续传/校验下载器状态（支持取消与重试计数）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelInstallState {
     NotInstalled,
-    Downloading,
-    Verifying,
     Installed,
-    Loading,
     Ready,
     LoadFailed,
-    DownloadFailed,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DownloadProgress {
-    pub model_id: String,
-    pub downloaded_bytes: u64,
-    pub total_bytes: u64,
-    pub attempt: u32,
-    pub state: ModelInstallState,
-}
-
-pub struct DownloadHandle {
-    pub cancelled: Arc<AtomicBool>,
-}
-
-impl DownloadHandle {
-    pub fn new() -> Self {
-        Self {
-            cancelled: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
-    }
-}
-
-/// 原子安装模型（先写入 `.part` 临时文件 → 校验大小/文件头/SHA256 → 校验通过后原子替换目标文件）。
-/// 若校验或下载失败，清理 `.part` 且绝不破坏已安装的旧模型。
-pub fn install_model_from_source(
-    spec: &ManagedModelSpec,
-    source: &str,
-    target_root: &Path,
-    handle: &DownloadHandle,
-    mut on_progress: impl FnMut(DownloadProgress),
-) -> Result<PathBuf, (ModelInstallState, String)> {
-    if handle.is_cancelled() {
-        return Err((ModelInstallState::DownloadFailed, "下载已取消".into()));
-    }
-    let dest_dir = target_root.join(spec.subdir);
-    std::fs::create_dir_all(&dest_dir).map_err(|e| {
-        (
-            ModelInstallState::DownloadFailed,
-            format!("创建模型目录失败：{e}"),
-        )
-    })?;
-    let final_path = dest_dir.join(spec.file_name);
-    let part_path = dest_dir.join(format!("{}.part", spec.file_name));
-
-    on_progress(DownloadProgress {
-        model_id: spec.id.to_string(),
-        downloaded_bytes: 0,
-        total_bytes: spec.size_bytes,
-        attempt: 1,
-        state: ModelInstallState::Downloading,
-    });
-
-    if source.starts_with("http://") || source.starts_with("https://") {
-        let mut last_err = String::new();
-        let mut ok = false;
-        for attempt in 1..=3u32 {
-            if handle.is_cancelled() {
-                let _ = std::fs::remove_file(&part_path);
-                return Err((ModelInstallState::DownloadFailed, "下载已取消".into()));
-            }
-            let status = std::process::Command::new("curl")
-                .args([
-                    "-fSL",
-                    "-C",
-                    "-",
-                    "--connect-timeout",
-                    "15",
-                    "-o",
-                    &part_path.to_string_lossy(),
-                    source,
-                ])
-                .status();
-            match status {
-                Ok(s) if s.success() => {
-                    ok = true;
-                    break;
-                }
-                Ok(s) => last_err = format!("curl 退出码 {:?}", s.code()),
-                Err(e) => last_err = format!("启动 curl 失败：{e}"),
-            }
-            on_progress(DownloadProgress {
-                model_id: spec.id.to_string(),
-                downloaded_bytes: std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0),
-                total_bytes: spec.size_bytes,
-                attempt,
-                state: ModelInstallState::Downloading,
-            });
-        }
-        if !ok {
-            return Err((
-                ModelInstallState::DownloadFailed,
-                format!("模型下载失败（保留 .part 以便断点续传）：{last_err}"),
-            ));
-        }
-    } else {
-        let src_path = Path::new(source.strip_prefix("file://").unwrap_or(source));
-        std::fs::copy(src_path, &part_path).map_err(|e| {
-            let _ = std::fs::remove_file(&part_path);
-            (
-                ModelInstallState::DownloadFailed,
-                format!("复制模型源文件失败：{e}"),
-            )
-        })?;
-    }
-
-    let actual_size = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-    on_progress(DownloadProgress {
-        model_id: spec.id.to_string(),
-        downloaded_bytes: actual_size,
-        total_bytes: spec.size_bytes,
-        attempt: 1,
-        state: ModelInstallState::Verifying,
-    });
-
-    if actual_size != spec.size_bytes {
-        let _ = std::fs::remove_file(&part_path);
-        return Err((
-            ModelInstallState::DownloadFailed,
-            format!(
-                "下载文件体积不匹配：实际 {} B，期望 {} B",
-                actual_size, spec.size_bytes
-            ),
-        ));
-    }
-    if !check_magic(spec.format, &part_path) {
-        let _ = std::fs::remove_file(&part_path);
-        return Err((
-            ModelInstallState::DownloadFailed,
-            "下载文件头格式校验失败".into(),
-        ));
-    }
-    let actual_sha = sha256_file(&part_path).map_err(|e| {
-        let _ = std::fs::remove_file(&part_path);
-        (
-            ModelInstallState::DownloadFailed,
-            format!("计算 SHA256 失败：{e}"),
-        )
-    })?;
-    if !actual_sha.eq_ignore_ascii_case(spec.sha256) {
-        let _ = std::fs::remove_file(&part_path);
-        return Err((
-            ModelInstallState::DownloadFailed,
-            format!("SHA256 校验失败：实际 {actual_sha}，期望 {}", spec.sha256),
-        ));
-    }
-
-    std::fs::rename(&part_path, &final_path).map_err(|e| {
-        let _ = std::fs::remove_file(&part_path);
-        (
-            ModelInstallState::DownloadFailed,
-            format!("原子安装模型失败：{e}"),
-        )
-    })?;
-
-    on_progress(DownloadProgress {
-        model_id: spec.id.to_string(),
-        downloaded_bytes: actual_size,
-        total_bytes: spec.size_bytes,
-        attempt: 1,
-        state: ModelInstallState::Installed,
-    });
-    Ok(final_path)
 }
 
 /// 对已安装模型执行真实加载 Smoke Test（验证推理后端可成功构建会话）。
@@ -559,85 +380,13 @@ mod tests {
     }
 
     #[test]
-    fn download_handle_supports_cancellation() {
-        let handle = DownloadHandle::new();
-        assert!(!handle.is_cancelled());
-        handle.cancel();
-        assert!(handle.is_cancelled());
-    }
-
-    #[test]
-    fn corrupt_source_fails_sha256_and_preserves_existing_model() {
+    fn smoke_test_succeeds_on_real_yunet() {
         let spec = MANAGED_MODELS
             .iter()
             .find(|m| m.id == "face-detect-yunet-2023mar")
             .unwrap();
-        let tmp = std::env::temp_dir().join("lumi-model-mgr-test");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let dest_dir = tmp.join(spec.subdir);
-        std::fs::create_dir_all(&dest_dir).unwrap();
-
-        let existing = dest_dir.join(spec.file_name);
-        std::fs::write(&existing, b"EXISTING_VALID_SENTINEL").unwrap();
-
-        let bad_src = tmp.join("bad_model.onnx");
-        std::fs::write(&bad_src, vec![0x08u8; spec.size_bytes as usize]).unwrap();
-
-        let handle = DownloadHandle::new();
-        let res = install_model_from_source(
-            spec,
-            &bad_src.to_string_lossy(),
-            &tmp,
-            &handle,
-            |_| {},
-        );
-        assert!(matches!(res, Err((ModelInstallState::DownloadFailed, _))));
-        assert_eq!(
-            std::fs::read(&existing).unwrap(),
-            b"EXISTING_VALID_SENTINEL",
-            "下载校验失败不得破坏已安装的旧模型"
-        );
-        assert!(
-            !dest_dir.join(format!("{}.part", spec.file_name)).exists(),
-            "校验失败后不应遗留 .part 临时文件"
-        );
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn atomic_install_and_smoke_test_succeed_on_real_yunet() {
-        let spec = MANAGED_MODELS
-            .iter()
-            .find(|m| m.id == "face-detect-yunet-2023mar")
-            .unwrap();
-        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("resources")
-            .join(spec.subdir)
-            .join(spec.file_name);
-        let tmp = std::env::temp_dir().join("lumi-model-mgr-ok");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let handle = DownloadHandle::new();
-        let mut states = Vec::new();
-        let installed = install_model_from_source(
-            spec,
-            &src.to_string_lossy(),
-            &tmp,
-            &handle,
-            |p| states.push(p.state),
-        )
-        .expect("合法模型原子安装应成功");
-        assert!(installed.is_file());
-        assert_eq!(
-            states,
-            vec![
-                ModelInstallState::Downloading,
-                ModelInstallState::Verifying,
-                ModelInstallState::Installed
-            ]
-        );
-        let smoke = smoke_test_model(spec, std::slice::from_ref(&tmp))
-            .expect("已安装模型 Smoke Test 应通过");
+        let smoke = smoke_test_model(spec, &locate::dev_base_dirs())
+            .expect("随包 YuNet Smoke Test 应通过");
         assert_eq!(smoke, ModelInstallState::Ready);
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

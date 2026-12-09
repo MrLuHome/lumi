@@ -109,13 +109,14 @@ pub fn apply_body(
         ),
         None => (None, None),
     };
+    let cached_pose = pose::cached_pose_for_image(image);
     apply_body_inner(
         image,
         masks,
         subjects,
         faces,
         protection.as_ref(),
-        None,
+        cached_pose.as_ref(),
         fallback_note,
         cancel,
     )

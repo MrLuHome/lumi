@@ -3,7 +3,6 @@ import { FolderOpen, ImagePlus } from "lucide-react";
 import { Button } from "../../design-system/primitives";
 import { useOriginalView } from "../../hooks/useOriginalView";
 import { useEditorStore } from "../../state/editorStore";
-import { useTaskSlice, useViewportSlice } from "../../state/slices";
 import type { PhotoAsset } from "../../types";
 import { CanvasControls } from "./CanvasControls";
 import { CanvasImageLayer } from "./CanvasImageLayer";
@@ -31,21 +30,22 @@ export function HeroCanvas({
   );
   const [stageSize, setStageSize] = useState({ width: 960, height: 640 });
 
-  const {
-    zoom,
-    pan,
-    compareMode,
-    compareSplit,
-    originalPinned,
-    setZoom,
-    setPan,
-    setViewport,
-    setCompareMode,
-    setCompareSplit,
-    setHoldOriginal,
-    setOriginalPinned,
-  } = useViewportSlice();
-  const { renderProgress, faceStatus, faceProgress, beautyProgress } = useTaskSlice();
+  const zoom = useEditorStore((s) => s.zoom);
+  const pan = useEditorStore((s) => s.pan);
+  const compareMode = useEditorStore((s) => s.compareMode);
+  const compareSplit = useEditorStore((s) => s.compareSplit);
+  const originalPinned = useEditorStore((s) => s.originalPinned);
+  const setZoom = useEditorStore((s) => s.setZoom);
+  const setPan = useEditorStore((s) => s.setPan);
+  const setViewport = useEditorStore((s) => s.setViewport);
+  const setCompareMode = useEditorStore((s) => s.setCompareMode);
+  const setCompareSplit = useEditorStore((s) => s.setCompareSplit);
+  const setHoldOriginal = useEditorStore((s) => s.setHoldOriginal);
+  const setOriginalPinned = useEditorStore((s) => s.setOriginalPinned);
+  const renderProgress = useEditorStore((s) => s.renderProgress);
+  const faceStatus = useEditorStore((s) => s.faceStatus);
+  const faceProgress = useEditorStore((s) => s.faceProgress);
+  const beautyProgress = useEditorStore((s) => s.beautyProgress);
   const oneClickStatus = useEditorStore((s) => s.oneClick.status);
   const originalView = useOriginalView();
 
