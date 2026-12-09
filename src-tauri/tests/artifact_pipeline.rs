@@ -115,10 +115,8 @@ fn synthetic_sky_replacement_reports_structural_artifacts() {
 
 #[test]
 fn combined_masked_stages_on_real_photo_report_sane_metrics() {
-    let Some(image) = real_photo("normal-frontal-01-rainer.jpg") else {
-        eprintln!("跳过：缺少真实照片素材（test-assets 不入库）");
-        return;
-    };
+    let image = real_photo("normal-frontal-01-rainer.jpg")
+        .expect("缺少真实照片素材 normal-frontal-01-rainer.jpg，禁止静默跳过");
     let (width, height) = image.dimensions();
     let mut params = EditParams {
         sky: SkyParams {
@@ -235,10 +233,8 @@ fn hard_synthetic_seam_is_flagged() {
 fn feathered_masked_features_do_not_introduce_hard_edges() {
     // 天空羽化 / 修复羽化 / 局部调色软边都应该是「软过渡」，不应产生硬边像素；
     // 这是验收第 9 条的结构回归：一旦羽化逻辑被破坏，本测试会立刻失败。
-    let Some(image) = real_photo("normal-frontal-01-rainer.jpg") else {
-        eprintln!("跳过：缺少真实照片素材（test-assets 不入库）");
-        return;
-    };
+    let image = real_photo("normal-frontal-01-rainer.jpg")
+        .expect("缺少真实照片素材 normal-frontal-01-rainer.jpg，禁止静默跳过");
     let base = EditParams::default();
     let mut variants: Vec<(&str, EditParams)> = Vec::new();
 
