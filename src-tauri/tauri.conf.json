@@ -47,9 +47,10 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "resources/models/skin/selfie_multiclass_256x256.onnx",
-      "resources/models/skin/LICENSE",
-      "resources/models/skin/CONVERSION.md",
+      "resources/models/skin/*",
+      "resources/models/blemish/*",
+      "resources/models/face_parser/*",
+      "resources/models/yunet/*",
       "resources/libraw/*",
       "resources/models/onnxruntime/*",
       "resources/models/mediapipe/*",

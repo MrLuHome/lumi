@@ -159,6 +159,7 @@ pub fn run() {
             commands::model_status::model_registry_check,
             commands::model_status::model_load,
             commands::model_status::model_unload,
+            commands::model_status::model_manager_verify_all,
             commands::perception::perception_capability,
             commands::perception::perception_self_test,
             commands::reshape::reshape_capability,

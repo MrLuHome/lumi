@@ -20,6 +20,7 @@
 pub mod builtin;
 pub mod license;
 pub mod locate;
+pub mod manager;
 pub mod snapshot;
 pub mod spec;
 pub mod state;

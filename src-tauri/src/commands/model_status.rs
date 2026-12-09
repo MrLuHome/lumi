@@ -249,6 +249,19 @@ pub fn model_unload(
     ))
 }
 
+/// ModelManager 全量校验（覆盖 8 个生产模型的存在性、字节数、格式头与 SHA256）。
+#[tauri::command]
+pub async fn model_manager_verify_all(
+    app: AppHandle,
+) -> Vec<crate::ai_engine::model_registry::manager::ModelVerificationReport> {
+    let dirs = base_dirs(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::ai_engine::model_registry::manager::verify_all_models(&dirs)
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
