@@ -25,7 +25,7 @@ pub use full_parsing::{
     clear_full_parse_cache, full_parse_cache_stats, parse_full_image, parse_full_image_cached,
     FullParseKey, FullParsing, FULL_PARSE_CACHE_BUDGET_BYTES, FULL_PARSE_MAX_EDGE,
 };
-pub use human_parsing::{parse, CoverageReport, Parsing};
+pub use human_parsing::{parse, parse_full_body_schp, CoverageReport, Parsing};
 pub use mask::Mask;
 
 use crate::ai_engine::face_frame::FaceGeometry;

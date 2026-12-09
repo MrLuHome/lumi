@@ -193,6 +193,16 @@ fn try_parse_protection(
     }
     let width = image.width();
     let height = image.height();
+    // 优先使用 SCHP ATR-18 整图 18 类人体解析，无需依赖人脸框即可保护全身衣服/头发/背景。
+    match perception::parse_full_body_schp(image) {
+        Ok(Some(parsing)) => {
+            return Some(Ok(BodyProtection::from_parsing(&parsing, width, height)));
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("SCHP ATR-18 整图解析失败，回退人脸 ROI 解析: {error}");
+        }
+    }
     let geometry = match faces
         .iter()
         .find_map(|face| FaceGeometry::from_face(face, width, height).ok())

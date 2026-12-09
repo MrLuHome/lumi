@@ -122,7 +122,22 @@ pub const MANAGED_MODELS: &[ManagedModelSpec] = &[
         source_url: "https://huggingface.co/bluefoxcreation/Face_parsing_onnx/resolve/main/faceparser.onnx",
         backend: "ONNX Runtime (CoreML/DirectML/CPU)",
         call_site: "src-tauri/src/ai_engine/perception/face_parsing.rs",
-        packaging: PackagingKind::Optional,
+        packaging: PackagingKind::Builtin,
+    },
+    ManagedModelSpec {
+        id: "human-parsing-schp-atr18",
+        name: "SCHP ATR-18 Human Parsing (512x512)",
+        version: "atr-18-int8",
+        subdir: "models/human_parsing",
+        file_name: "schp-atr-18-int8-dynamic.onnx",
+        size_bytes: 68_133_423,
+        sha256: "5d5932e71472f650c7363fd3e04f6d9fe0e094f3bdd312e26215dbdb24d99676",
+        format: ManagedFormat::Onnx,
+        license: "MIT / ATR-18 (Non-Commercial/Local)",
+        source_url: "https://huggingface.co/pirocheto/schp-atr-18/resolve/main/onnx/schp-atr-18-int8-dynamic.onnx",
+        backend: "ONNX Runtime (CoreML/DirectML/CPU)",
+        call_site: "src-tauri/src/ai_engine/perception/human_parsing.rs",
+        packaging: PackagingKind::Builtin,
     },
     ManagedModelSpec {
         id: "face-detect-yunet-2023mar",
@@ -350,10 +365,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_eight_managed_models_verify_sha256_and_size_on_disk() {
+    fn all_managed_models_verify_sha256_and_size_on_disk() {
         let dirs = locate::dev_base_dirs();
         let reports = verify_all_models(&dirs);
-        assert_eq!(reports.len(), 8);
+        assert_eq!(reports.len(), MANAGED_MODELS.len());
         for report in &reports {
             assert!(
                 report.is_valid(),

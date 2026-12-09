@@ -49,6 +49,8 @@
     "resources": [
       "resources/models/skin/*",
       "resources/models/blemish/*",
+      "resources/models/face_parser/*",
+      "resources/models/human_parsing/*",
       "resources/models/yunet/*",
       "resources/libraw/*",
       "resources/models/onnxruntime/*",
