@@ -10,6 +10,7 @@ pub mod eyes;
 pub mod filter;
 pub mod frequency;
 pub mod fusion;
+pub mod heal;
 pub mod lab;
 pub mod lip_exclusion;
 pub mod neutral_gray;

@@ -16,7 +16,7 @@ use ort::value::Tensor;
 use crate::ai_engine::inference::ort_backend::OrtBackend;
 use crate::ai_engine::model_registry::locate;
 use crate::ai_engine::retouch::blemish::BlemishReport;
-use crate::ai_engine::retouch::filter::box_mean;
+use crate::ai_engine::retouch::heal;
 use crate::ai_engine::skin_segmentation::SkinMask;
 use crate::error::{AppError, AppResult};
 use crate::image_engine::buffer::{Image16, CHANNEL_MAX};
@@ -134,10 +134,10 @@ pub fn try_repair_blemishes_onnx(
     }
     cancel.check()?;
 
-    // 1) 提取 ROI RGB 到 CHW [0, 1] 与模型所需的 [-1, 1]
-    let mut roi_chw = vec![0.0f32; 3 * mw * mh];
-    let mut roi_chw_norm = vec![0.0f32; 3 * mw * mh];
+    // 1) 提取 ROI RGB 到 HWC [0, 1]（供 Heal v4）与 CHW [-1, 1]（供检测模型）
     let plane = mw * mh;
+    let mut roi_hwc = vec![0.0f32; 3 * plane];
+    let mut roi_chw_norm = vec![0.0f32; 3 * plane];
     for y in 0..mh {
         let gy = mask.y0 + y as i32;
         for x in 0..mw {
@@ -150,9 +150,9 @@ pub fn try_repair_blemishes_onnx(
             let r = p[0] as f32 / CHANNEL_MAX;
             let g = p[1] as f32 / CHANNEL_MAX;
             let b = p[2] as f32 / CHANNEL_MAX;
-            roi_chw[idx] = r;
-            roi_chw[plane + idx] = g;
-            roi_chw[2 * plane + idx] = b;
+            roi_hwc[idx * 3] = r;
+            roi_hwc[idx * 3 + 1] = g;
+            roi_hwc[idx * 3 + 2] = b;
             roi_chw_norm[idx] = r * 2.0 - 1.0;
             roi_chw_norm[plane + idx] = g * 2.0 - 1.0;
             roi_chw_norm[2 * plane + idx] = b * 2.0 - 1.0;
@@ -215,92 +215,87 @@ pub fn try_repair_blemishes_onnx(
         }));
     }
 
-    // 3) 构造 local_inpainting.onnx 输入（1=保留, 0=修复）
+    // 3) Heal v4：原分辨率 576 窗口修补 + 分块纹理搬运 + 自测高频能量闭环
     let strength = (amount / 100.0).clamp(0.0, 1.0);
-    let mut keep_mask_roi = vec![1.0f32; plane];
-    for i in 0..plane {
-        keep_mask_roi[i] = (1.0 - blemish_alpha[i]).clamp(0.0, 1.0);
-    }
-
-    let inp_img_576 = resize_chw_bilinear(&roi_chw_norm, mw, mh, 3, INPAINT_SIZE, INPAINT_SIZE);
-    let inp_mask_576 = resize_chw_bilinear(&keep_mask_roi, mw, mh, 1, INPAINT_SIZE, INPAINT_SIZE);
-    let mut masked_img_576 = vec![0.0f32; 3 * INPAINT_SIZE * INPAINT_SIZE];
     let p576 = INPAINT_SIZE * INPAINT_SIZE;
-    for c in 0..3 {
+    let mut inpaint_fn = |crop_hwc: &[f32], keep: &[f32]| -> AppResult<Vec<f32>> {
+        let mut masked_img_576 = vec![0.0f32; 3 * p576];
         for i in 0..p576 {
-            masked_img_576[c * p576 + i] = inp_img_576[c * p576 + i] * inp_mask_576[i];
+            let k = keep[i];
+            masked_img_576[i] = (crop_hwc[i * 3] * 2.0 - 1.0) * k;
+            masked_img_576[p576 + i] = (crop_hwc[i * 3 + 1] * 2.0 - 1.0) * k;
+            masked_img_576[2 * p576 + i] = (crop_hwc[i * 3 + 2] * 2.0 - 1.0) * k;
         }
-    }
+        let img_tensor = Tensor::from_array(([1usize, 3, INPAINT_SIZE, INPAINT_SIZE], masked_img_576))
+            .map_err(|e| AppError::Task(format!("构建祛痘修复图像张量失败：{e}")))?;
+        let mask_tensor = Tensor::from_array(([1usize, 1, INPAINT_SIZE, INPAINT_SIZE], keep.to_vec()))
+            .map_err(|e| AppError::Task(format!("构建祛痘修复蒙版张量失败：{e}")))?;
 
-    let img_tensor = Tensor::from_array(([1usize, 3, INPAINT_SIZE, INPAINT_SIZE], masked_img_576))
-        .map_err(|e| AppError::Task(format!("构建祛痘修复图像张量失败：{e}")))?;
-    let mask_tensor = Tensor::from_array(([1usize, 1, INPAINT_SIZE, INPAINT_SIZE], inp_mask_576))
-        .map_err(|e| AppError::Task(format!("构建祛痘修复蒙版张量失败：{e}")))?;
+        let inpainted_576: Vec<f32> = {
+            let mut guard = sess
+                .inpaint
+                .lock()
+                .map_err(|_| AppError::Task("祛痘修复会话锁中毒".into()))?;
+            let outputs = guard
+                .run(ort::inputs![
+                    "image" => img_tensor,
+                    "mask" => mask_tensor,
+                ])
+                .map_err(|e| AppError::Task(format!("祛痘修复模型推理失败：{e}")))?;
+            let (_shape, data) = outputs[0]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| AppError::Task(format!("读取祛痘修复输出失败：{e}")))?;
+            data.to_vec()
+        };
 
-    let inpainted_576: Vec<f32> = {
-        let mut guard = sess
-            .inpaint
-            .lock()
-            .map_err(|_| AppError::Task("祛痘修复会话锁中毒".into()))?;
-        let outputs = guard
-            .run(ort::inputs![
-                "image" => img_tensor,
-                "mask" => mask_tensor,
-            ])
-            .map_err(|e| AppError::Task(format!("祛痘修复模型推理失败：{e}")))?;
-        let (_shape, data) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| AppError::Task(format!("读取祛痘修复输出失败：{e}")))?;
-        data.to_vec()
+        let mut out_hwc = vec![0.0f32; 3 * p576];
+        for i in 0..p576 {
+            out_hwc[i * 3] = ((inpainted_576[i] + 1.0) * 0.5).clamp(0.0, 1.0);
+            out_hwc[i * 3 + 1] = ((inpainted_576[p576 + i] + 1.0) * 0.5).clamp(0.0, 1.0);
+            out_hwc[i * 3 + 2] = ((inpainted_576[2 * p576 + i] + 1.0) * 0.5).clamp(0.0, 1.0);
+        }
+        Ok(out_hwc)
     };
-    cancel.check()?;
 
-    let mut inpainted_roi = resize_chw_bilinear(&inpainted_576, INPAINT_SIZE, INPAINT_SIZE, 3, mw, mh);
-    for v in &mut inpainted_roi {
-        *v = ((*v + 1.0) * 0.5).clamp(0.0, 1.0);
-    }
+    let heal_out = heal::heal_roi(
+        &roi_hwc,
+        mw,
+        mh,
+        &mask.alpha,
+        &blemish_alpha,
+        strength,
+        &mut inpaint_fn,
+        cancel,
+    )?;
 
-    // 4) 保留原图 4px 高频微纹理（毛孔细节），避免局部重绘丢失皮肤质感
-    let lr = box_mean(&roi_chw[0..plane], mask.width, mask.height, 4);
-    let lg = box_mean(&roi_chw[plane..2 * plane], mask.width, mask.height, 4);
-    let lb = box_mean(&roi_chw[2 * plane..3 * plane], mask.width, mask.height, 4);
-
-    let mut repaired_px = 0usize;
+    // 4) 仅写回 touched 像素，其余像素逐位保留原值
     for y in 0..mh {
         let gy = mask.y0 + y as i32;
         for x in 0..mw {
             let idx = y * mw + x;
-            let w_b = blemish_alpha[idx] * strength;
-            if w_b <= 0.01 {
+            if !heal_out.touched[idx] {
                 continue;
             }
             let gx = mask.x0 + x as i32;
             if gx < 0 || gy < 0 || gx as u32 >= image.width() || gy as u32 >= image.height() {
                 continue;
             }
-            let hf_r = roi_chw[idx] - lr[idx];
-            let hf_g = roi_chw[plane + idx] - lg[idx];
-            let hf_b = roi_chw[2 * plane + idx] - lb[idx];
-
-            let pred_r = (inpainted_roi[idx] + hf_r * 0.35).clamp(0.0, 1.0);
-            let pred_g = (inpainted_roi[plane + idx] + hf_g * 0.35).clamp(0.0, 1.0);
-            let pred_b = (inpainted_roi[2 * plane + idx] + hf_b * 0.35).clamp(0.0, 1.0);
-
-            let out_r = roi_chw[idx] * (1.0 - w_b) + pred_r * w_b;
-            let out_g = roi_chw[plane + idx] * (1.0 - w_b) + pred_g * w_b;
-            let out_b = roi_chw[2 * plane + idx] * (1.0 - w_b) + pred_b * w_b;
-
             let px = image.get_pixel_mut(gx as u32, gy as u32);
-            px.0[0] = (out_r * CHANNEL_MAX).round() as u16;
-            px.0[1] = (out_g * CHANNEL_MAX).round() as u16;
-            px.0[2] = (out_b * CHANNEL_MAX).round() as u16;
-            repaired_px += 1;
+            px.0[0] = (heal_out.rgb[idx * 3] * CHANNEL_MAX).round() as u16;
+            px.0[1] = (heal_out.rgb[idx * 3 + 1] * CHANNEL_MAX).round() as u16;
+            px.0[2] = (heal_out.rgb[idx * 3 + 2] * CHANNEL_MAX).round() as u16;
         }
     }
 
+    let repaired = if heal_out.stats.touched_px == 0 {
+        0
+    } else {
+        (heal_out.stats.touched_px / 16).max(1)
+    };
+    let detected = heal_out.stats.components.max((detected_pixels / 16).max(1));
     Ok(Some(BlemishReport {
-        detected: (detected_pixels / 16).max(1),
-        repaired: (repaired_px / 16).max(1),
+        detected,
+        repaired,
         skipped_reason: None,
     }))
 }
