@@ -26,8 +26,9 @@ use crate::image_engine::cancel::CancelToken;
 use crate::image_engine::params::BodyAdjust;
 
 use self::constraints::{fold_report, FaceGuard};
-use self::deformation::build_field_with_protection;
+use self::deformation::build_field_with_pose;
 use self::mesh::{warp_alpha, warp_image};
+use self::pose::PoseBodyAnalysis;
 use self::protection::BodyProtection;
 
 /// 与图像同尺寸的蒙版集合：全局蒙版 + 每个身材对象的独立蒙版。
@@ -114,6 +115,7 @@ pub fn apply_body(
         subjects,
         faces,
         protection.as_ref(),
+        None,
         fallback_note,
         cancel,
     )
@@ -132,6 +134,19 @@ pub fn apply_body_protected(
     parsing: Option<&Parsing>,
     cancel: &CancelToken,
 ) -> AppResult<Vec<BodyReport>> {
+    apply_body_protected_with_pose(image, masks, subjects, faces, parsing, None, cancel)
+}
+
+/// 传入 Pose 33 点分析结果的受保护身材变形入口。
+pub fn apply_body_protected_with_pose(
+    image: &mut Image16,
+    masks: &mut SubjectMasks,
+    subjects: &[BodyAdjust],
+    faces: &[FaceFrame],
+    parsing: Option<&Parsing>,
+    pose: Option<&PoseBodyAnalysis>,
+    cancel: &CancelToken,
+) -> AppResult<Vec<BodyReport>> {
     if subjects.is_empty() || image.width() == 0 || image.height() == 0 {
         return Ok(Vec::new());
     }
@@ -143,6 +158,7 @@ pub fn apply_body_protected(
         subjects,
         faces,
         protection.as_ref(),
+        pose,
         None,
         cancel,
     )
@@ -195,6 +211,7 @@ fn apply_body_inner(
     subjects: &[BodyAdjust],
     faces: &[FaceFrame],
     protection: Option<&BodyProtection>,
+    pose: Option<&PoseBodyAnalysis>,
     fallback_note: Option<String>,
     cancel: &CancelToken,
 ) -> AppResult<Vec<BodyReport>> {
@@ -228,7 +245,7 @@ fn apply_body_inner(
         }
 
         let (mut field, metrics) =
-            build_field_with_protection(width, height, mask, subject, protection);
+            build_field_with_pose(width, height, mask, subject, protection, pose);
         let mut notes = Vec::new();
         if let Some(note) = fallback_note.clone() {
             notes.push(note);

@@ -161,7 +161,7 @@ pub fn build_field_with_pose(
             .map(|p| pose_centers_from_analysis(p, metrics, height))
             .unwrap_or_default();
         apply_shape_with_centers(&mut field, metrics, &adjust.shape, &centers);
-        apply_legs(&mut field, metrics, &adjust.shape, height);
+        apply_legs_with_centers(&mut field, metrics, &adjust.shape, height, &centers);
     }
     apply_anchors(&mut field, width, height, adjust);
     apply_strokes(&mut field, width, adjust);
@@ -250,11 +250,17 @@ fn apply_shape_with_centers(
     }
 }
 
-fn apply_legs(field: &mut GridField, metrics: &BodyMetrics, shape: &BodyShape, height: u32) {
-    if shape.legs.abs() < 0.5 {
+fn apply_legs_with_centers(
+    field: &mut GridField,
+    metrics: &BodyMetrics,
+    shape: &BodyShape,
+    height: u32,
+    centers: &PoseBodyCenters,
+) {
+    if shape.legs.abs() < 0.5 || centers.gate_legs <= 0.01 {
         return;
     }
-    let hip_y = metrics.top + metrics.height() * 0.53;
+    let hip_y = metrics.top + metrics.height() * centers.hips;
     let max_dy = height as f32 * MAX_DISPLACEMENT_RATIO;
     for row in 0..field.rows {
         let (_, y) = field.vertex(0, row);
@@ -262,7 +268,8 @@ fn apply_legs(field: &mut GridField, metrics: &BodyMetrics, shape: &BodyShape, h
             continue;
         }
         let ramp = smoothstep((y - hip_y) / (metrics.height() * 0.1).max(1.0));
-        let dy = ((y - hip_y) * shape.legs / 100.0 * 0.06 * ramp).clamp(-max_dy, max_dy);
+        let dy = ((y - hip_y) * shape.legs / 100.0 * 0.06 * ramp * centers.gate_legs)
+            .clamp(-max_dy, max_dy);
         if dy.abs() < 0.01 {
             continue;
         }
