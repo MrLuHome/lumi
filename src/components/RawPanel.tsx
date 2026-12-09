@@ -5,7 +5,7 @@ import { DEFAULT_RAW_PARAMS } from "../types";
 import { rawCapabilities, rawInfo } from "../lib/backend";
 import { isRawPath } from "../state/project";
 import { selectActivePhoto, useEditorStore } from "../state/editorStore";
-import { Slider } from "./ui/Slider";
+import { Slider } from "../design-system/primitives";
 import { isDesktopRuntime } from "../lib/platform";
 
 function toMessage(error: unknown): string {
@@ -181,7 +181,7 @@ export function RawPanel() {
               max={3}
               step={0.05}
               onChange={(value) => activeId && setRawParams(activeId, { exposureEv: value })}
-              suffix=" EV"
+              unit=" EV"
             />
             <Slider
               label="高光"
@@ -221,10 +221,9 @@ export function RawPanel() {
                   min={2000}
                   max={12000}
                   step={50}
-                  bipolar={false}
                   defaultValue={6500}
                   onChange={(value) => activeId && setRawParams(activeId, { temperature: value })}
-                  suffix=" K"
+                  unit=" K"
                 />
                 <Slider
                   label="色调"
