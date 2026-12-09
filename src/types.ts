@@ -317,12 +317,34 @@ export interface FaceShapePlan {
 }
 
 /** G14：一键瘦身计划（与 Rust `BodyShapePlan` 对应）。 */
+export type AiExecutionStatus =
+  | "applied"
+  | "traditionalFallback"
+  | "modelUnavailable"
+  | "modelLoadFailed"
+  | "inferenceFailed"
+  | "skipped";
+
+export interface AiExecutionReport {
+  feature: string;
+  modelId: string | null;
+  modelVersion: string | null;
+  status: AiExecutionStatus;
+  inferenceMs: number | null;
+  inputWidth: number;
+  inputHeight: number;
+  processedPixels: number;
+  fallbackReason: string | null;
+  errorMessage: string | null;
+}
+
 export interface BodyShapePlan {
   subjectId: string;
   shape: BodyShape;
   confidence: number;
   notes: string[];
   skipped: boolean;
+  aiReport?: AiExecutionReport | null;
 }
 
 /** 与 Rust `BackgroundReport` 对应。 */

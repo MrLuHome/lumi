@@ -161,12 +161,19 @@ export function ProStudioPanel({ photo }: { photo: PhotoAsset | null }) {
       );
       if (plan.skipped) {
         notify("info", plan.notes[0] || "未检测到足够清晰的人物轮廓，可手动微调身材参数");
+      } else if (plan.aiReport?.status === "traditionalFallback") {
+        updateBody(
+          (entry) => ({ ...entry, enabled: true, shape: plan.shape }),
+          "轮廓美体（传统回退）",
+        );
+        notify("info", plan.aiReport.fallbackReason || "Pose 模型未就绪，已按人物轮廓执行");
       } else {
         updateBody(
           (entry) => ({ ...entry, enabled: true, shape: plan.shape }),
           "AI 智能美体",
         );
-        notify("success", "已应用 AI 身材塑形建议");
+        const ms = plan.aiReport?.inferenceMs ? ` (${plan.aiReport.inferenceMs}ms)` : "";
+        notify("success", `已应用 MediaPipe Pose AI 身材塑形${ms}`);
       }
     } catch (err) {
       notify("error", toUserError(err));

@@ -350,7 +350,9 @@ export function SmartRetouchPanel({ photo, onSwitchToPro }: SmartRetouchPanelPro
           </div>
           {skinModel ? (
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              皮肤分割：{skinModel.available ? skinModel.method : "几何蒙版回退"}
+              {skinModel.available
+                ? `AI 模型已就绪：${skinModel.method}`
+                : `AI 皮肤模型不可用（${skinModel.reason || "回退几何方案"}）`}
             </span>
           ) : null}
         </div>
