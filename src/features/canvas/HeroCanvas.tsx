@@ -1,21 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Columns2,
-  Eye,
-  FolderOpen,
-  GripVertical,
-  ImagePlus,
-  Layers,
-  Maximize2,
-  Square,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { FolderOpen, ImagePlus } from "lucide-react";
 import { Button } from "../../design-system/primitives";
 import { useOriginalView } from "../../hooks/useOriginalView";
-import { DIFFERENCE_GAIN, type CompareMode } from "../../lib/compareModes";
 import { useEditorStore } from "../../state/editorStore";
+import { useTaskSlice, useViewportSlice } from "../../state/slices";
 import type { PhotoAsset } from "../../types";
+import { CanvasControls } from "./CanvasControls";
+import { CanvasImageLayer } from "./CanvasImageLayer";
+import { CompareOverlay } from "./CompareOverlay";
 
 interface HeroCanvasProps {
   photo: PhotoAsset | null;
@@ -33,33 +25,28 @@ export function HeroCanvas({
   onOpenProject,
 }: HeroCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const diffCanvasRef = useRef<HTMLCanvasElement>(null);
   const splitDragRef = useRef(false);
   const panDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   );
-
   const [stageSize, setStageSize] = useState({ width: 960, height: 640 });
 
-  const zoom = useEditorStore((s) => s.zoom);
-  const pan = useEditorStore((s) => s.pan);
-  const compareMode = useEditorStore((s) => s.compareMode);
-  const compareSplit = useEditorStore((s) => s.compareSplit);
-  const originalPinned = useEditorStore((s) => s.originalPinned);
-  const renderProgress = useEditorStore((s) => s.renderProgress);
-  const faceStatus = useEditorStore((s) => s.faceStatus);
-  const faceProgress = useEditorStore((s) => s.faceProgress);
+  const {
+    zoom,
+    pan,
+    compareMode,
+    compareSplit,
+    originalPinned,
+    setZoom,
+    setPan,
+    setViewport,
+    setCompareMode,
+    setCompareSplit,
+    setHoldOriginal,
+    setOriginalPinned,
+  } = useViewportSlice();
+  const { renderProgress, faceStatus, faceProgress, beautyProgress } = useTaskSlice();
   const oneClickStatus = useEditorStore((s) => s.oneClick.status);
-  const beautyProgress = useEditorStore((s) => s.beautyProgress);
-
-  const setZoom = useEditorStore((s) => s.setZoom);
-  const setPan = useEditorStore((s) => s.setPan);
-  const setViewport = useEditorStore((s) => s.setViewport);
-  const setCompareMode = useEditorStore((s) => s.setCompareMode);
-  const setCompareSplit = useEditorStore((s) => s.setCompareSplit);
-  const setHoldOriginal = useEditorStore((s) => s.setHoldOriginal);
-  const setOriginalPinned = useEditorStore((s) => s.setOriginalPinned);
-
   const originalView = useOriginalView();
 
   const resetView = useCallback(() => {
@@ -100,59 +87,11 @@ export function HeroCanvas({
   const renderedUrl = effectUrl || originalUrl;
   const activeUrl = originalView.showingOriginal ? originalUrl : renderedUrl;
 
-  useEffect(() => {
-    if (compareMode !== "difference" || !photo || !effectUrl || originalView.showingOriginal) {
-      return;
-    }
-    const canvas = diffCanvasRef.current;
-    if (!canvas) return;
-    const w = Math.max(1, photo.previewWidth || fittedSize.width);
-    const h = Math.max(1, photo.previewHeight || fittedSize.height);
-    let disposed = false;
-    const origImg = new Image();
-    const effImg = new Image();
-    let loaded = 0;
-
-    const draw = () => {
-      loaded += 1;
-      if (loaded < 2 || disposed) return;
-      canvas.width = w;
-      canvas.height = h;
-      const off = document.createElement("canvas");
-      off.width = w;
-      off.height = h;
-      const offCtx = off.getContext("2d");
-      const ctx = canvas.getContext("2d");
-      if (!offCtx || !ctx) return;
-      offCtx.drawImage(origImg, 0, 0, w, h);
-      offCtx.globalCompositeOperation = "difference";
-      offCtx.drawImage(effImg, 0, 0, w, h);
-      ctx.globalCompositeOperation = "source-over";
-      ctx.drawImage(off, 0, 0);
-      ctx.globalCompositeOperation = "lighter";
-      for (let i = 1; i < DIFFERENCE_GAIN; i += 1) {
-        ctx.drawImage(off, 0, 0);
-      }
-      ctx.globalCompositeOperation = "source-over";
-    };
-
-    origImg.onload = draw;
-    effImg.onload = draw;
-    origImg.src = originalUrl;
-    effImg.src = effectUrl;
-    return () => {
-      disposed = true;
-      origImg.onload = null;
-      effImg.onload = null;
-    };
-  }, [compareMode, effectUrl, fittedSize.height, fittedSize.width, originalUrl, originalView.showingOriginal, photo]);
-
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
       if (!photo) return;
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.09 : 0.92;
-      setZoom(zoom * factor);
+      setZoom(zoom * (e.deltaY < 0 ? 1.09 : 0.92));
     },
     [photo, setZoom, zoom],
   );
@@ -161,12 +100,7 @@ export function HeroCanvas({
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!photo || e.button !== 0 || splitDragRef.current) return;
       e.currentTarget.setPointerCapture(e.pointerId);
-      panDragRef.current = {
-        startX: e.clientX,
-        startY: e.clientY,
-        origX: pan.x,
-        origY: pan.y,
-      };
+      panDragRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
     },
     [pan.x, pan.y, photo],
   );
@@ -178,18 +112,15 @@ export function HeroCanvas({
         if (frame) {
           const rect = frame.getBoundingClientRect();
           if (rect.width > 0) {
-            const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-            setCompareSplit(ratio);
+            setCompareSplit(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));
           }
         }
         return;
       }
       if (!panDragRef.current) return;
-      const dx = e.clientX - panDragRef.current.startX;
-      const dy = e.clientY - panDragRef.current.startY;
       setPan({
-        x: panDragRef.current.origX + dx,
-        y: panDragRef.current.origY + dy,
+        x: panDragRef.current.origX + (e.clientX - panDragRef.current.startX),
+        y: panDragRef.current.origY + (e.clientY - panDragRef.current.startY),
       });
     },
     [setCompareSplit, setPan],
@@ -206,8 +137,7 @@ export function HeroCanvas({
   const zoomTo100 = useCallback(() => {
     if (!photo || fittedSize.width <= 0) return;
     const actualW = photo.width || photo.previewWidth;
-    const ratio = actualW / fittedSize.width;
-    setZoom(Math.min(4, Math.max(0.2, ratio)));
+    setZoom(Math.min(4, Math.max(0.2, actualW / fittedSize.width)));
     setPan({ x: 0, y: 0 });
   }, [fittedSize.width, photo, setPan, setZoom]);
 
@@ -221,9 +151,7 @@ export function HeroCanvas({
       return `正在识别人脸特征${pct}…`;
     }
     if (renderProgress) {
-      const stage = renderProgress.stage || "正在渲染预览";
-      const pct = ` ${Math.round(renderProgress.progress * 100)}%`;
-      return `${stage}${pct}`;
+      return `${renderProgress.stage || "正在渲染预览"} ${Math.round(renderProgress.progress * 100)}%`;
     }
     return null;
   }, [beautyProgress, faceProgress, faceStatus, oneClickStatus, renderProgress]);
@@ -281,48 +209,25 @@ export function HeroCanvas({
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
           }}
         >
-          {compareMode === "difference" && !originalView.showingOriginal && effectUrl ? (
-            <canvas
-              ref={diffCanvasRef}
-              className="lumi-canvas-img"
-              style={{ width: "100%", height: "100%" }}
-            />
-          ) : (
-            <img className="lumi-canvas-img" src={activeUrl} alt="人像预览" draggable={false} />
-          )}
+          <CanvasImageLayer
+            photo={photo}
+            originalUrl={originalUrl}
+            activeUrl={activeUrl}
+            effectUrl={effectUrl}
+            compareMode={compareMode}
+            showingOriginal={originalView.showingOriginal}
+            width={fittedSize.width}
+            height={fittedSize.height}
+          />
 
           {compareMode === "split" && !originalView.showingOriginal && effectUrl ? (
-            <>
-              <div
-                className="lumi-split-layer"
-                style={{ clipPath: `inset(0 ${(1 - compareSplit) * 100}% 0 0)` }}
-              >
-                <img
-                  className="lumi-canvas-img"
-                  src={originalUrl}
-                  alt="原图对比"
-                  draggable={false}
-                />
-              </div>
-              <span className="lumi-canvas-tag" style={{ left: 10 }}>
-                原图
-              </span>
-              <span className="lumi-canvas-tag" style={{ right: 10 }}>
-                成片
-              </span>
-              <div
-                className="lumi-split-handle"
-                style={{ left: `${compareSplit * 100}%` }}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  splitDragRef.current = true;
-                }}
-              >
-                <div className="lumi-split-knob">
-                  <GripVertical size={13} />
-                </div>
-              </div>
-            </>
+            <CompareOverlay
+              originalUrl={originalUrl}
+              compareSplit={compareSplit}
+              onStartSplitDrag={() => {
+                splitDragRef.current = true;
+              }}
+            />
           ) : null}
 
           {originalView.showingOriginal ? (
@@ -333,76 +238,19 @@ export function HeroCanvas({
         </div>
       </div>
 
-      {/* Floating Bottom HUD */}
-      <div className="lumi-canvas-hud" role="toolbar" aria-label="画布控制">
-        <div className="lumi-hud-group">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setZoom(zoom * 0.85)}
-            title="缩小"
-            aria-label="缩小"
-          >
-            <ZoomOut size={14} />
-          </Button>
-          <span className="lumi-hud-zoom tabular-nums">{Math.round(zoom * 100)}%</span>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setZoom(zoom * 1.18)}
-            title="放大"
-            aria-label="放大"
-          >
-            <ZoomIn size={14} />
-          </Button>
-          <Button variant="ghost" size="sm" onClick={resetView} title="适合窗口">
-            <Maximize2 size={12} />
-            <span>适应</span>
-          </Button>
-          <Button variant="ghost" size="sm" onClick={zoomTo100} title="100% 像素检视">
-            <span>1:1</span>
-          </Button>
-        </div>
-
-        <span className="lumi-divider-v" aria-hidden="true" />
-
-        <div className="lumi-hud-group">
-          {(
-            [
-              { id: "off", label: "成片", icon: <Square size={12} /> },
-              { id: "split", label: "分屏", icon: <Columns2 size={12} /> },
-              { id: "difference", label: "差异", icon: <Layers size={12} /> },
-            ] as { id: CompareMode; label: string; icon: React.ReactNode }[]
-          ).map((m) => (
-            <Button
-              key={m.id}
-              variant="ghost"
-              size="sm"
-              active={compareMode === m.id}
-              onClick={() => setCompareMode(m.id)}
-            >
-              {m.icon}
-              <span>{m.label}</span>
-            </Button>
-          ))}
-        </div>
-
-        <span className="lumi-divider-v" aria-hidden="true" />
-
-        <Button
-          variant="ghost"
-          size="sm"
-          active={originalView.showingOriginal}
-          onPointerDown={() => setHoldOriginal(true)}
-          onPointerUp={() => setHoldOriginal(false)}
-          onPointerLeave={() => setHoldOriginal(false)}
-          onClick={() => setOriginalPinned(!originalPinned)}
-          title="按住或点击对比原图 (空格键)"
-        >
-          <Eye size={13} />
-          <span>{originalPinned ? "锁定原图" : "对比原图"}</span>
-        </Button>
-      </div>
+      <CanvasControls
+        zoom={zoom}
+        compareMode={compareMode}
+        showingOriginal={originalView.showingOriginal}
+        originalPinned={originalPinned}
+        onZoomIn={() => setZoom(zoom * 1.18)}
+        onZoomOut={() => setZoom(zoom * 0.85)}
+        onResetView={resetView}
+        onZoomTo100={zoomTo100}
+        onCompareModeChange={setCompareMode}
+        onHoldOriginal={setHoldOriginal}
+        onToggleOriginalPin={() => setOriginalPinned(!originalPinned)}
+      />
     </main>
   );
 }
