@@ -199,9 +199,9 @@ mod tests {
         let root = manifest_dir.parent().unwrap();
         let photo = root.join("test-assets/skin-v3/real/normal-frontal-01-rainer.jpg");
         let yunet = manifest_dir.join("resources/models/yunet/face_detection_yunet_2023mar.onnx");
-        if !photo.is_file() || !yunet.is_file() || !model_available() {
-            return;
-        }
+        assert!(photo.is_file(), "缺少真实测试照片: {}", photo.display());
+        assert!(yunet.is_file(), "缺少 YuNet 模型: {}", yunet.display());
+        assert!(model_available(), "retouch_generator.onnx 模型不可用，禁止静默跳过");
         let decoded = decoder::decode(&photo).unwrap();
         let mut preview = fit_within(&decoded.image, 1280);
         let (pw, ph) = preview.dimensions();

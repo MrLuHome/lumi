@@ -160,13 +160,9 @@ fn skin_mask_ab_real_photos() {
             eprintln!("[mask-ab] {} 未检测到人脸，跳过", path.display());
             continue;
         };
-        let Some(parsed) = face_parsing::parse_face_cached(&image, &frame)
-            .ok()
-            .flatten()
-        else {
-            eprintln!("[mask-ab] 人脸分区模型缺失，跳过");
-            return;
-        };
+        let parsed = face_parsing::parse_face_cached(&image, &frame)
+            .expect("face_parsing 推理出错")
+            .expect("人脸分区模型 faceparser.onnx 缺失，模型集成测试禁止静默跳过");
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         summarize(&name, &image, &frame).expect("量测");
         assert!(parsed.confidence > 0.2, "分区置信度应有效");
