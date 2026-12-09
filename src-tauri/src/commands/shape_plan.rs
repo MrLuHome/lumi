@@ -4,12 +4,15 @@
 //! `FaceReshape` / `BodyAdjust` 参数（非破坏，可撤销）。
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::State;
 
 use crate::ai_engine::body::one_click::BodyShapePlan;
+use crate::ai_engine::body::pose::{MediaPipePoseProvider, PoseProvider};
 use crate::ai_engine::face_frame::FaceFrame;
+use crate::ai_engine::perception_worker::{PerceptionRuntime, PoseOptions};
 use crate::error::{AppError, AppResult};
 use crate::face_reshape::ai_slim::{plan_face_slim, SlimStyle};
 use crate::face_reshape::contour::analyze_face_contour;
@@ -101,6 +104,7 @@ pub fn plan_face_shape(
 #[tauri::command]
 pub async fn plan_body_shape(
     state: State<'_, ImageCache>,
+    runtime: State<'_, Arc<PerceptionRuntime>>,
     path: String,
     mask: SubjectMaskParams,
     subject_id: String,
@@ -118,17 +122,28 @@ pub async fn plan_body_shape(
     };
     let style = parse_style(&style);
     let cache = state.inner().clone();
+    let runtime = Arc::clone(runtime.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let cached = cache.load(Path::new(&path))?;
         let working = fit_within(&cached.preview, PREVIEW_MAX_EDGE);
+        let pose = MediaPipePoseProvider::new(runtime)
+            .detect(
+                &working,
+                PoseOptions {
+                    output_segmentation_mask: !mask.has_content(),
+                    ..PoseOptions::default()
+                },
+            )
+            .ok();
         Ok(
-            crate::ai_engine::body::one_click::plan_body_shape_with_auto_mask(
+            crate::ai_engine::body::one_click::plan_body_shape_with_pose(
                 &working,
                 &mask,
                 &subject_id,
                 style,
                 strength,
                 composition,
+                pose.as_ref(),
             ),
         )
     })

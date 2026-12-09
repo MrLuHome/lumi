@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::ai_engine::body::ai_slim::{plan_body_slim, precheck_body_plan};
 use crate::ai_engine::body::analysis::analyze_body;
+use crate::ai_engine::body::pose::{PoseDetectionOutput, PoseDetectionStatus, RegionGateLevel};
 use crate::ai_engine::segmentation;
 use crate::face_reshape::ai_slim::SlimStyle;
 use crate::image_engine::buffer::Image16;
@@ -51,9 +52,79 @@ pub fn plan_body_shape_with_auto_mask(
     strength: f32,
     composition: Option<BodyComposition>,
 ) -> BodyShapePlan {
+    plan_body_shape_with_pose(working, mask, subject_id, style, strength, composition, None)
+}
+
+fn pose_gate_multiplier(level: Option<RegionGateLevel>) -> f32 {
+    match level {
+        Some(RegionGateLevel::Full) | None => 1.0,
+        Some(RegionGateLevel::Reduced) => 0.45,
+        Some(RegionGateLevel::Skip) => 0.0,
+    }
+}
+
+/// 由预览图 + 人物选区 + MediaPipe Pose 33 点关键点与人体分割生成瘦身计划。
+pub fn plan_body_shape_with_pose(
+    working: &Image16,
+    mask: &SubjectMaskParams,
+    subject_id: &str,
+    style: SlimStyle,
+    strength: f32,
+    composition: Option<BodyComposition>,
+    pose: Option<&PoseDetectionOutput>,
+) -> BodyShapePlan {
     let mut notes: Vec<String> = Vec::new();
+    let pose_body = pose.and_then(|p| {
+        if p.status == PoseDetectionStatus::Detected {
+            p.poses.first()
+        } else {
+            None
+        }
+    });
+
+    if let Some(p) = pose {
+        if !mask.has_content() && p.status == PoseDetectionStatus::LowConfidence {
+            return BodyShapePlan {
+                subject_id: subject_id.into(),
+                shape: BodyShape::default(),
+                confidence: 0.0,
+                notes: vec!["人体姿态关键点置信度不足，已跳过自动瘦身以避免误伤背景".into()],
+                skipped: true,
+            };
+        }
+    }
+    if let Some(body) = pose_body {
+        if !mask.has_content() && !body.usable_for_reshape {
+            return BodyShapePlan {
+                subject_id: subject_id.into(),
+                shape: BodyShape::default(),
+                confidence: body.confidence,
+                notes: vec![body
+                    .unusable_reason
+                    .clone()
+                    .unwrap_or_else(|| "人体关键部位遮挡或裁切，已跳过自动瘦身".into())],
+                skipped: true,
+            };
+        }
+    }
+
     let subject = if mask.has_content() {
         segmentation::build_subject_mask(working, mask)
+    } else if let Some(pose_mask) = pose_body.and_then(|b| b.mask.as_ref()) {
+        let expected = (working.width() as usize) * (working.height() as usize);
+        if pose_mask.alpha.len() == expected {
+            notes.push("使用 MediaPipe Pose 人体分割与 33 点姿态关键点驱动".into());
+            segmentation::SubjectMask {
+                width: working.width(),
+                height: working.height(),
+                alpha: pose_mask.alpha.clone(),
+                source: "mediapipe-pose-mask".into(),
+                model_version: "pose_landmarker_full".into(),
+                confidence: pose_body.map(|b| b.confidence).unwrap_or(0.8),
+            }
+        } else {
+            segmentation::build_auto_subject_mask(working)
+        }
     } else {
         let auto = segmentation::build_auto_subject_mask(working);
         if auto.alpha.iter().all(|value| *value <= 0.05) {
@@ -126,7 +197,29 @@ pub fn plan_body_shape_with_auto_mask(
             skipped: true,
         };
     }
-    let (shape, mut plan_notes) = plan_body_slim(&analysis, style, strength);
+    let (mut shape, mut plan_notes) = plan_body_slim(&analysis, style, strength);
+    if let Some(body) = pose_body {
+        let torso_mul = pose_gate_multiplier(body.region_gates.get("torso").map(|g| g.level));
+        let arms_mul = pose_gate_multiplier(
+            body.region_gates
+                .get("leftArm")
+                .or_else(|| body.region_gates.get("rightArm"))
+                .map(|g| g.level),
+        );
+        let legs_mul = pose_gate_multiplier(
+            body.region_gates
+                .get("leftLeg")
+                .or_else(|| body.region_gates.get("rightLeg"))
+                .map(|g| g.level),
+        );
+        shape.waist *= torso_mul;
+        shape.hips *= torso_mul;
+        shape.shoulders *= arms_mul;
+        shape.arms *= arms_mul;
+        shape.thighs *= legs_mul;
+        shape.calves *= legs_mul;
+        shape.legs *= legs_mul;
+    }
     notes.append(&mut plan_notes);
     if shape.is_neutral() {
         notes.extend(analysis.notes.iter().cloned());

@@ -8,7 +8,110 @@ use crate::image_engine::params::{BodyAdjust, BodyShape, MaskPoint, WarpMode};
 
 use super::landmarks::{analyze, BodyMetrics};
 use super::mesh::GridField;
+use super::pose::{PoseBodyAnalysis, RegionGateLevel};
 use super::protection::BodyProtection;
+
+/// 基于 MediaPipe Pose 33 点关键点算出的身体各部位相对轮廓高度（0..1）。
+#[derive(Debug, Clone, Copy)]
+pub struct PoseBodyCenters {
+    pub shoulders: f32,
+    pub arms: f32,
+    pub waist: f32,
+    pub hips: f32,
+    pub thighs: f32,
+    pub calves: f32,
+    /// 各部位的姿态门控系数（0=跳过, 0.45=降强度, 1=全强度）。
+    pub gate_torso: f32,
+    pub gate_arms: f32,
+    pub gate_legs: f32,
+}
+
+impl Default for PoseBodyCenters {
+    fn default() -> Self {
+        Self {
+            shoulders: 0.16,
+            arms: 0.28,
+            waist: 0.40,
+            hips: 0.53,
+            thighs: 0.66,
+            calves: 0.82,
+            gate_torso: 1.0,
+            gate_arms: 1.0,
+            gate_legs: 1.0,
+        }
+    }
+}
+
+fn gate_scale(level: Option<RegionGateLevel>) -> f32 {
+    match level {
+        Some(RegionGateLevel::Full) | None => 1.0,
+        Some(RegionGateLevel::Reduced) => 0.45,
+        Some(RegionGateLevel::Skip) => 0.0,
+    }
+}
+
+/// 从 Pose 33 点关键点提取真实部位高度（映射到 `BodyMetrics` 的 `[top_y, bottom_y]` 区间）。
+pub fn pose_centers_from_analysis(
+    pose: &PoseBodyAnalysis,
+    metrics: &BodyMetrics,
+    image_height: u32,
+) -> PoseBodyCenters {
+    let mut centers = PoseBodyCenters::default();
+    if pose.landmarks.len() < 29 || image_height == 0 {
+        return centers;
+    }
+    let h = image_height as f32;
+    let span = (metrics.bottom - metrics.top).max(1.0);
+    let to_fraction = |img_y_norm: f32| -> f32 {
+        ((img_y_norm * h - metrics.top) / span).clamp(0.02, 0.98)
+    };
+    let avg_y = |a: usize, b: usize| -> Option<f32> {
+        let la = pose.landmarks.get(a)?;
+        let lb = pose.landmarks.get(b)?;
+        let valid_a = la.visibility >= 0.45 && la.presence >= 0.45;
+        let valid_b = lb.visibility >= 0.45 && lb.presence >= 0.45;
+        match (valid_a, valid_b) {
+            (true, true) => Some((la.y + lb.y) * 0.5),
+            (true, false) => Some(la.y),
+            (false, true) => Some(lb.y),
+            (false, false) => None,
+        }
+    };
+
+    let shoulders_norm = avg_y(11, 12);
+    let elbows_norm = avg_y(13, 14);
+    let hips_norm = avg_y(23, 24);
+    let knees_norm = avg_y(25, 26);
+    let ankles_norm = avg_y(27, 28);
+
+    if let Some(sy) = shoulders_norm {
+        centers.shoulders = to_fraction(sy);
+    }
+    if let Some(ey) = elbows_norm {
+        centers.arms = to_fraction(ey);
+    }
+    if let Some(hy) = hips_norm {
+        centers.hips = to_fraction(hy);
+        if let Some(sy) = shoulders_norm {
+            centers.waist = to_fraction(sy + (hy - sy) * 0.62);
+        }
+    }
+    if let (Some(hy), Some(ky)) = (hips_norm, knees_norm) {
+        centers.thighs = to_fraction(hy + (ky - hy) * 0.50);
+    }
+    if let (Some(ky), Some(ay)) = (knees_norm, ankles_norm) {
+        centers.calves = to_fraction(ky + (ay - ky) * 0.45);
+    }
+
+    centers.gate_torso = gate_scale(pose.region_gates.get("torso").map(|g| g.level));
+    let la = gate_scale(pose.region_gates.get("leftArm").map(|g| g.level));
+    let ra = gate_scale(pose.region_gates.get("rightArm").map(|g| g.level));
+    centers.gate_arms = la.max(ra);
+    let ll = gate_scale(pose.region_gates.get("leftLeg").map(|g| g.level));
+    let rl = gate_scale(pose.region_gates.get("rightLeg").map(|g| g.level));
+    centers.gate_legs = ll.max(rl);
+    centers
+}
 
 /// 轮廓带宽度：占该行半宽的比例。带内平滑衰减到 0。
 const EDGE_BAND: f32 = 0.55;
@@ -39,10 +142,25 @@ pub fn build_field_with_protection(
     adjust: &BodyAdjust,
     protection: Option<&BodyProtection>,
 ) -> (GridField, Option<BodyMetrics>) {
+    build_field_with_pose(width, height, alpha, adjust, protection, None)
+}
+
+/// 使用 MediaPipe Pose 33 点关键点定位部位中心 + 语义保护的连续形变场构建。
+pub fn build_field_with_pose(
+    width: u32,
+    height: u32,
+    alpha: &[f32],
+    adjust: &BodyAdjust,
+    protection: Option<&BodyProtection>,
+    pose: Option<&PoseBodyAnalysis>,
+) -> (GridField, Option<BodyMetrics>) {
     let mut field = GridField::new(width, height);
     let metrics = analyze(alpha, width, height);
     if let Some(metrics) = metrics.as_ref() {
-        apply_shape(&mut field, metrics, &adjust.shape);
+        let centers = pose
+            .map(|p| pose_centers_from_analysis(p, metrics, height))
+            .unwrap_or_default();
+        apply_shape_with_centers(&mut field, metrics, &adjust.shape, &centers);
         apply_legs(&mut field, metrics, &adjust.shape, height);
     }
     apply_anchors(&mut field, width, height, adjust);
@@ -68,19 +186,27 @@ fn smoothstep(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn shape_scale(shape: &BodyShape, fraction: f32) -> f32 {
-    // 各部位高度权重。sigma 越小，作用范围越集中。
+fn shape_scale_with_centers(
+    shape: &BodyShape,
+    fraction: f32,
+    centers: &PoseBodyCenters,
+) -> f32 {
     let mut scale = 0.0;
-    scale += shape.shoulders / 100.0 * gaussian(fraction, 0.16, 0.06);
-    scale += shape.arms / 100.0 * gaussian(fraction, 0.28, 0.06);
-    scale += shape.waist / 100.0 * gaussian(fraction, 0.40, 0.08);
-    scale += shape.hips / 100.0 * gaussian(fraction, 0.53, 0.07);
-    scale += shape.thighs / 100.0 * gaussian(fraction, 0.66, 0.06);
-    scale += shape.calves / 100.0 * gaussian(fraction, 0.82, 0.05);
+    scale += shape.shoulders / 100.0 * centers.gate_arms * gaussian(fraction, centers.shoulders, 0.06);
+    scale += shape.arms / 100.0 * centers.gate_arms * gaussian(fraction, centers.arms, 0.06);
+    scale += shape.waist / 100.0 * centers.gate_torso * gaussian(fraction, centers.waist, 0.08);
+    scale += shape.hips / 100.0 * centers.gate_torso * gaussian(fraction, centers.hips, 0.07);
+    scale += shape.thighs / 100.0 * centers.gate_legs * gaussian(fraction, centers.thighs, 0.06);
+    scale += shape.calves / 100.0 * centers.gate_legs * gaussian(fraction, centers.calves, 0.05);
     scale.clamp(-1.0, 1.0)
 }
 
-fn apply_shape(field: &mut GridField, metrics: &BodyMetrics, shape: &BodyShape) {
+fn apply_shape_with_centers(
+    field: &mut GridField,
+    metrics: &BodyMetrics,
+    shape: &BodyShape,
+    centers: &PoseBodyCenters,
+) {
     if shape.is_neutral() {
         return;
     }
@@ -94,7 +220,7 @@ fn apply_shape(field: &mut GridField, metrics: &BodyMetrics, shape: &BodyShape) 
             continue;
         }
         let fraction = (y - metrics.top) / metrics.height();
-        let scale = shape_scale(shape, fraction);
+        let scale = shape_scale_with_centers(shape, fraction, centers);
         if scale.abs() < 0.001 {
             continue;
         }
