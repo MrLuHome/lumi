@@ -5,6 +5,7 @@ pub mod background;
 pub mod body;
 pub mod cache;
 pub mod color_match;
+pub mod execution;
 pub mod face_frame;
 pub mod inference;
 pub mod inpaint;

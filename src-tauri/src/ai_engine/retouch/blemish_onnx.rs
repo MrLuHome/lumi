@@ -9,12 +9,14 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::ai_engine::execution::{AiExecutionReport, AiExecutionStatus};
 use crate::ai_engine::inference::ort_backend::OrtBackend;
-use crate::ai_engine::model_registry::locate;
+use crate::ai_engine::model_registry::{locate, manager};
 use crate::ai_engine::retouch::blemish::BlemishReport;
 use crate::ai_engine::retouch::heal;
 use crate::ai_engine::skin_segmentation::SkinMask;
@@ -24,18 +26,20 @@ use crate::image_engine::cancel::CancelToken;
 
 const DETECT_SIZE: usize = 768;
 const INPAINT_SIZE: usize = 576;
+const DETECT_MODEL_ID: &str = "blemish-local-detection";
+const INPAINT_MODEL_ID: &str = "blemish-local-inpainting";
+const MODEL_VERSION: &str = "1.0.0";
 const MODEL_SUBDIR: &str = "models/blemish";
-const DETECT_FILE: &str = "local_detection.onnx";
-const INPAINT_FILE: &str = "local_inpainting.onnx";
 
 struct BlemishSessions {
     detect: Mutex<Session>,
     inpaint: Mutex<Session>,
 }
 
-static SESSIONS: OnceLock<Option<BlemishSessions>> = OnceLock::new();
+type BlemishInitResult = Result<BlemishSessions, (AiExecutionStatus, String)>;
+static SESSIONS: OnceLock<BlemishInitResult> = OnceLock::new();
 
-fn find_model_pair() -> Option<(PathBuf, PathBuf)> {
+fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = locate::dev_base_dirs();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
@@ -47,37 +51,104 @@ fn find_model_pair() -> Option<(PathBuf, PathBuf)> {
             }
         }
     }
-    for dir in dirs {
-        let d = dir.join(MODEL_SUBDIR).join(DETECT_FILE);
-        let i = dir.join(MODEL_SUBDIR).join(INPAINT_FILE);
-        if d.is_file() && i.is_file() {
-            return Some((d, i));
-        }
-    }
-    None
+    dirs
 }
 
-fn sessions() -> Option<&'static BlemishSessions> {
-    SESSIONS
-        .get_or_init(|| {
-            let (detect_path, inpaint_path) = find_model_pair()?;
-            let backend = OrtBackend::from_env().ok()?;
-            let detect = backend
-                .build_session(&detect_path, "blemish-local-detection")
-                .ok()?;
-            let inpaint = backend
-                .build_session(&inpaint_path, "blemish-local-inpainting")
-                .ok()?;
-            Some(BlemishSessions {
-                detect: Mutex::new(detect),
-                inpaint: Mutex::new(inpaint),
-            })
+fn sessions() -> Result<&'static BlemishSessions, (AiExecutionStatus, String)> {
+    let res = SESSIONS.get_or_init(|| {
+        let dirs = candidate_dirs();
+        let det_spec = manager::MANAGED_MODELS
+            .iter()
+            .find(|m| m.id == DETECT_MODEL_ID)
+            .ok_or_else(|| {
+                (
+                    AiExecutionStatus::ModelLoadFailed,
+                    format!("模型 {DETECT_MODEL_ID} 未在 ModelManager 中登记"),
+                )
+            })?;
+        let inp_spec = manager::MANAGED_MODELS
+            .iter()
+            .find(|m| m.id == INPAINT_MODEL_ID)
+            .ok_or_else(|| {
+                (
+                    AiExecutionStatus::ModelLoadFailed,
+                    format!("模型 {INPAINT_MODEL_ID} 未在 ModelManager 中登记"),
+                )
+            })?;
+
+        let det_rep = manager::verify_model(det_spec, &dirs);
+        if !det_rep.found {
+            return Err((
+                AiExecutionStatus::ModelUnavailable,
+                det_rep
+                    .error
+                    .unwrap_or_else(|| format!("缺失模型 {MODEL_SUBDIR}/{}", det_spec.file_name)),
+            ));
+        }
+        if !det_rep.is_valid() {
+            return Err((
+                AiExecutionStatus::ModelLoadFailed,
+                det_rep
+                    .error
+                    .unwrap_or_else(|| "祛痘检测模型 SHA256/体积校验失败".into()),
+            ));
+        }
+
+        let inp_rep = manager::verify_model(inp_spec, &dirs);
+        if !inp_rep.found {
+            return Err((
+                AiExecutionStatus::ModelUnavailable,
+                inp_rep
+                    .error
+                    .unwrap_or_else(|| format!("缺失模型 {MODEL_SUBDIR}/{}", inp_spec.file_name)),
+            ));
+        }
+        if !inp_rep.is_valid() {
+            return Err((
+                AiExecutionStatus::ModelLoadFailed,
+                inp_rep
+                    .error
+                    .unwrap_or_else(|| "祛痘修复模型 SHA256/体积校验失败".into()),
+            ));
+        }
+
+        let detect_path = PathBuf::from(det_rep.path.expect("validated report has path"));
+        let inpaint_path = PathBuf::from(inp_rep.path.expect("validated report has path"));
+        let backend = OrtBackend::from_env().map_err(|e| {
+            (
+                AiExecutionStatus::ModelLoadFailed,
+                format!("ONNX Runtime 初始化失败：{e}"),
+            )
+        })?;
+        let detect = backend
+            .build_session(&detect_path, DETECT_MODEL_ID)
+            .map_err(|e| {
+                (
+                    AiExecutionStatus::ModelLoadFailed,
+                    format!("创建祛痘检测会话失败：{e}"),
+                )
+            })?;
+        let inpaint = backend
+            .build_session(&inpaint_path, INPAINT_MODEL_ID)
+            .map_err(|e| {
+                (
+                    AiExecutionStatus::ModelLoadFailed,
+                    format!("创建祛痘修复会话失败：{e}"),
+                )
+            })?;
+        Ok(BlemishSessions {
+            detect: Mutex::new(detect),
+            inpaint: Mutex::new(inpaint),
         })
-        .as_ref()
+    });
+    match res {
+        Ok(s) => Ok(s),
+        Err(e) => Err(e.clone()),
+    }
 }
 
 pub fn model_available() -> bool {
-    sessions().is_some()
+    sessions().is_ok()
 }
 
 /// 双线性缩放到目标尺寸（CHW 平面布局，RGB 0..1）。
@@ -117,21 +188,50 @@ fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
-/// 尝试用 ONNX 深度学习模型执行祛痘祛斑；模型不可用时返回 `Ok(None)`。
-pub fn try_repair_blemishes_onnx(
+/// 执行 ONNX 深度学习祛痘祛斑管线，返回 `(Option<BlemishReport>, AiExecutionReport)`。
+pub fn execute_blemishes_onnx(
     image: &mut Image16,
     mask: &SkinMask,
     amount: f32,
     cancel: &CancelToken,
-) -> AppResult<Option<BlemishReport>> {
-    let Some(sess) = sessions() else {
-        return Ok(None);
+) -> AppResult<(Option<BlemishReport>, AiExecutionReport)> {
+    let sess = match sessions() {
+        Ok(s) => s,
+        Err((status, msg)) => {
+            let rep = match status {
+                AiExecutionStatus::ModelUnavailable => AiExecutionReport::unavailable(
+                    "blemishRepair",
+                    DETECT_MODEL_ID,
+                    msg,
+                    mask.width,
+                    mask.height,
+                ),
+                _ => AiExecutionReport::load_failed(
+                    "blemishRepair",
+                    DETECT_MODEL_ID,
+                    msg,
+                    mask.width,
+                    mask.height,
+                ),
+            };
+            return Ok((None, rep));
+        }
     };
     let mw = mask.width as usize;
     let mh = mask.height as usize;
     if mw < 16 || mh < 16 || amount <= 0.0 {
-        return Ok(Some(BlemishReport::default()));
+        return Ok((
+            Some(BlemishReport::default()),
+            AiExecutionReport::skipped(
+                "blemishRepair",
+                Some(DETECT_MODEL_ID),
+                "强度为 0 或皮肤区域过小",
+                mask.width,
+                mask.height,
+            ),
+        ));
     }
+    let started = Instant::now();
     cancel.check()?;
 
     // 1) 提取 ROI RGB 到 HWC [0, 1]（供 Heal v4）与 CHW [-1, 1]（供检测模型）
@@ -208,11 +308,25 @@ pub fn try_repair_blemishes_onnx(
     }
 
     if detected_pixels < 4 {
-        return Ok(Some(BlemishReport {
-            detected: 0,
-            repaired: 0,
-            skipped_reason: None,
-        }));
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let exec = AiExecutionReport::applied(
+            "blemishRepair",
+            DETECT_MODEL_ID,
+            MODEL_VERSION,
+            elapsed_ms,
+            mask.width,
+            mask.height,
+            0,
+        );
+        return Ok((
+            Some(BlemishReport {
+                detected: 0,
+                repaired: 0,
+                skipped_reason: None,
+                ai_report: Some(exec.clone()),
+            }),
+            exec,
+        ));
     }
 
     // 3) Heal v4：原分辨率 576 窗口修补 + 分块纹理搬运 + 自测高频能量闭环
@@ -293,11 +407,42 @@ pub fn try_repair_blemishes_onnx(
         (heal_out.stats.touched_px / 16).max(1)
     };
     let detected = heal_out.stats.components.max((detected_pixels / 16).max(1));
-    Ok(Some(BlemishReport {
-        detected,
-        repaired,
-        skipped_reason: None,
-    }))
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let exec = AiExecutionReport::applied(
+        "blemishRepair",
+        INPAINT_MODEL_ID,
+        MODEL_VERSION,
+        elapsed_ms,
+        mask.width,
+        mask.height,
+        heal_out.stats.touched_px as u64,
+    );
+    Ok((
+        Some(BlemishReport {
+            detected,
+            repaired,
+            skipped_reason: None,
+            ai_report: Some(exec.clone()),
+        }),
+        exec,
+    ))
+}
+
+/// 兼容旧签名：仅返回 `Option<BlemishReport>`。
+pub fn try_repair_blemishes_onnx(
+    image: &mut Image16,
+    mask: &SkinMask,
+    amount: f32,
+    cancel: &CancelToken,
+) -> AppResult<Option<BlemishReport>> {
+    let (rep, exec) = execute_blemishes_onnx(image, mask, amount, cancel)?;
+    if matches!(
+        exec.status,
+        AiExecutionStatus::ModelUnavailable | AiExecutionStatus::ModelLoadFailed
+    ) {
+        return Ok(None);
+    }
+    Ok(rep)
 }
 
 #[cfg(test)]

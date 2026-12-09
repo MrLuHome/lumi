@@ -126,26 +126,51 @@ pub async fn plan_body_shape(
     tauri::async_runtime::spawn_blocking(move || {
         let cached = cache.load(Path::new(&path))?;
         let working = fit_within(&cached.preview, PREVIEW_MAX_EDGE);
-        let pose = MediaPipePoseProvider::new(runtime)
-            .detect(
-                &working,
-                PoseOptions {
-                    output_segmentation_mask: !mask.has_content(),
-                    ..PoseOptions::default()
-                },
-            )
-            .ok();
-        Ok(
-            crate::ai_engine::body::one_click::plan_body_shape_with_pose(
-                &working,
-                &mask,
-                &subject_id,
-                style,
-                strength,
-                composition,
-                pose.as_ref(),
+        let pose_res = MediaPipePoseProvider::new(runtime).detect(
+            &working,
+            PoseOptions {
+                output_segmentation_mask: !mask.has_content(),
+                ..PoseOptions::default()
+            },
+        );
+        match pose_res {
+            Ok(pose) => Ok(
+                crate::ai_engine::body::one_click::plan_body_shape_with_pose(
+                    &working,
+                    &mask,
+                    &subject_id,
+                    style,
+                    strength,
+                    composition,
+                    Some(&pose),
+                ),
             ),
-        )
+            Err(err) => {
+                if !mask.has_content() {
+                    return Err(AppError::Unsupported(format!(
+                        "MediaPipe Pose 推理失败：{err}"
+                    )));
+                }
+                let mut plan = crate::ai_engine::body::one_click::plan_body_shape_with_pose(
+                    &working,
+                    &mask,
+                    &subject_id,
+                    style,
+                    strength,
+                    composition,
+                    None,
+                );
+                plan.ai_report = Some(crate::ai_engine::execution::AiExecutionReport::fallback(
+                    "bodyShape",
+                    Some("mediapipe-pose-landmarker-full"),
+                    format!("Pose 推理失败（已按手绘蒙版执行）：{err}"),
+                    working.width(),
+                    working.height(),
+                    (working.width() as u64) * (working.height() as u64),
+                ));
+                Ok(plan)
+            }
+        }
     })
     .await
     .map_err(|error| AppError::Unsupported(error.to_string()))?

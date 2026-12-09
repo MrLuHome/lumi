@@ -21,6 +21,8 @@ pub struct BodyShapePlan {
     pub confidence: f32,
     pub notes: Vec<String>,
     pub skipped: bool,
+    #[serde(default)]
+    pub ai_report: Option<crate::ai_engine::execution::AiExecutionReport>,
 }
 
 /// 画面构成提示（由人脸检测结果换算），用于判断「自动瘦身」是否可信。
@@ -90,6 +92,13 @@ pub fn plan_body_shape_with_pose(
                 confidence: 0.0,
                 notes: vec!["人体姿态关键点置信度不足，已跳过自动瘦身以避免误伤背景".into()],
                 skipped: true,
+                ai_report: Some(crate::ai_engine::execution::AiExecutionReport::skipped(
+                    "bodyShape",
+                    Some("mediapipe-pose-landmarker-full"),
+                    "人体姿态关键点置信度不足",
+                    working.width(),
+                    working.height(),
+                )),
             };
         }
     }
@@ -104,6 +113,15 @@ pub fn plan_body_shape_with_pose(
                     .clone()
                     .unwrap_or_else(|| "人体关键部位遮挡或裁切，已跳过自动瘦身".into())],
                 skipped: true,
+                ai_report: Some(crate::ai_engine::execution::AiExecutionReport::skipped(
+                    "bodyShape",
+                    Some("mediapipe-pose-landmarker-full"),
+                    body.unusable_reason
+                        .clone()
+                        .unwrap_or_else(|| "人体关键部位遮挡或裁切".into()),
+                    working.width(),
+                    working.height(),
+                )),
             };
         }
     }
@@ -136,6 +154,7 @@ pub fn plan_body_shape_with_pose(
                     "未绘制人物选区，且自动人物识别未找到可用人物；请手绘人物选区后再试".into(),
                 ],
                 skipped: true,
+                ai_report: None,
             };
         }
         if let Some(info) = composition {
@@ -149,6 +168,7 @@ pub fn plan_body_shape_with_pose(
                             .into(),
                     ],
                     skipped: true,
+                    ai_report: None,
                 };
             }
             if info.max_face_height_ratio > AUTO_BODY_MAX_FACE_HEIGHT_RATIO {
@@ -161,6 +181,7 @@ pub fn plan_body_shape_with_pose(
                             .into(),
                     ],
                     skipped: true,
+                    ai_report: None,
                 };
             }
         }
@@ -176,6 +197,7 @@ pub fn plan_body_shape_with_pose(
                         .into(),
                 ],
                 skipped: true,
+                ai_report: None,
             };
         }
         notes.push(
@@ -195,6 +217,7 @@ pub fn plan_body_shape_with_pose(
             confidence: analysis.confidence,
             notes: all,
             skipped: true,
+            ai_report: None,
         };
     }
     let (mut shape, mut plan_notes) = plan_body_slim(&analysis, style, strength);
@@ -224,11 +247,42 @@ pub fn plan_body_shape_with_pose(
     if shape.is_neutral() {
         notes.extend(analysis.notes.iter().cloned());
     }
+    let ai_report = if let Some(p) = pose {
+        if p.status == PoseDetectionStatus::Detected {
+            Some(crate::ai_engine::execution::AiExecutionReport::applied(
+                "bodyShape",
+                "mediapipe-pose-landmarker-full",
+                "full-v1",
+                p.elapsed_ms,
+                working.width(),
+                working.height(),
+                (working.width() as u64) * (working.height() as u64),
+            ))
+        } else {
+            Some(crate::ai_engine::execution::AiExecutionReport::skipped(
+                "bodyShape",
+                Some("mediapipe-pose-landmarker-full"),
+                p.reason.clone().unwrap_or_else(|| "未检测到人体".into()),
+                working.width(),
+                working.height(),
+            ))
+        }
+    } else {
+        Some(crate::ai_engine::execution::AiExecutionReport::fallback(
+            "bodyShape",
+            None,
+            "使用人物轮廓方案（未传入 Pose 结果）",
+            working.width(),
+            working.height(),
+            (working.width() as u64) * (working.height() as u64),
+        ))
+    };
     BodyShapePlan {
         subject_id: analysis.subject_id.clone(),
         shape,
         confidence: analysis.confidence,
         notes,
         skipped: shape.is_neutral(),
+        ai_report,
     }
 }

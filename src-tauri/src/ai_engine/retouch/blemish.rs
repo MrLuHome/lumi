@@ -21,6 +21,7 @@ pub struct BlemishReport {
     pub detected: usize,
     pub repaired: usize,
     pub skipped_reason: Option<String>,
+    pub ai_report: Option<crate::ai_engine::execution::AiExecutionReport>,
 }
 
 struct Component {
@@ -93,16 +94,19 @@ pub fn repair_blemishes(
     let amount = blemish.max(spots).clamp(0.0, 100.0);
     // 优先走专用 AI 皮肤修复 ONNX 管线（local_detection + local_inpainting）；
     // 若用户指定了手动修复点或模型缺失，则回退到传统算法路径。
+    let mut fallback_reason: Option<String> = None;
     if amount > 0.0 && targets.is_empty() {
-        if let Some(onnx_report) =
-            crate::ai_engine::retouch::blemish_onnx::try_repair_blemishes_onnx(
+        let (onnx_opt, exec) =
+            crate::ai_engine::retouch::blemish_onnx::execute_blemishes_onnx(
                 image, mask, amount, cancel,
-            )?
-        {
+            )?;
+        if let Some(onnx_report) = onnx_opt {
             return Ok(onnx_report);
         }
+        fallback_reason = exec.error_message.or(exec.fallback_reason);
     }
     if amount > 0.0 {
+        let mut stats = DetectStats::default();
         let result = repair_pass(
             image,
             mask,
@@ -114,10 +118,24 @@ pub fn repair_blemishes(
             96,
             &targets,
             cancel,
-            &mut DetectStats::default(),
+            &mut stats,
         )?;
         report.detected += result.detected;
         report.repaired += result.repaired;
+        report.ai_report = Some(crate::ai_engine::execution::AiExecutionReport::fallback(
+            "blemishRepair",
+            Some("blemish-local-detection"),
+            fallback_reason.unwrap_or_else(|| {
+                if targets.is_empty() {
+                    "AI 祛痘模型不可用，已回退传统算法".into()
+                } else {
+                    "存在手动修复点，使用传统局部修复".into()
+                }
+            }),
+            mask.width,
+            mask.height,
+            stats.repaired_pixels as u64,
+        ));
         if result.skipped_reason.is_some() {
             report.skipped_reason = result.skipped_reason;
         }
@@ -688,6 +706,7 @@ fn repair_pass(
         detected: components.len(),
         repaired,
         skipped_reason: None,
+        ai_report: None,
     })
 }
 

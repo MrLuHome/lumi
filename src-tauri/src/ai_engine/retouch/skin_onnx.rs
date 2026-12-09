@@ -8,24 +8,29 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::ai_engine::execution::{AiExecutionReport, AiExecutionStatus};
 use crate::ai_engine::inference::ort_backend::OrtBackend;
-use crate::ai_engine::model_registry::locate;
+use crate::ai_engine::model_registry::{locate, manager};
 use crate::ai_engine::skin_segmentation::SkinMask;
 use crate::error::{AppError, AppResult};
 use crate::image_engine::buffer::{Image16, CHANNEL_MAX};
 use crate::image_engine::cancel::CancelToken;
 
 const GEN_SIDE: usize = 512;
+const MODEL_ID: &str = "skin-retouch-generator";
+const MODEL_VERSION: &str = "1.0.0";
 const MODEL_SUBDIR: &str = "models/skin";
 const GEN_FILE: &str = "retouch_generator.onnx";
 
-static GEN_SESSION: OnceLock<Option<Mutex<Session>>> = OnceLock::new();
+type SessionInitResult = Result<Mutex<Session>, (AiExecutionStatus, String)>;
+static GEN_SESSION: OnceLock<SessionInitResult> = OnceLock::new();
 
-fn find_generator_path() -> Option<PathBuf> {
+fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = locate::dev_base_dirs();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
@@ -37,22 +42,60 @@ fn find_generator_path() -> Option<PathBuf> {
             }
         }
     }
-    locate::locate(&dirs, MODEL_SUBDIR, GEN_FILE)
+    dirs
 }
 
-fn session() -> Option<&'static Mutex<Session>> {
-    GEN_SESSION
-        .get_or_init(|| {
-            let path = find_generator_path()?;
-            let backend = OrtBackend::from_env().ok()?;
-            let sess = backend.build_session(&path, "skin-retouch-generator").ok()?;
-            Some(Mutex::new(sess))
-        })
-        .as_ref()
+fn session() -> Result<&'static Mutex<Session>, (AiExecutionStatus, String)> {
+    let res = GEN_SESSION.get_or_init(|| {
+        let dirs = candidate_dirs();
+        let Some(spec) = manager::MANAGED_MODELS.iter().find(|m| m.id == MODEL_ID) else {
+            return Err((
+                AiExecutionStatus::ModelLoadFailed,
+                format!("模型 {MODEL_ID} 未在 ModelManager 中登记"),
+            ));
+        };
+        let report = manager::verify_model(spec, &dirs);
+        if !report.found {
+            return Err((
+                AiExecutionStatus::ModelUnavailable,
+                report
+                    .error
+                    .unwrap_or_else(|| format!("缺失模型 {MODEL_SUBDIR}/{GEN_FILE}")),
+            ));
+        }
+        if !report.is_valid() {
+            return Err((
+                AiExecutionStatus::ModelLoadFailed,
+                report
+                    .error
+                    .unwrap_or_else(|| "模型 SHA256/体积校验失败".to_string()),
+            ));
+        }
+        let path = PathBuf::from(report.path.expect("validated report has path"));
+        let backend = OrtBackend::from_env().map_err(|e| {
+            (
+                AiExecutionStatus::ModelLoadFailed,
+                format!("ONNX Runtime 初始化失败：{e}"),
+            )
+        })?;
+        let sess = backend
+            .build_session(&path, MODEL_ID)
+            .map_err(|e| {
+                (
+                    AiExecutionStatus::ModelLoadFailed,
+                    format!("创建模型会话失败：{e}"),
+                )
+            })?;
+        Ok(Mutex::new(sess))
+    });
+    match res {
+        Ok(s) => Ok(s),
+        Err(e) => Err(e.clone()),
+    }
 }
 
 pub fn model_available() -> bool {
-    session().is_some()
+    session().is_ok()
 }
 
 fn resize_chw_bilinear(
@@ -93,21 +136,39 @@ fn resize_chw_bilinear(
     dst
 }
 
-/// 运行 AI 皮肤精修生成模型（中性灰/光影匀化，保留 100% 原始毛孔肌理）。
-/// 返回受影响像素数；若模型不可用返回 `Ok(None)`。
-pub fn try_apply_ai_skin_retouch(
+/// 运行 AI 皮肤精修生成模型，返回 `(Option<受影响像素数>, AiExecutionReport)`。
+pub fn execute_ai_skin_retouch(
     image: &mut Image16,
     mask: &SkinMask,
     strength_pct: f32,
     cancel: &CancelToken,
-) -> AppResult<Option<u64>> {
-    let Some(sess) = session() else {
-        return Ok(None);
+) -> AppResult<(Option<u64>, AiExecutionReport)> {
+    let sess = match session() {
+        Ok(s) => s,
+        Err((status, msg)) => {
+            let rep = match status {
+                AiExecutionStatus::ModelUnavailable => {
+                    AiExecutionReport::unavailable("skinRetouch", MODEL_ID, msg, mask.width, mask.height)
+                }
+                _ => AiExecutionReport::load_failed("skinRetouch", MODEL_ID, msg, mask.width, mask.height),
+            };
+            return Ok((None, rep));
+        }
     };
     let degree = (strength_pct / 100.0).clamp(0.0, 1.0);
     if degree <= 0.001 || mask.width < 16 || mask.height < 16 {
-        return Ok(Some(0));
+        return Ok((
+            Some(0),
+            AiExecutionReport::skipped(
+                "skinRetouch",
+                Some(MODEL_ID),
+                "强度为 0 或皮肤区域过小",
+                mask.width,
+                mask.height,
+            ),
+        ));
     }
+    let started = Instant::now();
     cancel.check()?;
 
     let mw = mask.width as usize;
@@ -180,7 +241,36 @@ pub fn try_apply_ai_skin_retouch(
         }
     }
 
-    Ok(Some(fused))
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok((
+        Some(fused),
+        AiExecutionReport::applied(
+            "skinRetouch",
+            MODEL_ID,
+            MODEL_VERSION,
+            elapsed_ms,
+            mask.width,
+            mask.height,
+            fused,
+        ),
+    ))
+}
+
+/// 兼容旧签名：仅返回受影响像素数（成功时 `Some(fused)`）。
+pub fn try_apply_ai_skin_retouch(
+    image: &mut Image16,
+    mask: &SkinMask,
+    strength_pct: f32,
+    cancel: &CancelToken,
+) -> AppResult<Option<u64>> {
+    let (fused, report) = execute_ai_skin_retouch(image, mask, strength_pct, cancel)?;
+    if matches!(
+        report.status,
+        AiExecutionStatus::ModelUnavailable | AiExecutionStatus::ModelLoadFailed
+    ) {
+        return Ok(None);
+    }
+    Ok(fused)
 }
 
 #[cfg(test)]

@@ -76,6 +76,8 @@ pub struct FaceRetouchReport {
     /// 阶段 3：牙齿未识别/未执行的原因。
     pub teeth_skipped: Option<String>,
     pub notes: Vec<String>,
+    #[serde(default)]
+    pub ai_reports: Vec<crate::ai_engine::execution::AiExecutionReport>,
 }
 
 /// 低覆盖降级阈值：皮肤像素 / 蒙版 ROI 面积低于此值时，按「侧脸/遮挡」保守处理。
@@ -204,6 +206,9 @@ pub fn apply_face_retouch_with_options(
     report.blemish_detected = blemish.detected;
     report.blemish_repaired = blemish.repaired;
     report.blemish_skipped = blemish.skipped_reason;
+    if let Some(rep) = blemish.ai_report {
+        report.ai_reports.push(rep);
+    }
 
     // 阶段 B：唇部（嘴/唇带）不属于皮肤，必须在磨皮之前从蒙版剔除。
     // A3：当 SkinMask 已由 478 点 OuterLips 多边形精确排除嘴唇时，不再叠加 5 点粗矩形 LipBand；
@@ -219,14 +224,15 @@ pub fn apply_face_retouch_with_options(
     // 再以适度高频保护平滑收敛残余粗糙感，避免双核过度磨皮。
     let effective_smooth = beauty.skin_smooth.max(legacy_strength).clamp(0.0, 100.0);
     let ai_ran = if effective_smooth > 0.0 {
-        crate::ai_engine::retouch::skin_onnx::try_apply_ai_skin_retouch(
-            image,
-            mask,
-            effective_smooth,
-            cancel,
-        )?
-        .unwrap_or(0)
-            > 0
+        let (fused_opt, skin_exec) =
+            crate::ai_engine::retouch::skin_onnx::execute_ai_skin_retouch(
+                image,
+                mask,
+                effective_smooth,
+                cancel,
+            )?;
+        report.ai_reports.push(skin_exec);
+        fused_opt.unwrap_or(0) > 0
     } else {
         false
     };
