@@ -52,8 +52,8 @@ const BANNED = [
 describe("双入口界面冒烟", () => {
   it("没有照片时两个入口给出可操作的引导，而不是空白", () => {
     const html = renderToStaticMarkup(createElement(App));
-    expect(html).toContain("一键精修");
-    expect(html).toContain("手动调整");
+    expect(html).toContain("智能精修");
+    expect(html).toContain("专业精修");
     expect(html).toContain("导入");
     // 产品精简：普通界面不再出现非核心入口。
     for (const hidden of ["AI 修复", "光影与天空", "局部调色", "智能调色", "滤镜预设", "主体选区", "历史记录"]) {
