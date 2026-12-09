@@ -1,0 +1,15 @@
+frontal [light]: elapsed=72ms, applied_scale=1.000, min_area=0.604, max_area=1.068, flips=0, max_disp_ratio=0.0255
+frontal [medium]: elapsed=73ms, applied_scale=1.000, min_area=0.625, max_area=1.151, flips=0, max_disp_ratio=0.0562
+frontal [strong]: elapsed=74ms, applied_scale=1.000, min_area=0.559, max_area=1.233, flips=0, max_disp_ratio=0.0868
+side_profile [light]: elapsed=19ms, applied_scale=1.000, min_area=0.720, max_area=1.276, flips=0, max_disp_ratio=0.0255
+side_profile [medium]: elapsed=17ms, applied_scale=1.000, min_area=0.526, max_area=1.608, flips=0, max_disp_ratio=0.0562
+side_profile [strong]: elapsed=17ms, applied_scale=1.000, min_area=0.588, max_area=1.653, flips=0, max_disp_ratio=0.0868
+lowlight_profile [light]: elapsed=12ms, applied_scale=1.000, min_area=0.925, max_area=1.060, flips=0, max_disp_ratio=0.0255
+lowlight_profile [medium]: elapsed=11ms, applied_scale=1.000, min_area=0.834, max_area=1.133, flips=0, max_disp_ratio=0.0562
+lowlight_profile [strong]: elapsed=11ms, applied_scale=1.000, min_area=0.744, max_area=1.205, flips=0, max_disp_ratio=0.0868
+glasses [light]: elapsed=109ms, applied_scale=1.000, min_area=0.749, max_area=1.733, flips=0, max_disp_ratio=0.0255
+glasses [medium]: elapsed=103ms, applied_scale=1.000, min_area=0.586, max_area=1.761, flips=0, max_disp_ratio=0.0562
+glasses [strong]: elapsed=104ms, applied_scale=1.000, min_area=0.520, max_area=1.788, flips=0, max_disp_ratio=0.0868
+occlusion_hand [light]: elapsed=92ms, applied_scale=1.000, min_area=0.558, max_area=1.314, flips=0, max_disp_ratio=0.0255
+occlusion_hand [medium]: elapsed=92ms, applied_scale=1.000, min_area=0.589, max_area=1.328, flips=0, max_disp_ratio=0.0562
+occlusion_hand [strong]: elapsed=92ms, applied_scale=1.000, min_area=0.524, max_area=1.380, flips=0, max_disp_ratio=0.0868
